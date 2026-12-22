@@ -6,7 +6,7 @@ import { channels, inverseDynamics } from '../src/actuation.js';
 import { halfWidth, profile } from '../src/geometry.js';
 import { Quaternion, Vector3 } from 'three/webgpu';
 import { footMotion } from '../src/foot-motion.js';
-import { rim, toe } from '../src/sole.js';
+import { rim, outside, forefoot, toe } from '../src/sole.js';
 import { steadyGrip } from '../src/pushes.js';
 import { stockStiffness, proofLoad, progression, wheelGap } from '../src/trucks.js';
 
@@ -379,9 +379,7 @@ function checkMotion(m,id) {
       const endPull=onBoard(1-i).x;
       assert.ok((endPull-startPull)*m.end>.03 && (endPull-rearX)*m.end>0 && frame.lz*m.end<0,`${id}: rear drag reverses pitch`);
       assert.ok((frame[`${back}PointX`]-pressureX)*m.end>.03,`${id}: pressure travels back across the shoe`);
-      const underfoot=new Vector3(frame[`${back}PointX`],frame.y+frame[`${back}PointY`],frame[`${back}PointZ`])
-        .sub(feet[1-i].position).applyQuaternion(feet[1-i].quaternion.clone().invert());
-      assert.ok(Math.abs(underfoot.x)<.18*m.settings.shoe,`${id}: rear stroke leaves the sole`);
+      checkRearEdge(m,id);
       assert.ok(frame[`${back}ForceZ`]*hand<0 && m.at(m.catchTime+64)[`${side}ForceZ`]*hand<0,`${id}: sequential lateral recovery`);
       const approach=m.at(m.land-3);
       assert.ok(Math.abs(approach.pitch)<.5/deg && Math.abs(approach.lz)<.04,`${id}: level before impact`);
@@ -526,6 +524,30 @@ const escaped=simulate(2,2,1,unreachable);
 assert.equal(escaped.catchTime,null,'cannot catch a board beyond reach');
 assert.equal(escaped.landing,null);
 
+function checkRearEdge(m,id) {
+  const i=m.feet.findIndex(foot=>foot.pop), side=m.feet[i].side;
+  const sign=i ? -1 : 1, edge=m.settings.high ? forefoot : outside;
+  const local=new Vector3(sign*edge.x,0,edge.z).multiplyScalar(m.settings.shoe);
+  const across=new Vector3(), pressure=new Vector3(), rotation=new Quaternion();
+  const feet=[0,1].map(()=>({position:new Vector3(),quaternion:new Quaternion()}));
+  const f={};
+  function sample(t) {
+    m.at(t,f);
+    m.moveFeet(feet,f,t);
+    rotation.set(f.qx,f.qy,f.qz,f.qw).invert();
+    across.set(sign,0,0).applyQuaternion(feet[i].quaternion).applyQuaternion(rotation);
+  }
+  for (let t=Math.ceil(m.catchTime);t<m.catchTime+m.returns[0].width;t++) {
+    sample(t);
+    pressure.set(f[side+'PointX'],f.y+f[side+'PointY'],f[side+'PointZ']).sub(feet[i].position)
+      .applyQuaternion(rotation.copy(feet[i].quaternion).invert());
+    assert.ok(f[side]>0 && across.y<-.25 && pressure.distanceTo(local)<.006,
+      `${id}: keep the loaded pull on the outside edge at ${t} ms`);
+  }
+  sample(m.land);
+  assert.ok(Math.abs(across.y)<.15,`${id}: unbank the pop shoe before landing`);
+}
+
 // A rigid shoe can bear on its rim while the ball sits above the concave.
 function soleGap(ball,q,i,length) {
   let gap=ball.y-.006-profile(ball.x,ball.z);
@@ -640,6 +662,7 @@ for (const [k,name] of [...tricks,'Classic ollie'].entries()) {
         }
         assert.ok(pitch*sign>0,`${id}: raise the crossing truck, pitch ${pitch*deg}°`);
       }
+      checkRearEdge(m,id);
       const rear=m.feet[1-i].side;
       assert.ok(f[rear]>0 && f[rear+'ForceX']*m.end>0 && m.at(t+24).lz*m.end<0,
         `${id}: pop foot must pull the board back to level`);

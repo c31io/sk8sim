@@ -8,6 +8,9 @@ const up = new Vector3(0,1,0);
 const ankleRate=.010;
 const smooth = t => t<=0 ? 0 : t>=1 ? 1 : t*t*(3-2*t);
 const mix = (a,b,t) => a+(b-a)*t;
+// A linear slide with 5 ms either side of each endpoint to take up
+// velocity. The pressure can move slightly across the edge as load fades.
+const ramp = t => t<=-5 ? 0 : t<5 ? (t+5)**2/20 : t;
 const pose = () => ({position:new Vector3(),quaternion:new Quaternion()});
 
 // The shoe origin is the ball marker. Build the intended trajectories,
@@ -72,12 +75,12 @@ export function footMotion(model) {
     }
     // Roll onto the anatomical outside edge, then around the corner of
     // the sole for a flick. The ball marker rises away from the grip.
-    function drag(out,roll,corner) {
+    function drag(out,roll,corner,bankAngle=path ? 1.02 : .86) {
       // The toe-down pitch supplies part of the slope toward the
       // loaded corner, so the bank alone aims less far around the toe.
       const a=mix(bearing.a,kick ? .78 : edge.a,corner);
       axis.set(Math.sin(a),0,-sign*Math.cos(a));
-      const angle=roll*mix(path ? 1.02 : .86,.53,corner);
+      const angle=roll*mix(bankAngle,.53,corner);
       rotation.setFromAxisAngle(axis,angle);
       bank(out,mix(bearing.x,edge.x,corner),mix(bearing.z,edge.z,corner),roll);
     }
@@ -171,8 +174,6 @@ export function footMotion(model) {
       if (trick===3) out.position.x-=end*.010*Math.sin(Math.PI*u)**2;
     }
 
-    // Follow the ball, not the moving center of pressure. Rolling the sole
-    // now changes its clearance without swinging the foot around the grip.
     let plantedLift;
     if (path) {
       board.set(release.qx,release.qy,release.qz,release.qw).invert();
@@ -182,6 +183,8 @@ export function footMotion(model) {
       const startX=shift.x, startZ=shift.z;
       const moving={x:0,z:0};
       const unbank=(path.start-off)*(highBone ? .57 : .735);
+      const pull=foot.pop ? model.returns[0] : null;
+      const flatten=pull ? Math.min(120,path.plant-path.start-pull.width) : 0;
       return (out,frame,time)=>{
         if (time<=off) return pushOff(out,frame,time);
         if (time>=path.plant) {
@@ -192,14 +195,26 @@ export function footMotion(model) {
         anchor.copy(releaseAnchor).multiplyScalar(1-smooth((time-off)/65));
         const reach=smooth((time-off)/(path.start-off));
         path.at(time,frame,moving);
+        // The pop shoe meets the rising kick on its outside edge. Track
+        // the grip stroke with that edge, not the ball of the foot.
+        let bankIn=0;
+        if (pull) {
+          const dt=time-path.start;
+          bankIn=dt<=pull.width ? smooth((dt+132)/132) : 1-smooth((dt-pull.width)/flatten);
+          if (bankIn) {
+            const elapsed=dt+.25;
+            const stroke=(ramp(elapsed)-ramp(elapsed-pull.width))/pull.width;
+            moving.x=mix(moving.x,pull.point[0]+pull.slide*(stroke-.5),bankIn);
+            moving.z=mix(moving.z,pull.point[2],bankIn);
+          }
+        }
         const turn=highBone && !foot.pop ? sign*.33*reach*(1-smooth((time-path.start)/145)) : 0;
         const heading=mix(initial,finalHeading,reach)+turn;
         planted(out,frame,mix(startX,moving.x,reach),mix(startZ,moving.z,reach),heading);
         if (foot.pop) {
-          // Keep pressure on the rear forefoot as the heel tucks up.
-          const fold=highBone ? reach*(1-smooth((time-path.start-24)/100)) : 0;
-          out.quaternion.multiply(rotation.setFromAxisAngle(lateral,.54*(1-smooth((time-off)/108))+.245*fold));
-          if (fold) out.quaternion.multiply(rotation.setFromAxisAngle(longitudinal,-sign*.095*fold));
+          const rise=.54*(1-smooth((time-off)/108));
+          if (rise) out.quaternion.multiply(rotation.setFromAxisAngle(lateral,rise));
+          if (bankIn) drag(out,bankIn,0,highBone ? .68 : .49);
         } else {
           // Come off the dragging edge onto the kick's local tangent.
           // Extension turns the toes out, not the sole away from the grip.
