@@ -67,20 +67,37 @@ static double surface(V p,double amplitude,V *normal) {
     return amplitude*(sin(a)+.5*sin(b)+.25*cos(c));
 }
 
-typedef struct { V dir, torque; double effective, value; } Constraint;
+// Reduced hanger coordinate: axle roll relative to the deck. The pivot
+// geometry links it to opposite yaw at the two ends. The board carries the
+// assembly's bulk inertia; each hanger has a relative pivot inertia.
+typedef struct { double lean,rate; } Axle;
+typedef struct { Axle *axle; double inverse,load; V center,axis,spindle; } Hinge;
+typedef struct { Axle axle[2]; double tailLoad,noseLoad,maxLean; V reaction; } Trucks;
+typedef struct { V dir, torque; double effective, value; Axle *axle; double arm,response; } Constraint;
 typedef struct { Constraint normal,side,along; double target; int index; } Contact;
 static Constraint constraint(Axes a,V r,V direction) {
     V torque=cross(r,direction);
-    return (Constraint){direction,torque,1/(1/mass+dot(torque,invI(a,torque))),0};
+    return (Constraint){.dir=direction,.torque=torque,.effective=1/(1/mass+dot(torque,invI(a,torque)))};
+}
+static Constraint wheelConstraint(Axes a,V r,V direction,Hinge *h) {
+    Constraint c=constraint(a,r,direction);
+    if (h) {
+        c.axle=h->axle;
+        c.arm=dot(cross(sub(r,h->center),direction),h->axis);
+        c.response=c.arm*h->inverse;
+        c.effective=1/(1/c.effective+c.arm*c.response);
+    }
+    return c;
 }
 static double speed(Body *b,Axes a,Constraint *c) {
-    return dot(b->v,c->dir)+dot(invI(a,b->L),c->torque);
+    return dot(b->v,c->dir)+dot(invI(a,b->L),c->torque)+(c->axle ? c->arm*c->axle->rate : 0);
 }
 static void solve(Body *b,Axes a,Constraint *c,double target,double min,double max) {
     double next=clamp(c->value+(target-speed(b,a,c))*c->effective,min,max);
     double change=next-c->value;
     b->v=add(b->v,mul(c->dir,change/mass));
     b->L=add(b->L,mul(c->torque,change));
+    if (c->axle) c->axle->rate+=change*c->response;
     c->value=next;
 }
 
@@ -97,6 +114,7 @@ typedef struct {
     double density;
     double riderMass, gripUntil;
     V riderOffset;
+    double stiffness,progression,inertia,damping,steering,carve;
 } Initial;
 // Whole-body state, independent of how the rider distributes mass between
 // limbs. L is about the rider's moving COM, expressed in world axes.
@@ -110,6 +128,7 @@ typedef struct {
     V leftPoint,rightPoint;
     double leftX,leftZ,rightX,rightZ;
     Rider rider;
+    Trucks trucks;
 } Frame;
 static Pulse pulses[16];
 static Initial initial;
@@ -122,8 +141,8 @@ EXPORT(samples) Frame *samples(void) { return frames; }
 
 // Projected Gauss-Seidel, unilateral normal impulse and separate lateral scrub
 // and rolling resistance bounds. Alternate traversal to avoid axle-order bias.
-typedef struct { double vx,vz,limit,impulse; V point; } Grip;
-typedef struct { V point; double load; Constraint x,z; } Shoe;
+typedef struct { double vx,vz,limit,impulse,side; V point; } Grip;
+typedef struct { V point; double load,compliance; Constraint x,z; } Shoe;
 
 static Constraint coupled(Axes a,V r,V axis) {
     Constraint c=constraint(a,r,axis);
@@ -136,7 +155,7 @@ static Constraint coupled(Axes a,V r,V axis) {
 static void gripShoe(Body *b,Axes a,Grip *rider,Shoe *shoe) {
     Constraint *x=&shoe->x,*z=&shoe->z;
     double jx=x->value+x->effective*(rider->vx-speed(b,a,x));
-    double jz=z->value+z->effective*(rider->vz-speed(b,a,z));
+    double jz=z->value+z->effective*(rider->vz-speed(b,a,z)-shoe->compliance*z->value);
     double limit=.8*shoe->load*dt;
     double norm=sqrt(jx*jx+jz*jz);
     if (norm>limit) { jx*=limit/norm; jz*=limit/norm; }
@@ -147,36 +166,60 @@ static void gripShoe(Body *b,Axes a,Grip *rider,Shoe *shoe) {
     x->value=jx;
     z->value=jz;
 }
-static double contacts(Body *b,Axes a,double *closest,int *index,Grip *grip,Shoe *shoes) {
+// Backward Euler for spring and damper, linearized at this lean. The same
+// compliance enters all three wheel constraints, so an impact can twist one
+// hanger without instantly tipping the whole deck or its other truck.
+static Hinge hinge(Axes a,Axle *axle,double end) {
+    double q=axle->lean,k=initial.stiffness,u=initial.progression*q*q;
+    double inv=1/(initial.inertia+dt*(initial.damping+dt*k*(1+3*u)));
+    axle->rate=(initial.inertia*axle->rate-dt*k*q*(1+u))*inv;
+    double steer=end*initial.steering, yaw=steer*q, s=sin(yaw), c=cos(yaw);
+    return (Hinge){axle,inv,0,rotate(a,(V){end*.18,-.037,0}),
+        rotate(a,(V){c,steer,-s}),rotate(a,(V){s*cos(q),-sin(q),c*cos(q)})};
+}
+static void moveTrucks(Trucks *t) {
+    for (int i=0;i<2;i++) t->axle[i].lean+=dt*t->axle[i].rate;
+}
+static double contacts(Body *b,Axes a,double *closest,int *index,Grip *grip,Shoe *shoes,Trucks *trucks) {
+    Hinge hng[2]={hinge(a,&trucks->axle[0],-1),hinge(a,&trucks->axle[1],1)};
     Contact list[COUNT];
     int n=0;
     *closest=10;
     for (unsigned i=0;i<COUNT;i++) {
-        V r=rotate(a,probes[i].center), p=add(b->p,r), normal;
+        Hinge *truck=i<4 ? &hng[i/2] : 0;
+        V r=truck ? add(truck->center,mul(truck->spindle,probes[i].center.z)) : rotate(a,probes[i].center);
+        V p=add(b->p,r), normal;
         if (p.y > .06 && *closest < p.y-.04) continue;
         double h=surface(p,initial.amplitude,&normal);
         double gap=(p.y-h)*normal.y-probes[i].radius;
         if (gap<*closest) { *closest=gap; *index=i; }
         if (gap>.00001) continue;
         r=sub(r,mul(normal,probes[i].radius));
-        V lateral=cross(a.x,normal);
+        V lateral=truck ? sub(truck->spindle,mul(normal,dot(truck->spindle,normal))) : cross(a.x,normal);
         if (dot(lateral,lateral)<1e-10) lateral=cross(a.z,normal);
         lateral=unit(lateral);
         Contact *c=&list[n++];
         c->index=i;
-        c->normal=constraint(a,r,normal);
-        c->side=constraint(a,r,lateral);
-        c->along=constraint(a,r,cross(normal,lateral));
+        c->normal=wheelConstraint(a,r,normal,truck);
+        c->side=wheelConstraint(a,r,lateral,truck);
+        c->along=wheelConstraint(a,r,cross(normal,lateral),truck);
         double vn=speed(b,a,&c->normal);
         double bounce=vn<-.35 ? -vn*(i<4 ? .12 : initial.restitution) : 0;
         double bias=clamp(-.15*(gap+.00005)/dt,0,.3);
         c->target=bounce>bias ? bounce : bias;
     }
-    // No-slip longitudinal constraint at the loaded center of pressure. The
-    // rider carries inertia, not an imposed speed. Equal and opposite impulse
-    // on the rider, bounded by shoe/grip friction under the actual normal load.
-    Constraint traction=constraint(a,grip->point,(V){1,0,0});
-    if (grip->limit>0) traction.effective=1/(1/traction.effective+1/initial.riderMass);
+    // The rider shares the lateral acceleration of a carve through the
+    // same friction circle as the longitudinal push.
+    Shoe drive={.point=grip->point,.load=grip->limit/(.8*dt)};
+    if (grip->limit>0) {
+        drive.x=coupled(a,drive.point,(V){1,0,0});
+        drive.z=coupled(a,drive.point,(V){0,0,1});
+        // Allow lateral leg motion as the trucks steer under the hips.
+        // A rigid point constraint here makes the rider's entire mass yaw
+        // with an off-center foot, exciting an artificial steering wobble.
+        drive.compliance=1/(1200*dt);
+        drive.z.effective=1/(1/drive.z.effective+drive.compliance);
+    }
     if (shoes) for (int i=0;i<2;i++) {
         shoes[i].x=coupled(a,shoes[i].point,(V){1,0,0});
         shoes[i].z=coupled(a,shoes[i].point,(V){0,0,1});
@@ -186,9 +229,7 @@ static double contacts(Body *b,Axes a,double *closest,int *index,Grip *grip,Shoe
         gripShoe(b,a,grip,&shoes[k%2]);
         gripShoe(b,a,grip,&shoes[1-k%2]);
       } else if (grip->limit>0) {
-        double previous=traction.value;
-        solve(b,a,&traction,grip->vx,-grip->limit,grip->limit);
-        grip->vx-=(traction.value-previous)/initial.riderMass;
+        gripShoe(b,a,grip,&drive);
       }
       for (int j=0;j<n;j++) {
         Contact *c=&list[k%2 ? n-1-j : j];
@@ -199,9 +240,24 @@ static double contacts(Body *b,Axes a,double *closest,int *index,Grip *grip,Shoe
         solve(b,a,&c->along,0,-along,along);
       }
     }
-    grip->impulse=traction.value;
+    grip->impulse=drive.x.value;
+    grip->side=drive.z.value;
     double sum=0;
-    for (int j=0;j<n;j++) sum+=list[j].normal.value;
+    V wheelJ={0};
+    for (int j=0;j<n;j++) {
+        Contact *c=&list[j];
+        double jn=c->normal.value;
+        sum+=jn;
+        if (c->index>=4) continue;
+        hng[c->index/2].load+=jn/dt;
+        wheelJ=add(wheelJ,add(mul(c->normal.dir,jn),
+            add(mul(c->side.dir,c->side.value),mul(c->along.dir,c->along.value))));
+    }
+    // Estimate sustained ground reaction, not the instantaneous impact
+    // spike. Updated causally; the next step can use it for rider balance.
+    trucks->reaction=add(trucks->reaction,mul(sub(mul(wheelJ,1/dt),trucks->reaction),dt/.080));
+    trucks->tailLoad=hng[0].load;
+    trucks->noseLoad=hng[1].load;
     return sum;
 }
 
@@ -269,15 +325,18 @@ static void drift(Body *b,Axes a) {
 // produces (-dz*N,0,dx*N) about the rider COM. Request a 1/6 s damping
 // time, limited by the shoe span and available heel-to-toe pressure travel.
 // No change to net vertical impulse, no position or momentum projection.
-static void balance(Body *b,Axes a,Rider *r,Shoe shoes[2],double blend) {
+static void balance(Body *b,Axes a,Rider *r,Shoe shoes[2],V ground,double blend) {
     double total=shoes[0].load+shoes[1].load;
     if (total<=0) return;
     V target=sub(r->p,b->p);
     target.x-=6*r->L.z/total;
     target.z+=6*r->L.x/total;
     V span=sub(shoes[0].point,shoes[1].point);
-    V offset=sub(target,shoes[1].point);
     V along={a.x.x,0,a.x.z}, across={a.z.x,0,a.z.z};
+    // In a turn the horizontal wheel reaction also has a moment about the
+    // rider COM. Shift toward the outside of the turn to counter that moment.
+    target=sub(target,mul(across,target.y*dot(ground,across)/total));
+    V offset=sub(target,shoes[1].point);
     double share=clamp(dot(offset,along)/dot(span,along),.1,.9);
     shoes[0].load+=blend*(share*total-shoes[0].load);
     shoes[1].load=total-shoes[0].load;
@@ -295,13 +354,18 @@ EXPORT(simulate) double simulate(int count,int end,int resume) {
     if (count<0 || count>16 || end<resume || end>3200 || resume<0) return -2;
     Body b={initial.p,initial.v,initial.L,initial.q};
     Rider rider={add(initial.p,initial.riderOffset),initial.v,{0}};
-    Grip grip={.vx=initial.v.x};
+    Grip grip={.vx=initial.v.x,.vz=initial.v.z};
+    Trucks trucks={0};
     double strike=-1;
+    double forward=1,sideways=0;
     if (resume) {
         Frame f=frames[resume];
         Axes a=axes(f.q);
         b=(Body){sub(f.position,mul(a.y,deck)),f.velocity,f.momentum,f.q};
         drift(&b,a);
+        trucks=f.trucks;
+        trucks.maxLean=0;
+        moveTrucks(&trucks);
         rider=f.rider;
         rider.p=add(rider.p,mul(rider.v,dt));
     }
@@ -316,6 +380,13 @@ EXPORT(simulate) double simulate(int count,int end,int resume) {
         V airForce={0},airTorque={0};
         air(&b,a,&airForce,&airTorque);
         if (initial.riderMass>0) riderFlight(&rider);
+        // The shoe pushes follow the approach heading, not the board's
+        // subsequent flip or spin. Unweight after the carve has unwound.
+        if (initial.carve && ms==initial.gripUntil) {
+            V heading=unit((V){a.x.x,0,a.x.z});
+            forward=heading.x;
+            sideways=heading.z;
+        }
         for (int i=0;i<count;i++) {
             Pulse p=pulses[i];
             if (p.onStrike && strike<0) continue;
@@ -330,6 +401,11 @@ EXPORT(simulate) double simulate(int count,int end,int resume) {
                 p.point.x+=u*p.slide;
                 p.point.y+=u*p.rise;
             }
+            if (initial.carve && ms<.6*initial.gripUntil) {
+                double u=sin(pi*ms/(.6*initial.gripUntil));
+                p.point.z=clamp(p.point.z+initial.carve*u*u,-.09,.09);
+            }
+            if (sideways) force=(V){forward*force.x-sideways*force.z,force.y,sideways*force.x+forward*force.z};
             V r=rotate(a,p.point);
             shoes[side].point=r;
             shoes[side].load-=force.y;
@@ -350,7 +426,7 @@ EXPORT(simulate) double simulate(int count,int end,int resume) {
         // velocity, including flight drag, flick and catch reactions.
         if (resume) {
             double blend=clamp((ms-resume-80)/200,0,1);
-            if (blend>0) balance(&b,a,&rider,shoes,blend*blend*(3-2*blend));
+            if (blend>0) balance(&b,a,&rider,shoes,trucks.reaction,blend*blend*(3-2*blend));
             left=shoes[0].load;
             right=shoes[1].load;
             for (int i=0;i<2;i++) {
@@ -362,16 +438,20 @@ EXPORT(simulate) double simulate(int count,int end,int resume) {
             grip.vx=rider.v.x;
             grip.vz=rider.v.z;
         }
-        double normal=contacts(&b,a,&gap,&index,&grip,resume ? shoes : 0);
+        double normal=contacts(&b,a,&gap,&index,&grip,resume ? shoes : 0,&trucks);
         if (resume) {
             for (int i=0;i<2;i++) {
                 V j={shoes[i].x.value,0,shoes[i].z.value};
                 react(&rider,add(b.p,shoes[i].point),j);
             }
         } else if (grip.limit>0) {
-            react(&rider,add(b.p,grip.point),(V){grip.impulse,0,0});
+            react(&rider,add(b.p,grip.point),(V){grip.impulse,0,grip.side});
         }
         if (strike<0 && index>=4 && gap<=.00001 && normal>0) strike=ms;
+        for (int i=0;i<2;i++) {
+            double lean=absd(trucks.axle[i].lean);
+            if (lean>trucks.maxLean) trucks.maxLean=lean;
+        }
         if (step%2==0) {
             for (int i=0;i<2;i++) {
                 if (resume) {
@@ -381,13 +461,16 @@ EXPORT(simulate) double simulate(int count,int end,int resume) {
                     // Split the single preload traction impulse by pressure,
                     // preserving its net force and moment at the shared center.
                     push[i].x+=grip.impulse/dt*shoes[i].load/(left+right);
+                    push[i].z+=grip.side/dt*shoes[i].load/(left+right);
                 }
             }
             V offset=mul(a.y,deck);
             frames[step/2]=(Frame){position,b.q,b.v,b.L,left,right,gap,index,normal,airForce,airTorque,
                 sub(shoes[0].point,offset),sub(shoes[1].point,offset),
-                push[0].x,push[0].z,push[1].x,push[1].z,rider};
+                push[0].x,push[0].z,push[1].x,push[1].z,rider,trucks};
+            trucks.maxLean=0;
         }
+        moveTrucks(&trucks);
         if (initial.riderMass>0) rider.p=add(rider.p,mul(rider.v,dt));
         drift(&b,a);
     }

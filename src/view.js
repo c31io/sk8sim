@@ -1,5 +1,6 @@
 import * as T from 'three/webgpu';
 import { makeBoard, texture } from './board.js';
+import { steering } from './trucks.js';
 import { pushOverlay } from './pushes.js';
 import { footMotion } from './foot-motion.js';
 import { riderOverlay } from './rider.js';
@@ -31,7 +32,7 @@ export async function createView(canvas, selectCamera) {
   renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
   const scene = new T.Scene();
   const camera = new T.OrthographicCamera(-1,1,1,-1,.01,10);
-  const { board, soles } = makeBoard();
+  const { board, soles, tail, nose } = makeBoard();
   scene.add(...soles);
   const pushes = document.querySelector('#pushes');
   const drawPushes = pushOverlay(pushes);
@@ -56,12 +57,29 @@ export async function createView(canvas, selectCamera) {
   const blur = texture(256,256,shadow);
   const shade = plane(.97,.335,blur);
   shade.renderOrder = 1;
-  const contacts = [];
-  for (const x of [-.18,.18]) for (const z of [-.076,.076]) {
-    const spot = plane(.115,.081,blur);
-    spot.position.set(x,.001,z); spot.renderOrder = 2;
-    contacts.push(spot);
+  function truckView({ end, hanger, wheels }) {
+    const spots = wheels.map(() => {
+      const spot = plane(.115,.081,blur);
+      spot.renderOrder = 2;
+      return spot;
+    });
+    return lean => {
+      hanger.rotation.set(lean,end*steering*lean,0,'YXZ');
+      hanger.updateWorldMatrix(true,false);
+      // Project the axle's local +Z onto the ground for the contact heading.
+      const m = hanger.matrixWorld.elements;
+      const heading = Math.atan2(m[8],m[10]);
+      for (let i=0;i<wheels.length;i++) {
+        const spot = spots[i];
+        spot.position.copy(wheels[i].position).applyMatrix4(hanger.matrixWorld);
+        const lift = Math.max(0,spot.position.y-.027);
+        spot.position.y = .001;
+        spot.rotation.set(-Math.PI/2,heading,0,'YXZ');
+        spot.material.opacity = .61*Math.max(0,1-lift*28);
+      }
+    };
   }
+  const poseTail = truckView(tail), poseNose = truckView(nose);
   let azimuth, elevation, width, height, current, time, moveFeet;
   const frame = {};
   function draw() {
@@ -91,10 +109,10 @@ export async function createView(canvas, selectCamera) {
     camera.top = height*scale; camera.bottom = -camera.top;
     camera.updateProjectionMatrix();
     const center=showRider ? frame.riderY/2 : y-airborne*.19+lift*.38;
-    // Keep the takeoff line still during the bone instead of tracking away
-    // the lateral motion. Ease back into board tracking on the roll-away.
-    const follow=current.settings.boned ? T.MathUtils.smoothstep(time,current.land,current.land+160) : 1;
-    const lineZ=current.centerZ-z;
+    // Keep the original travel line fixed through the carve and jump.
+    // Ease back into board tracking on the roll-away.
+    const follow=current.settings.boned || current.settings.carve ? T.MathUtils.smoothstep(time,current.land,current.land+160) : 1;
+    const lineZ=-z;
     centerline.visible=follow<1;
     centerline.position.z=lineZ;
     centerline.material.opacity=1-follow;
@@ -107,10 +125,8 @@ export async function createView(canvas, selectCamera) {
     shade.rotation.set(-Math.PI/2,yaw,0,'YXZ');
     shade.scale.set(1,1+airborne*3,1);
     shade.material.opacity = .41/(1+airborne*9);
-    contacts.forEach(spot => {
-      const lift = airborne + spot.position.x*Math.sin(pitch);
-      spot.material.opacity = .61 * Math.max(0,1-Math.max(0,lift)*28);
-    });
+    poseTail(frame.tailLean);
+    poseNose(frame.noseLean);
     renderer.render(scene,camera);
     if (showRider) drawRider(camera,width,height,current,frame,time);
     drawPushes(camera,width,height,frame,current,time);

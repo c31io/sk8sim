@@ -3,12 +3,17 @@ import { inputs } from './loads.js';
 import { dynamics } from './dynamics.js';
 import { landingLoads, recovery } from './insole.js';
 import { takeoff, snap, popWidth, overlap } from './takeoff.js';
+import { stockStiffness, steering } from './trucks.js';
 
 export const tricks = ['Hippie jump', 'Ollie', 'Kickflip', 'Heelflip', 'FS pop shove-it', 'BS pop shove-it'];
 export const stances = ['Regular', 'Goofy'];
 export const modes = ['Normal', 'Switch', 'Fakie', 'Nollie'];
 export const surfaces = ['Smooth', 'Rough'];
 const weight = 65*9.81;
+
+// In a straight approach the rider bears on the midsole under the deck
+// centerline, not always on the ball marker (especially on heelflips).
+const ballOffset=[.035,.035,-.005,.070,.033,.033];
 
 // Ball-of-foot pressure locations in deck coordinates. Angles are measured
 // from across the deck toward the end closest to the shoe. Not universal fits.
@@ -18,13 +23,13 @@ export function preset(trick, mode, stance = 0) {
   const feet = [hand,-hand].map((sign,i) => {
     const pop = trick !== 0 && sign === end;
     const x = pop ? (sign > 0 ? .365 : .34) : [.18,.12,.105,.125,.16,.16][trick];
-    const z = pop ? 0 : [.035,.035,-.005,.070,.033,.033][trick];
+    const z = pop ? 0 : ballOffset[trick];
     const angle = pop ? 5 : [9,16,35,10,12,12][trick];
     return {side:i ? 'right' : 'left', pop, x:sign*x,z:hand*z,angle};
   });
   const landing = feet.map(({side}) => ({side,x:.18,z:trick>=4 ? 0 : .025,angle:9}));
   return {feet,landing,hand,shoe:.27,share:.5,popScale:1,travelScale:1,spinScale:1,guideScale:1,
-    boned:trick===1,catchScale:1,air:true,wind:0,crosswind:0};
+    boned:trick===1,catchScale:1,air:true,wind:0,crosswind:0,stiffness:stockStiffness,carve:0};
 }
 
 // Landing settings are in rider space. A half-turn swaps both deck axes.
@@ -53,8 +58,9 @@ function experiment(trick,mode,surface,settings) {
   const force=pop<0 ? 0 : commands.snapForce*popScale;
   const loads=takeoff(weight,jumpImpulse,share,pop,force,trick>=4);
   for (const [foot,curve] of loads.entries()) {
-    const {x,z}=feet[foot];
-    pulses.push({foot,start:0,width:curve.length/2,point:[x,.024+profile(x,z),z],force:[0,-1,0],curve});
+    const {x,z,pop}=feet[foot];
+    const center=pop ? z : Math.max(-.09,Math.min(.09,z-hand*ballOffset[trick]));
+    pulses.push({foot,start:0,width:curve.length/2,point:[x,.024+profile(x,center),center],force:[0,-1,0],curve});
   }
   // Transfer momentum while the shoe is still loaded, never during free
   // flight. The sign follows travel, not the end being popped. A hippie
@@ -81,7 +87,7 @@ function experiment(trick,mode,surface,settings) {
     const drag=commands.scoop ? 0 : -end*.036;
     const limit = Math.min(.098,halfWidth(x+drag/2));
     const reach = trick===2 || trick===3 ? spinScale : 1;
-    const z = Math.min(limit,Math.max(-limit,guide.z+hand*(commands.edge*reach-[0,.035,-.005,.070,.033,.033][trick])));
+    const z = Math.min(limit,Math.max(-limit,guide.z+hand*(commands.edge*reach-ballOffset[trick])));
     const down=commands.guide*guideScale;
     airbornePush(pulses,1-pop,0,width,x,z,down,commands.forward*down,commands.side*spinScale*guideScale,drag);
     if (commands.scoop && catchScale>0) {
@@ -97,9 +103,9 @@ function experiment(trick,mode,surface,settings) {
   }
   return {pulses,returns,direction,end,jumpImpulse,travel,snap,overlap,popWidth:pop<0 ? overlap : popWidth,duration:snap+820,
     // At the start of extension, assume a low COM 55 cm above the deck,
-    // midway between the shoes. Its subsequent path is not constrained.
-    riderMass:65,riderOffset:[(feet[0].x+feet[1].x)/2,.018+.55,(feet[0].z+feet[1].z)/2],
-    gripUntil:snap,velocity:[direction*3.6,0,0],
+    // midway between the loaded soles. Its subsequent path is not constrained.
+    riderMass:65,riderOffset:[(feet[0].x+feet[1].x)/2,.018+.55,(pulses[0].point[2]+pulses[1].point[2])/2],
+    gripUntil:snap,velocity:[direction*3.6,0,0],stiffness:settings.stiffness,carve:hand*settings.carve,
     position:[0,surface ? .066 : .064,0], amplitude:surface ? .0014 : 0, rolling:surface ? .042 : .014,
     restitution:surface ? .36 : .46,wind:[direction*wind,0,hand*crosswind],density:air ? 1.225 : 0};
 }
@@ -110,6 +116,7 @@ function analyze(run,config) {
   const f={};
   let release=snap+config.overlap,land=0,airborne=false,roll=0,yaw=0,prevRoll=0,prevYaw=0;
   let height=0,airPeak=0;
+  const trucks={clearance:Infinity,time:0,bite:null};
   const wrap = a => a>Math.PI ? a-2*Math.PI : a < -Math.PI ? a+2*Math.PI : a;
   for (let i=0;i<=duration;i++) {
     at(i,f);
@@ -117,6 +124,11 @@ function analyze(run,config) {
     prevRoll=f.roll; prevYaw=f.yaw;
     height=Math.max(height,f.y);
     airPeak=Math.max(airPeak,Math.hypot(f.airX,f.airY,f.airZ));
+    if (f.clearance<trucks.clearance) {
+      trucks.clearance=f.clearance;
+      trucks.time=i;
+      if (f.clearance<=0) { trucks.bite=land=i; break; }
+    }
     if (i<snap) continue;
     if (!end) {
       if (i>=release+2000*config.jumpImpulse/weight) {land=i;break;}
@@ -126,7 +138,7 @@ function analyze(run,config) {
   }
   if (!land) land=duration;
   const wheels=f.contact<4 && f.gap<.003 && (airborne || !end);
-  return {snap,release,land,roll,yaw,pitch:f.pitch,wheels,height,airPeak,airborne,strike,at,
+  return {snap,release,land,roll,yaw,pitch:f.pitch,wheels,height,airPeak,airborne,strike:strike<=land ? strike : -1,at,trucks,
     inFlight:airborne && f.gap>.00001};
 }
 
@@ -165,21 +177,32 @@ function intercept(run,result,config) {
   return time;
 }
 
-// Intersect the vertical through the rider COM with the axle plane, 55 mm
-// below the deck. Invert its projected X/Z basis, including yaw and tilt.
-// This is a conservative support test, not a constraint on airborne motion.
+// Signed distance of the rider's plumb line from a projected wheel edge.
+function edge(ax,az,bx,bz) {
+  return (ax*bz-az*bx)/Math.hypot(bx-ax,bz-az);
+}
+
+// Each rolling truck has its own projected track and steering angle. The
+// footprint is a quadrilateral; it need not be rectangular or symmetric.
 export function supportMargin(f) {
-  const {qx:x,qy:y,qz:z,qw:w}=f;
-  const up=1-2*(x*x+z*z);
-  if (up<=0) return -Infinity;
-  const dx=f.riderX-f.x+.11*(x*y-w*z), dz=f.riderZ-f.z+.11*(y*z+w*x);
-  const along=((1-2*(x*x+y*y))*dx-2*(x*z+w*y)*dz)/up;
-  const across=((1-2*(y*y+z*z))*dz-2*(x*z-w*y)*dx)/up;
-  return Math.min(.18-Math.abs(along),.076-Math.abs(across));
+  const {qx:x,qy:y,qz:z,qw:w,tailLean:t,noseLean:n}=f;
+  const xx=1-2*(y*y+z*z), xz=2*(x*z-w*y);
+  const yx=2*(x*y-w*z), yz=2*(y*z+w*x);
+  const zx=2*(x*z+w*y), zz=1-2*(x*x+y*y);
+  const dx=f.x-f.riderX-.055*yx, dz=f.z-f.riderZ-.055*yz;
+  const tx=dx-.18*xx, tz=dz-.18*xz, nx=dx+.18*xx, nz=dz+.18*xz;
+  const u=.076*Math.cos(t), v=.076*Math.cos(n);
+  const a=-u*Math.sin(t*steering), b=-.076*Math.sin(t), c=u*Math.cos(t*steering);
+  const d=v*Math.sin(n*steering), e=-.076*Math.sin(n), g=v*Math.cos(n*steering);
+  const sx=a*xx+b*yx+c*zx, sz=a*xz+b*yz+c*zz;
+  const hx=d*xx+e*yx+g*zx, hz=d*xz+e*yz+g*zz;
+  return Math.min(edge(tx-sx,tz-sz,nx-hx,nz-hz),edge(nx-hx,nz-hz,nx+hx,nz+hz),
+    edge(nx+hx,nz+hz,tx+sx,tz+sz),edge(tx+sx,tz+sz,tx-sx,tz-sz));
 }
 
 function rideAway(run,result,settings) {
-  const {land,wheels,inFlight}=result;
+  const {land,wheels,inFlight,trucks}=result;
+  if (trucks.bite!==null) return null;
   const contact=run.at(land);
   const up=1-2*(contact.qx**2+contact.qz**2);
   const nose=1-2*(contact.qy**2+contact.qz**2);
@@ -191,6 +214,8 @@ function rideAway(run,result,settings) {
     return null;
   }
 
+  trucks.clearance=contact.clearance;
+  trucks.time=land;
   const hand=settings.hand*Math.sign(nose);
   const absorb=settings.boned ? recovery : 160, duration=900;
   // Absorb incoming vertical momentum, then support weight. The reaction
@@ -223,6 +248,11 @@ function rideAway(run,result,settings) {
     for (const foot of feet) {
       if (last[foot.side]>foot.peak) { foot.peak=last[foot.side]; foot.time=t; }
     }
+    if (last.clearance<trucks.clearance) {
+      trucks.clearance=last.clearance;
+      trucks.time=t;
+      if (last.clearance<=0) { trucks.bite=finish=t; break; }
+    }
     if (supportMargin(last)<0) {
       result.balanceLost=finish=t;
       break;
@@ -246,7 +276,7 @@ export async function loadModel(bytes) {
     const sample={};
     const feet=settings.feet.map(foot=>({...foot,peak:0,time:0}));
     let driveTime=0,drivePeak=0;
-    for (let t=0;t<=snap+popWidth;t++) {
+    for (let t=0;t<=Math.min(snap+popWidth,result.land);t++) {
       result.at(t,sample);
       if (t<snap && sample.left+sample.right>drivePeak) {
         drivePeak=sample.left+sample.right;

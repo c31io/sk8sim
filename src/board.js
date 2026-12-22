@@ -106,9 +106,9 @@ export function makeBoard() {
   const metal = new T.MeshStandardMaterial({ color: 0x9da1ab, metalness: .52, roughness: .3 });
   const rubber = new T.MeshStandardMaterial({ color: 0x262333 });
   const urethane = new T.MeshStandardMaterial({ color: 0xfff7df });
-  const add = (geometry, material, x = 0, y = 0, z = 0) => {
+  const add = (geometry, material, x = 0, y = 0, z = 0, parent = board) => {
     const mesh = new T.Mesh(geometry,material);
-    mesh.position.set(x,y,z); board.add(mesh); return mesh;
+    mesh.position.set(x,y,z); parent.add(mesh); return mesh;
   };
   const laminate = [.006,.004,.0025,.0007,-.001,-.004,-.006];
   [0x211d32,0xe3ad73,0x824022,0xe3ae72,0xd09757,0x5637cb].forEach((color,i) => {
@@ -117,7 +117,16 @@ export function makeBoard() {
   add(deckSurface(.006), new T.MeshStandardMaterial({ map:texture(2048,512,grip) }));
   add(deckSurface(-.006), new T.MeshStandardMaterial({ map:texture(1536,384,graphic), side:T.BackSide }));
   const bolt = new T.CylinderGeometry(.0044,.0044,.001,12);
-  const axle = new T.CylinderGeometry(.009,.009,.155,20);
+  const base = new T.BoxGeometry(.07,.009,.054);
+  const socket = new T.CylinderGeometry(.011,.009,.023,16);
+  const kingpin = new T.CylinderGeometry(.005,.005,.049,12);
+  const barrel = new T.CylinderGeometry(.014,.014,.020,24);
+  const cone = new T.CylinderGeometry(.013,.010,.011,24);
+  const locknut = new T.CylinderGeometry(.008,.008,.007,6);
+  const pivot = new T.CylinderGeometry(.007,.013,.031,16);
+  const arm = new T.CylinderGeometry(.011,.013,.027,16);
+  const seat = new T.CylinderGeometry(.016,.016,.009,24);
+  const axle = new T.CylinderGeometry(.009,.009,.126,20);
   const wheel = new T.LatheGeometry([
     [.008,-.012],[.018,-.015],[.023,-.015],[.026,-.013],[.027,-.009],
     [.027,.009],[.026,.013],[.023,.015],[.018,.015],[.012,.011],[.008,.011],
@@ -126,21 +135,40 @@ export function makeBoard() {
   const bearing = new T.CylinderGeometry(.011,.011,.027,24);
   const nut = new T.CylinderGeometry(.006,.006,.032,6);
   const wheelRim = new T.TorusGeometry(.021,.00085,6,48);
-  for (const side of [-1,1]) {
-    const x = side*.18;
-    add(new T.BoxGeometry(.07,.009,.054),metal,x,-.011);
-    add(new T.CylinderGeometry(.021,.013,.046,16),metal,x,-.032).rotation.z = side*.25;
-    add(axle,metal,x,-.055).rotation.x = Math.PI/2;
-    add(new T.CylinderGeometry(.013,.013,.011,16),rubber,x-side*.023,-.037);
-    for (const sign of [-1,1]) {
+  function truck(end) {
+    const x = end*.18;
+    add(base,metal,x,-.010);
+    add(socket,metal,x+end*.023,-.025);
+    const pin = new T.Group();
+    pin.position.set(x-end*.024,-.042,0);
+    pin.rotation.z = -end*.30;
+    board.add(pin);
+    add(kingpin,metal,0,.004,0,pin);
+    add(barrel,rubber,0,.014,0,pin);
+    add(cone,rubber,0,-.0095,0,pin);
+    add(locknut,metal,0,-.0185,0,pin);
+
+    // The hanger rocks between the fixed pivot cup and the two bushings.
+    const hanger = new T.Group();
+    hanger.position.set(x,-.055,0);
+    board.add(hanger);
+    add(pivot,metal,end*.0115,.0105,0,hanger).rotation.z = -end*.83;
+    add(arm,metal,-end*.012,.0065,0,hanger).rotation.z = end*1.07;
+    add(seat,metal,-end*.024,.013,0,hanger).rotation.z = pin.rotation.z;
+    add(axle,metal,0,0,0,hanger).rotation.x = Math.PI/2;
+    const wheels = [-1,1].map(sign => {
       for (const dx of [-.026,.026]) add(bolt,metal,x+dx,.0065,sign*.021);
       const z = sign*.076;
-      add(wheel,urethane,x,-.055,z).rotation.y = sign < 0 ? Math.PI : 0;
-      add(wheelRim,rubber,x,-.055,z+sign*.015);
-      add(bearing,rubber,x,-.055,z).rotation.x = Math.PI/2;
-      add(nut,metal,x,-.055,z).rotation.x = Math.PI/2;
-    }
+      const tire = add(wheel,urethane,0,0,z,hanger);
+      tire.rotation.y = sign < 0 ? Math.PI : 0;
+      add(wheelRim,rubber,0,0,z+sign*.015,hanger);
+      add(bearing,rubber,0,0,z,hanger).rotation.x = Math.PI/2;
+      add(nut,metal,0,0,z,hanger).rotation.x = Math.PI/2;
+      return tire;
+    });
+    return { end, hanger, wheels };
   }
+  const tail = truck(-1), nose = truck(1);
   // Extruded soles stay readable edge-on. Their local origin is the same
   // ball-of-foot point as the pressure marker, at every shoe length.
   const soles = [true,false].map(left => {
@@ -154,5 +182,5 @@ export function makeBoard() {
     const edge = new T.MeshStandardMaterial({color:left ? 0x927dff : 0xff924d});
     return new T.Mesh(geometry,[face,edge]);
   });
-  return { board, soles };
+  return { board, soles, tail, nose };
 }

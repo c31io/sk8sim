@@ -49,6 +49,21 @@
           <span class="time"><strong id="elapsed">0.00</strong> / <span id="duration"></span> s</span>
           <label class="speed"><select id="speed" aria-label="Playback speed"><option value="0.1">0.1×</option><option value="0.25" selected>0.25×</option><option value="0.5">0.5×</option><option value="1">1×</option></select><i data-lucide="chevron-down"></i></label>
         </div>
+        <section id="trucks" aria-label="Truck response">
+          <table aria-label="Live truck angles and wheel loads">
+            <thead><tr><th>Truck</th><th>Lean</th><th>Steer</th><th>Wheel load</th></tr></thead>
+            <tbody>
+              <tr><th scope="row">Nose</th><td id="nose-lean"></td><td id="nose-steer"></td><td id="nose-load"></td></tr>
+              <tr><th scope="row">Tail</th><td id="tail-lean"></td><td id="tail-steer"></td><td id="tail-load"></td></tr>
+            </tbody>
+          </table>
+          <div class="truck-summary">
+            <div>Side travel <b id="side-travel"></b></div>
+            <div>Wheel gap <b id="wheel-gap"></b></div>
+            <button id="clearance" title="Seek to the smallest wheel-to-deck gap"><span></span><b></b></button>
+            <button id="bite" hidden></button>
+          </div>
+        </section>
         <section id="rider-panel" aria-label="Skater dynamics" hidden>
           <div class="kinematics">
             <span><b>Skater COM</b> <span id="com-position"></span> <strong id="support" hidden></strong></span>
@@ -90,8 +105,16 @@
             <div id="positions"></div>
           </div>
           <div id="drives" hidden>
-            <p>Change the forces without correcting the landing.</p>
+            <div id="bushings"></div>
+            <div class="bushing-summary">
+              <span id="bushing-result" role="status"></span>
+              <button id="stock" title="Reset only the bushing stiffness"></button>
+            </div>
+            <button id="fit">Find softest landing setup</button>
+            <p id="fit-status" role="status"></p>
+            <p>Tests both trucks at the same stiffness, in 5 N·m/rad steps. Requires a supported roll-away and 1 mm of landing clearance.</p>
             <div id="forces"></div>
+            <p>Approach lean shifts both pressure points toward the toes (+) or heels (−).</p>
             <label class="check"><input type="checkbox" id="air" checked> Air · 1.225 kg/m³</label>
             <div id="wind"></div>
           </div>
@@ -110,7 +133,7 @@
     <h3>Skater dynamics</h3>
     <p>Skater shows the estimated center of mass (COM), its dotted path, ground projection and horizontal distance from the board COM. The rider starts 55 cm above the deck, midway between the feet, moving with the board with zero initial angular momentum. Gravity, shoe reactions and air drag through the COM (estimated CdA 0.50 m²) determine its motion. There are no modeled joints or body orientation.</p>
     <p>Blue arrows show horizontal and vertical velocity. Teal and rose arrows show skater and board angular momentum directions about their own centers. Dot means toward you, cross means away. The signed plots use separate scales, the same time axis as Foot forces, and fixed world directions: X toward the initial nose, Y up, Z across the deck at the start. Angular momentum is not rotation speed. Shoe torques need not cancel about different centers.</p>
-    <p>The rider is free to move relative to the airborne board. Scheduled catches require the pressure points to be within an estimated 55 cm horizontally of the rider’s COM. From touchdown onward, the vertical through the COM must fall between both axles and both wheel tracks. Skater shows the closest margin. Outside this rectangle, the run ends at Balance lost. This conservative test does not model a recovery step or prove dynamic stability.</p>
+    <p>The rider is free to move relative to the airborne board. Scheduled catches require the pressure points to be within an estimated 55 cm horizontally of the rider’s COM. After contact the skater adjusts pressure in response to rotation and sustained lateral wheel forces. Skater shows the distance from the projected COM to the nearest edge of the four-wheel footprint as the trucks steer. Leaving that footprint ends the run at Balance lost. This conservative check does not model recovery steps or prove stability in a turn.</p>
     <h3>Reading the board</h3>
     <p>The longer end is the nose. The stripe marks the tail. In Top view, use Foot setup to move the L and R pressure dots. Positive angle opens the toes toward the nearest end. Shoe angle and length change the outline, not the force at a fixed dot.</p>
     <p>Dots mark the balls of the feet. The arrow starts at the modeled contact. On ollies and flips the guide shoe rolls onto its outside edge. The pressure travels up the kick during the push, with flips finishing on the outer toe or heel. The shoe paths illustrate the inputs, not measured tracking.</p>
@@ -123,8 +146,14 @@
     <p>Playback starts with the upward push. Both feet build pressure together. At 280 ms the shared push fades over 20 ms while the popping foot takes over, then unloads over 26 ms. A shove-it keeps light toe pressure through the start of the rebound. A hippie jump releases both feet together. Select Transfer to inspect the overlap.</p>
     <p>This idealized shape follows the timing pattern in <a href="https://www.thedailypush.com/content/how-to-increase-your-pop" target="_blank" rel="noopener">The Daily Push</a>, not a replay of a particular jump. The pop contributes to the same takeoff impulse as the jump, estimated for a rise of 15% of rider height. Changing pop force redistributes that effort. The 24 ms guide or flick and return loads are fitted inputs; the board is not steered to a landing.</p>
     <p>Along-track push scales a fitted push or pull on the deck during the loaded snap. A hippie jump shares it between the unloading feet. It changes the relative speed of the skater and board before release. It does not pull them together in flight.</p>
-    <p>The 2.25 kg board starts at 3.6 m/s. The solver integrates linear and angular momentum at 2 kHz. Wheel and wood contacts apply impact, friction and rolling resistance against the local slope. The deck and trucks are one rigid body. The wheels are rounded contact points, not independent spinning bodies. Roughness is a fixed corrugated surface. The grid is a distance reference.</p>
+    <p>The 2.25 kg board starts at 3.6 m/s. The solver integrates linear and angular momentum at 2 kHz. Wheel and wood contacts apply impact, friction and rolling resistance against the local slope. The wheels are rounded ground contacts, not independent spinning bodies. Roughness is a fixed corrugated surface. The grid is a distance reference.</p>
     <p>On a pop shove-it, the feet wind up as pressure comes off the wheels. The sideways pushes build together as the wood rebounds. They act in opposite directions at opposite ends, adding turning torque while largely cancelling sideways motion. Shove force scales both sideways pushes. Guide force changes just the guiding shoe’s contribution. That shoe can catch the other end as it comes around.</p>
+    <h3>Trucks and steering</h3>
+    <p>Each hanger can lean independently against a progressive bushing spring and damper. Lean is the axle’s rotation relative to the deck about the nose axis. Steer is the axle’s turn about the deck’s up axis. The nose and tail steer in opposite directions for the same lean. Wheel load is the sum of both wheels’ normal forces on that truck, in newtons.</p>
+    <p>The straight approach starts with midsole pressure centered across the board, not necessarily on the ball markers. Approach lean shifts that pressure toward toes (+) or heels (−) and releases it before pop. It does not set an angle or guarantee a landing. Steering changes the board’s path through wheel contact. Side travel measures the deck center from its original travel line, including sideways motion carried into flight.</p>
+    <h3>Bushings and wheel bite</h3>
+    <p>Stiffness is the restoring torque per radian of small lean, in N·m/rad per truck, not a durometer rating. Both trucks use the same setting. <span id="proof"></span></p>
+    <p>Wheel gap is the smallest clearance from any wheel to the underside of the deck. The model uses the outer wheel edges and a flat underside, ignoring extra space from rounded shoulders or concave. Select the minimum to inspect the tightest point from landing onward, or over the whole run if there was no landing. Contact means wheel bite. Simulated clearance is not a guarantee against real wheel bite.</p>
     <h3>Landing and roll-away</h3>
     <p>For a wheels-down return within 20° of upright and 30° of the travel axis, both feet load the deck at first contact. For a hippie jump they return at the estimated end of the jump. The default landing dots sit over the trucks, centered on shove-its and 25 mm toward the toes otherwise. On a shove-it the guide shoe catches at its landing spot and stays there. Changing that spot in Foot setup → Landing changes the airborne torque and can cause a missed landing.</p>
     <p>The stopping impulse comes from the rider’s downward momentum at touchdown. Absorption lasts 460 ms for boned ollies and 160 ms otherwise. Starting 80 ms after contact the skater shifts load between the feet and pressure up to 35 mm across the deck to damp body rotation. The soles stay planted. Shoe friction acts at the moving pressure points. A supported run continues for 900 ms after touchdown.</p>

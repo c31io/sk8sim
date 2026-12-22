@@ -7,6 +7,7 @@ import { Quaternion, Vector3 } from 'three/webgpu';
 import { footMotion } from '../src/foot-motion.js';
 import { rim } from '../src/sole.js';
 import { steadyGrip } from '../src/pushes.js';
+import { stockStiffness, proofLoad, progression, wheelGap } from '../src/trucks.js';
 
 const bytes = await readFile('public/physics.wasm');
 const solve = await dynamics(bytes);
@@ -244,10 +245,41 @@ function checkShove(m,id) {
 }
 
 // The support rectangle moves with both axles, not the world axes.
-const rotated={x:1,z:2,qx:0,qy:Math.SQRT1_2,qz:0,qw:Math.SQRT1_2,riderX:1,riderZ:2.17};
+const rotated={x:1,z:2,qx:0,qy:Math.SQRT1_2,qz:0,qw:Math.SQRT1_2,riderX:1,riderZ:2.17,tailLean:0,noseLean:0};
 near(supportMargin(rotated),.01);
 near(supportMargin({...rotated,riderX:1.09}),-.014);
 near(supportMargin({...rotated,riderZ:1.79}),-.03);
+
+// Load the outboard wheel at the proof force. One step softer must miss
+// the specified margin. This is independent of the fitted shoe curves.
+function proofGap(k) {
+  let q=.2;
+  for (let i=0;i<8;i++) {
+    const force=proofLoad*.076;
+    q-=(k*q*(1+progression*q*q)-force*Math.cos(q))/(k*(1+3*progression*q*q)+force*Math.sin(q));
+  }
+  return wheelGap(q);
+}
+near(wheelGap(0),.022);
+assert.ok(proofGap(stockStiffness)>=.001 && proofGap(stockStiffness-5)<.001);
+const soft=preset(0,0);
+soft.stiffness=50;
+const bite=simulate(0,0,0,soft);
+assert.ok(bite.trucks.bite>bite.land && bite.finish===bite.trucks.bite,'stop on actual landing bite');
+assert.ok(bite.at(bite.finish-1).clearance>0 && bite.at(bite.finish).clearance<=0,'first wheel contact');
+for (const sign of [-1,1]) {
+  const lean=preset(1,0);
+  lean.carve=sign*.03;
+  const carve=simulate(1,0,0,lean);
+  // Sample steering before the guide adds the boned ollie's own toe-side push.
+  const loaded=carve.at(100), release=carve.at(carve.snap+carve.popWidth), meet=carve.at(carve.land);
+  assert.ok(loaded.noseLean*sign<-.01 && loaded.tailLean*sign<-.01,'opposed steering from loaded axles');
+  assert.ok(carve.at(280).yaw*sign<-.02 && release.vz*sign>.12,'steering must change the takeoff velocity');
+  assert.ok((meet.z-release.z)*sign>.035 && meet.z*sign>.08 && carve.landing,'rolling carve must carry into the ollie');
+  const flight=carve.at(carve.strike+80);
+  near(flight.noseLoad+flight.tailLoad,0);
+  assert.ok(Math.max(Math.abs(flight.noseLean),Math.abs(flight.tailLean))<.001,'free hangers return to neutral');
+}
 
 const windblown=preset(0,0);
 windblown.crosswind=15;
@@ -268,7 +300,7 @@ const escaped=simulate(2,2,1,unreachable);
 assert.equal(escaped.catchTime,null,'cannot catch a board beyond reach');
 assert.equal(escaped.landing,null);
 
-let worstOffset=0, minSupport=Infinity;
+let worstOffset=0, minSupport=Infinity, tightest=Infinity;
 let count=0, worst=0;
 const failures=[];
 for (const [trick,name] of tricks.entries()) for (const [stance,rider] of stances.entries()) for (const [mode,label] of modes.entries()) {
@@ -305,6 +337,10 @@ for (const [trick,name] of tricks.entries()) for (const [stance,rider] of stance
     worstOffset=Math.max(worstOffset,offset);
     assert.ok(landing && m.land<landing.rolling && landing.rolling<m.finish && m.balanceLost===undefined,
       `${id}: missing roll-away at ${m.land}, offset ${offset}, margin ${supportMargin(f)}, lost ${m.balanceLost}`);
+    assert.equal(m.trucks.bite,null,`${id}: wheel bite`);
+    assert.ok(m.trucks.time>=m.land && m.trucks.time<=m.finish && m.trucks.clearance>=.001,`${id}: unsafe landing clearance`);
+    near(m.at(m.trucks.time).clearance,m.trucks.clearance);
+    tightest=Math.min(tightest,m.trucks.clearance);
     checkMotion(m,id);
     const exit=m.at(m.finish);
     assert.ok((exit.x-f.x)*m.direction>1 && exit.vx*m.direction>0,`${id}: no forward roll-away (${exit.x-f.x} m, ${exit.vx} m/s)`);
@@ -352,7 +388,9 @@ for (const [trick,name] of tricks.entries()) for (const [stance,rider] of stance
         assert.ok(sample.left+sample.right>=65*9.81,`${id}: no squat before drive`);
         near(sample.left,sample.right);
       }
+      assert.ok(sample.clearance>0 && sample.noseLoad>=0 && sample.tailLoad>=0,`${id}: wheel contact at ${t}`);
       if (t>=m.land) {
+        assert.ok(sample.clearance>=m.trucks.clearance,`${id}: unreported tighter clearance at ${t}`);
         const margin=supportMargin(sample);
         minSupport=Math.min(minSupport,margin);
         assert.ok(margin>=0,`${id}: unsupported at ${t} ms`);
@@ -392,6 +430,7 @@ for (const [trick,name] of tricks.entries()) for (const [stance,rider] of stance
 assert.equal(count,96);
 assert.deepEqual(failures,[]);
 console.log(`${count}/96 reference landings and loaded roll-aways. Worst rotation error: ${worst.toFixed(2)}°.`);
+console.log(`Stock ${stockStiffness} N·m/rad per truck; minimum landing clearance ${(tightest*1000).toFixed(2)} mm. Both carve directions and soft-bushing bite passed.`);
 console.log(`Maximum rider offset at touchdown: ${(1000*worstOffset).toFixed(1)} mm. Minimum support margin through roll-away: ${(1000*minSupport).toFixed(1)} mm.`);
 
 // At 1/4 speed, successive 60 Hz frames are roughly 4 ms apart. Rough

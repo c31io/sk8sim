@@ -1,10 +1,12 @@
 import { panels } from './geometry.js';
+import { steering, progression, axleInertia, dampingRatio, stockStiffness, wheelGap } from './trucks.js';
 
 const fields = ['x','y','z','qx','qy','qz','qw','vx','vy','vz','lx','ly','lz',
   'left','right','gap','contact','normalImpulse','airX','airY','airZ','torqueX','torqueY','torqueZ',
   'leftPointX','leftPointY','leftPointZ','rightPointX','rightPointY','rightPointZ',
   'leftForceX','leftForceZ','rightForceX','rightForceZ',
-  'riderX','riderY','riderZ','riderVx','riderVy','riderVz','riderLx','riderLy','riderLz'];
+  'riderX','riderY','riderZ','riderVx','riderVy','riderVz','riderLx','riderLy','riderLz',
+  'tailLean','tailRate','noseLean','noseRate','tailLoad','noseLoad','maxLean','groundX','groundY','groundZ'];
 
 const loads = fields.indexOf('left');
 const shear = fields.indexOf('leftForceX');
@@ -15,12 +17,13 @@ export async function dynamics(bytes) {
   const view = (address,length) => new Float64Array(wasm.memory.buffer,address,length);
   const raw = view(wasm.samples(),3201*fields.length);
   const curves=[0,1].map(i=>view(wasm.curve(i),3200));
-  const initial = view(wasm.state(),26);
+  const initial = view(wasm.state(),32);
   const commands = view(wasm.inputs(),16*13);
   panels(view(wasm.airfoil(),64*7));
   function at(ms, out = {}) {
     const offset = Math.round(ms)*fields.length;
     for (let i=0;i<fields.length;i++) out[fields[i]]=raw[offset+i];
+    out.clearance=wheelGap(out.maxLean);
     const {qx:x,qy:y,qz:z,qw:w}=out;
     out.roll = Math.atan2(2*(w*x-y*z),1-2*(x*x+z*z));
     out.pitch = Math.asin(Math.min(1,Math.max(-1,2*(x*y+w*z))));
@@ -67,8 +70,10 @@ export async function dynamics(bytes) {
   }
   return function run({position=[0,.064,0], velocity=[3.6,0,0], momentum=[0,0,0], orientation=[0,0,0,1],
     amplitude=0, rolling=.014, restitution=.46, gravity=9.81, wind=[0,0,0], density=1.225, pulses=[], duration=1100,
-    riderMass=0,gripUntil=0,riderOffset=[0,.568,0]}) {
-    initial.set([...position,...velocity,...momentum,...orientation,amplitude,rolling,restitution,gravity,...wind,density,riderMass,gripUntil,...riderOffset]);
+    riderMass=0,gripUntil=0,riderOffset=[0,.568,0],stiffness=stockStiffness,carve=0}) {
+    const damping=2*dampingRatio*Math.sqrt(stiffness*axleInertia);
+    initial.set([...position,...velocity,...momentum,...orientation,amplitude,rolling,restitution,gravity,...wind,density,riderMass,gripUntil,...riderOffset,
+      stiffness,progression,axleInertia,damping,steering,carve]);
     return {strike:integrate(pulses,duration),at,raw,duration,integrate,gripDirection};
   };
 }

@@ -43,7 +43,20 @@ canvas:active { cursor:grabbing; }
 .board-l { stroke:var(--board); }
 .horizontal, .vertical { stroke:var(--velocity); }
 #rider { width:auto; padding:0 11px; font-size:13px; gap:5px; }
-#rider-panel { border-top:1px solid var(--line); padding:14px 23px; font-size:12px; font-variant-numeric:tabular-nums; }
+#rider-panel, #trucks { border-top:1px solid var(--line); padding:14px 23px; font-size:12px; font-variant-numeric:tabular-nums; }
+#trucks { display:grid; grid-template-columns:minmax(0,1.25fr) minmax(226px,1fr); align-items:center; gap:5px 5%; }
+#trucks table { border-collapse:collapse; table-layout:fixed; text-align:right; }
+#trucks th, #trucks td { padding:3px 0; font-weight:550; }
+#trucks th:first-child { width:18%; text-align:left; }
+#trucks th:last-child { width:31%; }
+#trucks thead, .truck-summary { color:var(--muted); }
+.truck-summary div, .truck-summary button, .bushing-summary { display:flex; justify-content:space-between; align-items:center; padding:3px 0; }
+.truck-summary b { font-weight:600; }
+.truck-summary div b { color:#21233b; }
+.truck-summary button, #stock { color:var(--accent); font-size:12px; border-radius:5px; }
+.truck-summary button { width:100%; }
+#clearance b, #stock { text-decoration:underline; text-underline-offset:3px; }
+#bite { background:#fff2dc; color:#9d4406; justify-content:center; font-weight:650; }
 .kinematics, .momentum-title, .plots>div>div, .axes { display:flex; align-items:center; flex-wrap:wrap; justify-content:space-between; gap:5px 12px; }
 .kinematics { color:var(--muted); }
 .kinematics b, #rider-plot strong { color:var(--rider); margin-right:5px; }
@@ -160,6 +173,12 @@ dialog p { font-size:14px; margin-top:12px; }
 .setting { display:grid; grid-template-columns:91px 1fr 58px; min-height:34px; }
 .setting output { text-align:right; font-variant-numeric:tabular-nums; }
 .setting input { min-width:0; }
+#bushings .setting { grid-template-columns:auto 1fr 81px; }
+.bushing-summary { font-size:12px; font-weight:550; gap:5px; flex-wrap:wrap; }
+#bushing-result.warning { color:#9d4406; }
+#fit { padding:8px 12px; margin-top:8px; background:var(--tint); color:var(--accent); font-size:13px; font-weight:600; }
+#fit:disabled { opacity:.55; }
+#fit-status:empty { display:none; }
 #positions,#forces,#wind { margin-top:12px; }
 #revert { color:var(--accent); font-size:13px; padding:8px; margin-top:8px; }
 .result { display:grid; grid-template-columns:1.25fr repeat(5,1fr); padding:19px 0; margin-top:18px; }
@@ -172,7 +191,7 @@ dialog p { font-size:14px; margin-top:12px; }
   .result strong { font-size:14px; }
 }
 @media (max-width:1150px) {
-  #rider-panel { padding:14px; }
+  #rider-panel, #trucks { padding:14px; }
   .plots { grid-template-columns:repeat(auto-fit,minmax(min(255px,100%),1fr)); }
   #rider span { display:none; }
   #rider { width:39px; padding:0; }
@@ -215,6 +234,8 @@ dialog p { font-size:14px; margin-top:12px; }
   #camera button:first-child { padding:0 8px; }
   .drag { font-size:11px; gap:4px; }
   .transport { padding:14px 12px; gap:6px; }
+  #trucks { grid-template-columns:1fr; padding:9px 14px; }
+  .truck-summary { border-top:1px solid var(--line); padding-top:5px; }
   #play { width:37px; height:37px; }
   #reset { padding:3px; }
   .time { font-size:11px; }

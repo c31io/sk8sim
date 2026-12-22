@@ -5,6 +5,7 @@ import { createIcons, UserRound, Info, Footprints, Maximize, Orbit, Play, Pause,
 import { loadModel, preset, tricks, stances, modes, surfaces } from './model.js';
 import { createView } from './view.js';
 import { momentumPlots } from './rider.js';
+import { proofLoad, stockStiffness, steering } from './trucks.js';
 
 const $ = selector => document.querySelector(selector);
 const icons = {UserRound, Info, Footprints, Maximize, Orbit, Play, Pause, RotateCcw,
@@ -79,7 +80,7 @@ function drawForces(model) {
     compressed.push({start,end,saved});
     span-=saved;
   }
-  compress(0,model.snap,48);
+  compress(0,Math.min(model.snap,model.finish),48);
   for (let i=3;i<count;i+=3) {
     const start=Math.max(model.snap,values[i-3]), end=Math.min(model.land,values[i]);
     if (end-start>40) compress(start,end,18);
@@ -105,7 +106,7 @@ function drawForces(model) {
   const bands=svg;
   const label=(t,name)=>`<text x="${x(t)}" y="0" text-anchor="middle">${name}</text>`;
   svg+=label(model.snap/2,'Jump');
-  if (model.end) svg+=label(model.snap+model.overlap,'Pop');
+  if (model.end && model.finish>=model.snap+model.overlap) svg+=label(model.snap+model.overlap,'Pop');
   if (model.landing) {
     svg+=label((model.land+model.landing.rolling)/2,'Landing');
     svg+=`<path d="M${x(model.land)} 5V111" stroke="#858ba2" stroke-dasharray="2 3"/>`;
@@ -133,7 +134,7 @@ function drawForces(model) {
     ticks+=tick(t);
     lastTick=at;
   }
-  if (model.landing) ticks+=tick(model.land);
+  if (model.landing && x(model.finish)-x(model.land)>=31) ticks+=tick(model.land);
   ticks+=tick(model.finish);
   svg+=ticks;
   const paths=['','',''];
@@ -154,7 +155,53 @@ function drawForces(model) {
   return {x,bands,ticks,seek:t=>cursor.setAttribute('transform',`translate(${x(t)},0)`)};
 }
 
+function gapText(meters) {
+  if (meters>0 && meters<.000005) return '<0.01 mm';
+  return `${(meters*1000).toFixed(2)} mm`;
+}
+
+function truckReadout(m,seek) {
+  const {bite,time,clearance}=m.trucks;
+  const minimum=m.landing ? 'Min landing gap' : 'Min run gap';
+  const gap=gapText(clearance);
+  $('#clearance span').textContent=minimum;
+  $('#clearance b').textContent=`${gap} · ${time} ms`;
+  $('#clearance').onclick=()=>seek(time);
+  const warning=$('#bite');
+  warning.hidden=bite===null;
+  warning.textContent=bite===null ? '' : `Wheel bite · ${bite} ms`;
+  warning.onclick=()=>seek(bite);
+  const result=$('#bushing-result');
+  result.classList.toggle('warning',bite!==null);
+  result.textContent=bite!==null ? warning.textContent : `${minimum}: ${gap}`;
+
+  const travel=$('#side-travel'), current=$('#wheel-gap');
+  const angle=r=>`${(Math.round(r*1800/Math.PI)/10).toFixed(1)}°`;
+  function truck(name,end) {
+    const lean=$(`#${name}-lean`), steer=$(`#${name}-steer`), load=$(`#${name}-load`);
+    return (r,n)=>{
+      lean.textContent=angle(r);
+      steer.textContent=angle(steering*r*end);
+      load.textContent=`${Math.round(n)} N`;
+    };
+  }
+  const nose=truck('nose',1), tail=truck('tail',-1);
+  return f=>{
+    nose(f.noseLean,f.noseLoad);
+    tail(f.tailLean,f.tailLoad);
+    current.textContent=gapText(f.clearance);
+    const mm=Math.round(f.z*m.settings.hand*1000);
+    travel.textContent=mm ? `${Math.abs(mm)} mm ${mm<0?'heel':'toe'} side` : '0 mm';
+  };
+}
+
 function breakdown(m, seek) {
+  const trucks=truckReadout(m,seek);
+  const {bite}=m.trucks;
+  function relativeOffset(f) {
+    const mm=Math.round((f.z-f.riderZ)*m.settings.hand*1000);
+    return `${Math.abs(mm)} mm ${mm<0?'heel':'toe'} side of COM`;
+  }
   const pop = m.feet.find(f=>f.pop);
   const guide = m.feet.find(f=>!f.pop);
   const phases = [[0,'Jump',`Both feet push together. ${Math.round(m.drivePeak)} N combined at ${m.driveTime} ms.`,m.driveTime]];
@@ -180,8 +227,7 @@ function breakdown(m, seek) {
       if (m.catchTime!==null) {
         const t=Math.round(m.catchTime);
         if (m.settings.boned) {
-          const offset=Math.round((m.at(t+20).z-m.centerZ)*m.settings.hand*1000);
-          phases.push([t,'Bone',`${offset} mm toe side. Both feet push back toward the takeoff line.`,t+23]);
+          phases.push([t,'Bone',`${relativeOffset(m.at(t+23))}. Both feet push the deck back under the skater.`,t+23]);
         } else if (m.trick>=4) {
           const x=m.returns[0].point[0];
           phases.push([t,'Catch',`${guide.side} foot catches at its landing spot · ${Math.round(Math.abs(x)*1000)} mm toward the ${x>0?'nose':'tail'}.`,t+12]);
@@ -194,18 +240,21 @@ function breakdown(m, seek) {
     phases.push([m.release, 'Lift off', 'Release both feet together. The wheels stay on the ground.']);
     phases.push([Math.round((m.release+m.land)/2), 'Clear', 'The unloaded deck keeps rolling under the jump.']);
   }
-  const label = !pop ? 'Rolling' : !m.airborne ? 'No launch' : m.inFlight ? 'Still airborne' : m.wheels ? 'Wheel contact' : 'Deck contact';
+  const label = bite!==null && bite<=m.land ? 'Wheel bite' : !pop ? 'Rolling' : !m.airborne ? 'No launch' : m.inFlight ? 'Still airborne' : m.wheels ? 'Wheel contact' : 'Deck contact';
   if (m.landing) {
     const {feet,rolling,distance,speed}=m.landing;
     const location = f => `${Math.round(Math.abs(f.x)*1000)} mm toward ${f.x>0?'nose':'tail'}`;
     phases.push([m.land,'Landing',`L: ${location(feet[0])}. R: ${location(feet[1])}.`]);
-    if (m.balanceLost===undefined || m.balanceLost>rolling) {
+    if (bite===null && (m.balanceLost===undefined || m.balanceLost>rolling)) {
       phases.push([rolling,'Roll away',`${distance.toFixed(2)} m from landing · exit speed ${speed.toFixed(2)} m/s.`]);
     }
-  } else if (m.balanceLost===undefined) {
+  } else if (bite===null && m.balanceLost===undefined) {
     phases.push([m.land,label,m.airborne ? 'No stable two-foot landing.' : 'The deck did not clear the ground.']);
   }
-  if (m.balanceLost!==undefined) {
+  if (bite!==null) {
+    while (phases.length && phases.at(-1)[0]>bite) phases.pop();
+    phases.push([bite,'Wheel bite','A wheel touches the underside of the deck.']);
+  } else if (m.balanceLost!==undefined) {
     phases.push([m.balanceLost,'Balance lost','The skater’s COM projects outside the wheels. No further shoe loads.']);
   }
   const angle = r => `${Math.round(r*180/Math.PI)}°`;
@@ -223,12 +272,12 @@ function breakdown(m, seek) {
   let previous=-1;
   const sample={};
   return ms => {
+    const f=m.at(ms,sample);
+    trucks(f);
     const active = phases.findLastIndex(([t]) => ms >= t);
-    const showOffset=(m.trick>=4 || m.settings.boned) && ms<m.land;
+    const showOffset=(m.trick>=4 || m.settings.boned) && ms>=m.snap && ms<m.land && (bite===null || ms<bite);
     if (showOffset) {
-      const f=m.at(ms,sample);
-      const offset=Math.round((f.z-m.centerZ)*m.settings.hand*1000);
-      const distance=`${Math.abs(offset)} mm ${offset<0?'heel':'toe'} side`;
+      const distance=relativeOffset(f);
       $('#description').textContent=m.settings.boned ? `Boned ollie · ${distance} · ${angle(-m.end*f.pitch)} lead end` :
         `${angle(f.yaw)} yaw · ${distance}`;
     }
@@ -236,7 +285,7 @@ function breakdown(m, seek) {
     previous=active;
     if (!showOffset) {
       const [,name,detail]=phases[active];
-      $('#description').textContent = name==='Balance lost' ? name :
+      $('#description').textContent = name==='Balance lost' || name==='Wheel bite' ? name :
         ms>=m.land || name==='Catch' ? `${name} · ${detail}` : descriptions[m.trick];
     }
     Array.from($('#sequence').children).forEach((b,i) => b.classList.toggle('active', i===active));
@@ -269,8 +318,11 @@ async function init() {
   })(0);
   createIcons({icons});
   $('#notes').onclick = () => $('dialog').showModal();
+  $('#proof').textContent=`The default (${stockStiffness} N·m/rad) is the softest 5 N·m/rad step leaving at least 1 mm in an estimated single-wheel load test. It puts one truck’s entire share of a 160 ms landing on one wheel (about ${Math.round(proofLoad)} N), assuming equal load between trucks and descent at takeoff speed.`;
+  $('#stock').textContent=`Default: ${stockStiffness} N·m/rad`;
+  const physics=fetch('/physics.wasm').then(res=>res.arrayBuffer());
   const [simulate, view] = await Promise.all([
-    fetch('/physics.wasm').then(res => res.arrayBuffer()).then(loadModel),
+    physics.then(loadModel),
     createView($('canvas'), name => selectCamera(views.indexOf(name))),
   ]);
   const panel=$('#rider-panel');
@@ -284,7 +336,7 @@ async function init() {
       landed=onDeck;
       showPeaks(model,landed && model.landing);
       selectPose(landed ? 1 : 0);
-      if (switched) controls();
+      if (switched) controls(true);
     }
     slider.value = Math.round(ms);
     slider.style.setProperty('--progress', `${100*ms/model.finish}%`);
@@ -310,16 +362,13 @@ async function init() {
   function skip(t,refresh=false) { playing(false); seek(t,refresh); }
   function changePreset(reset=false) {
     const defaults = preset(trick,mode,stance);
-    settings = reset ? defaults : {...defaults,shoe:settings.shoe,air:settings.air,wind:settings.wind,crosswind:settings.crosswind};
+    settings = reset ? defaults : {...defaults,shoe:settings.shoe,stiffness:settings.stiffness,carve:settings.carve,
+      air:settings.air,wind:settings.wind,crosswind:settings.crosswind};
     controls();
     setup();
   }
-  function controls() {
-    $('#lock').checked=settings.fixedSurface!==undefined;
-    $('#ollie-style').hidden=trick!==1;
-    selectStyle(settings.boned ? 0 : 1);
-    $('#air').checked=settings.air;
-    for (const id of ['#positions','#forces','#wind']) $(id).replaceChildren();
+  function controls(positionsOnly=false) {
+    $('#positions').replaceChildren();
     function slider(group,name,object,key,unit,scale,min,max,step=1) {
       const label = document.createElement('label');
       label.className='setting';
@@ -329,9 +378,10 @@ async function init() {
         label.querySelector('output').value=`${input.value}${unit}`;
         input.style.setProperty('--progress',`${(input.value-min)*100/(max-min)}%`);
       };
-      input.oninput=()=>{object[key]=Number(input.value)/scale;show();setup(landed && group==='#positions');};
+      input.oninput=()=>{object[key]=Number(input.value)/scale;show();setup(group);};
       show();
       $(group).append(label);
+      return input;
     }
     slider('#positions','Shoe length',settings,'shoe',' cm',100,22,33,.5);
     const contacts = landed ? settings.landing : settings.feet;
@@ -345,6 +395,15 @@ async function init() {
       slider('#positions',`${name} · across`,foot,'z',' mm',acrossScale,-acrossLimit,acrossLimit,5);
       slider('#positions',`${name} · angle`,foot,'angle','°',1,-20,65);
     }
+    // Scrubbing across touchdown must not replace a slider being dragged.
+    if (positionsOnly) return;
+    $('#lock').checked=settings.fixedSurface!==undefined;
+    $('#ollie-style').hidden=trick!==1;
+    selectStyle(settings.boned ? 0 : 1);
+    $('#air').checked=settings.air;
+    for (const id of ['#bushings','#forces','#wind']) $(id).replaceChildren();
+    const stiffness=slider('#bushings','Bushing stiffness',settings,'stiffness',' N·m/rad',1,5,400,5);
+    $('#stock').onclick=()=>{stiffness.value=stockStiffness;stiffness.oninput();};
     slider('#forces','Left jump share',settings,'share','%',100,30,70);
     slider('#forces','Along-track push',settings,'travelScale','%',100,0,140);
     if (trick) {
@@ -353,6 +412,7 @@ async function init() {
       if(trick>1) slider('#forces',trick<4?'Flick reach':'Shove force',settings,'spinScale','%',100,0,140);
       if(settings.boned || trick>1) slider('#forces',settings.boned?'Return push':'Catch force',settings,'catchScale','%',100,0,140);
     }
+    slider('#forces','Approach lean',settings,'carve',' mm',1000,-30,30,1);
     slider('#wind','Tailwind',settings,'wind',' m/s',1,-15,15,.5);
     slider('#wind','Crosswind',settings,'crosswind',' m/s',1,-15,15,.5);
     $('#wind').hidden=!settings.air;
@@ -360,7 +420,42 @@ async function init() {
   $('#lock').onchange=e=>{ settings.fixedSurface=e.target.checked ? surface : undefined; setup(); };
   $('#air').onchange=e=>{ settings.air=e.target.checked; $('#wind').hidden=!settings.air; setup(); };
   $('#revert').onclick=()=>changePreset(true);
-  function setup(previewLanding=false) {
+  // Test the same inputs, in ascending order: changing the stiffness can
+  // change the pop and catch, so successful landings are not monotonic.
+  const fit=$('#fit'), fitStatus=$('#fit-status');
+  let fitting;
+  fit.onclick=async()=>{
+    const original=model;
+    fit.disabled=true;
+    fitStatus.textContent='Testing landings…';
+    // A second WASM instance keeps the playback samples intact during fitting.
+    fitting ??= physics.then(loadModel);
+    const test=await fitting;
+    const candidate={...settings};
+    for (let k=5;k<=400;k+=5) {
+      if (model!==original) return;
+      candidate.stiffness=k;
+      const run=test(trick,mode,surface,candidate);
+      const roll=trick===2 ? -2 : trick===3 ? 2 : 0;
+      const yaw=trick<4 ? 0 : (trick===4 ? 1 : -1)*(mode===1 ? -1 : 1);
+      if (run.landing && run.balanceLost===undefined && run.trucks.bite===null && run.trucks.clearance>=.001 &&
+          Math.abs(run.roll-roll*settings.hand*Math.PI)<Math.PI/6 && Math.abs(run.yaw-yaw*settings.hand*Math.PI)<Math.PI/6) {
+        const slider=$('#bushings input');
+        slider.value=k;
+        slider.oninput();
+        fitStatus.textContent=`Softest tested for this run: ${k} N·m/rad.`;
+        return;
+      }
+      await new Promise(requestAnimationFrame);
+    }
+    if (model===original) {
+      fit.disabled=false;
+      fitStatus.textContent='No supported landing with 1 mm clearance in this range.';
+    }
+  };
+  function setup(group) {
+    fit.disabled=false;
+    fitStatus.textContent='';
     model = simulate(trick, mode, surface, settings);
     $('h1').textContent = tricks[trick];
     // A misplaced shove catch can prevent touchdown. Keep its sliders usable.
@@ -372,7 +467,8 @@ async function init() {
     curve = drawForces(model);
     momenta=panel.hidden ? null : momentumPlots(model,curve);
     phase = breakdown(model,skip);
-    skip(previewLanding && canEditLanding ? model.land : 0,true);
+    const previewLanding=group==='#positions' && landed && canEditLanding;
+    skip(group==='#bushings' ? model.trucks.time : previewLanding ? model.land : 0,true);
   }
   $('#play').onclick = () => {
     if (ms === model.finish) seek(0);
