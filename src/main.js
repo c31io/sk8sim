@@ -234,9 +234,14 @@ function breakdown(m, seek) {
           if (peak+1<m.land) phases.push([peak+1,'Back drag',`${pop.side} foot pulls back. ${guide.side} foot checks the rotation as the board comes under the skater.`,Math.min(t+rear.width*.75,m.land)]);
         } else if (m.trick>=4) {
           const x=m.returns[0].point[0];
-          phases.push([t,'Catch',`${guide.side} foot catches ${Math.round(Math.abs(x)*1000)} mm toward the ${x>0?'nose':'tail'}. ${pop.side} foot follows as the catch finishes.`,t+12]);
+          const rear=m.landing?.feet.find(f=>f.side===pop.side);
+          const follow=rear ? ` ${pop.side} foot settles ${rear.plant-t} ms later.` : '';
+          phases.push([t,'Catch',`${guide.side} foot catches ${Math.round(Math.abs(x)*1000)} mm toward the ${x>0?'nose':'tail'}.${follow}`,t+m.returns[0].width/2]);
         } else {
-          phases.push([t,'Catch',`${pop.side} foot brakes the roll. ${guide.side} foot follows 12 ms later.`,t+6]);
+          const follow=m.returns[1];
+          const detail=follow ? `${guide.side} foot follows ${follow.grip.plant-t} ms later.` : `${guide.side} foot misses the rail.`;
+          const inspect=follow ? Math.floor((t+follow.grip.plant)/2) : t+m.returns[0].width/2;
+          phases.push([t,'Catch',`${pop.side} foot brakes the roll. ${detail}`,inspect]);
         }
       }
     } else phases.push([m.snap+m.popWidth,'Release','No wood strike. No guide impulse applied.']);

@@ -3,6 +3,8 @@ import { halfWidth, profile } from './geometry.js';
 import { outside, toe, heel, rim } from './sole.js';
 
 const up = new Vector3(0,1,0);
+// Assumed active ankle recovery speed, radians per millisecond.
+const ankleRate=.010;
 const smooth = t => t<=0 ? 0 : t>=1 ? 1 : t*t*(3-2*t);
 const mix = (a,b,t) => a+(b-a)*t;
 const pose = () => ({position:new Vector3(),quaternion:new Quaternion()});
@@ -155,19 +157,20 @@ export function footMotion(model) {
       if (lift>0) out.position.add(shift.set(0,lift+.00001,0).applyQuaternion(board));
     }
 
-    // The rail is a pressure point under the toe or heel. Rock the ankle
-    // as the catch impulse dies out, without translating the ball to it.
+    // Meet the rising rail in a reachable world orientation. As the roll
+    // slows, transfer from that orientation to the loaded deck tangent.
+    const to=pose(), touchdown=at(meet);
+    const catchPose=flip && intercept ? new Quaternion()
+      .set(touchdown.qx,touchdown.qy,touchdown.qz,touchdown.qw)
+      .multiply(rotation.setFromAxisAngle(lateral,target.bank))
+      .multiply(rotation.setFromAxisAngle(up,finalHeading)) : null;
     function seat(out,frame,time) {
       planted(out,frame,target.x,target.z,finalHeading);
-      let tilt=0;
-      if (flip && intercept) {
-        const bank=intercept.point[2]*hand>0 ? .14 : -.14;
-        tilt=bank*(1-smooth((time-meet)/intercept.width));
-        out.quaternion.multiply(rotation.setFromAxisAngle(lateral,tilt));
-      }
-      clearRim(out,frame,tilt===0);
+      const angle=catchPose ? catchPose.angleTo(out.quaternion) : 0;
+      const reach=ankleRate*(time-meet);
+      if (angle>reach) out.quaternion.slerp(catchPose,1-reach/angle);
+      clearRim(out,frame,angle<=reach);
     }
-    const to=pose(), touchdown=at(meet);
     if (target) seat(to,touchdown,meet);
     else {
       // A missed board doesn't carry the feet with it. Bring the unplanted
@@ -230,7 +233,9 @@ export function footMotion(model) {
             shift.y+=gap*(1-align);
           }
           out.position.lerp(shift,align);
-          out.quaternion.slerp(rotation.multiplyQuaternions(board,grip.quaternion),align);
+          // A free foot aims at the interception pose, not the current
+          // roll angle of the still-flipping deck underneath it.
+          if (!flip) out.quaternion.slerp(rotation.multiplyQuaternions(board,grip.quaternion),align);
         }
         if (flick) {
           // Aim the actual toe/heel below its release height, independent

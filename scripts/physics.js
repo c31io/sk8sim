@@ -158,7 +158,8 @@ function checkMotion(m,id) {
       const off=m.strike+24;
       seek(Math.round(off));
       const from=atTip();
-      seek(Math.round(off+.20*(m.catchTime+12-off)));
+      const join=m.landing.feet[i].plant;
+      seek(Math.round(off+.20*(join-off)));
       const edge=(m.trick===2?-1:1)*m.settings.hand;
       const exit=atTip();
       assert.ok(exit.z*edge>.103 && (exit.x-from.x)*m.end<0 && exit.y<from.y,`${id}: flick must go forward and down off the rail`);
@@ -173,12 +174,24 @@ function checkMotion(m,id) {
           assert.ok(rail.y<0,`${id}: guide shoe clips the rail before catch at ${t}`);
         }
       }
-      seek(Math.round(m.catchTime+6));
+      const previous=feet.map(f=>f.quaternion.clone());
+      for (let t=m.catchTime-60;t<=join+25;t++) {
+        seek(t);
+        for (const [j,{quaternion:q}] of feet.entries()) {
+          const tilt=2*Math.asin(Math.hypot(q.x,q.z))*deg;
+          assert.ok(tilt<=20.01,`${id}: sole followed deck to ${tilt}° at ${t}`);
+          if (t>m.catchTime-60) assert.ok(q.angleTo(previous[j])<.011,`${id}: ankle snapped at ${t}`);
+          previous[j].copy(q);
+        }
+      }
+      seek(join-1);
       assert.ok(frame[rear]>0 && frame[side]===0 && frame.gap>.02,`${id}: back foot must catch first`);
+      const rail=m.returns[1].point[2];
+      assert.ok(Math.sin(frame.roll)*rail>.006,`${id}: guide waited past interception`);
+      seek(join);
+      assert.ok(Math.sin(frame.roll)*rail<=.006 && frame[rear]>0 && frame[side]>0,`${id}: guide must meet the rising rail`);
       const before=Math.abs(m.at(m.catchTime-1).lx);
-      seek(Math.round(m.catchTime+18));
-      assert.ok(frame[rear]>0 && frame[side]>0,`${id}: guide must follow catch`);
-      assert.ok(Math.abs(m.at(m.catchTime+33).lx)<before*.15,`${id}: catch must arrest roll`);
+      assert.ok(Math.abs(m.at(join+m.returns[1].width).lx)<before*.15,`${id}: catch must arrest roll`);
     }
     if (m.settings.boned) {
       const hand=m.settings.hand;
@@ -252,8 +265,8 @@ function checkMotion(m,id) {
     for (const [j,foot] of m.landing.feet.entries()) {
       const first=m.catchTime===null ? m.land-40 : Math.ceil(foot.plant);
       if (m.catchTime!==null) {
-        const delay=m.trick>=4 ? (m.feet[j].pop ? 24 : 0) : (m.feet[j].pop ? 0 : 12);
-        near(foot.plant,m.catchTime+delay);
+        if (m.feet[j].pop===(m.trick<4)) near(foot.plant,m.catchTime);
+        else assert.ok(foot.plant>m.catchTime && foot.plant<m.land,`${id}: second shoe must settle in flight`);
       }
       seek(first);
       const height=onBoard(j).y;
@@ -568,6 +581,32 @@ for (const trick of [1,2,3]) {
   if (trick===1) assert.ok(freeRide.at(freeRide.land).z-freeRide.centerZ>.035,'no lateral recovery without the return push');
   else assert.ok(Math.abs(freeRide.roll)>Math.PI*2.2,'without catch, roll continues');
 }
+for (const trick of [2,3,4,5]) {
+  const p=preset(trick,0);
+  p.spinScale=.97;
+  const slow=simulate(trick,0,0,p);
+  p.spinScale=1.03;
+  const fast=simulate(trick,0,0,p);
+  assert.ok(slow.catchTime && fast.catchTime && slow.catchTime-slow.strike>fast.catchTime-fast.strike,
+    `${tricks[trick]}: a slower rotation should meet the catching foot later`);
+}
+const heel=preset(3,0);
+const heelRun=simulate(3,0,0,heel);
+const soles=heel.feet.map(()=>({position:new Vector3(),quaternion:new Quaternion()}));
+const at600=heelRun.at(600);
+footMotion(heelRun)(soles,at600,600);
+assert.ok(Math.abs(at600.roll)*deg>35 && at600.left+at600.right===0,'heelflip still rotating freely at 0.60 s');
+for (const {quaternion:q} of soles) {
+  assert.ok(new Vector3(0,1,0).applyQuaternion(q).y>=Math.cos(20/deg),'unloaded sole must not chase heelflip roll at 0.60 s');
+}
+heel.catchScale=.7;
+const lighter=simulate(3,0,0,heel);
+assert.ok(lighter.catchTime===heelRun.catchTime && lighter.returns[1].start<heelRun.returns[1].start,
+  'less rear braking should let the rail rise to the guide sooner');
+heel.catchScale=1.6;
+const stalled=simulate(3,0,0,heel);
+assert.ok(stalled.catchTime && stalled.at(stalled.catchTime+10).right>0 && !stalled.landing);
+for (let t=stalled.catchTime;t<stalled.land;t++) near(stalled.at(t).left,0);
 const goofy=preset(4,0,1);
 const normal=simulate(4,0,0,goofy);
 checkMotion(normal,'goofy frontside shove');
@@ -620,9 +659,9 @@ const smooth=simulate(2,0,0,locked);
 const midFlip=smooth.at(500);
 const rough=simulate(2,0,1,locked);
 assert.deepEqual(smooth.pulses,rough.pulses);
-const catchInputs=m=>m.returns.map(({start,width,force,foot})=>({start,width,force,foot}));
+const catchInputs=m=>m.returns.map(({width,force,foot})=>({width,force,foot}));
 assert.deepEqual(catchInputs(smooth),catchInputs(rough));
-assert.notEqual(smooth.returns[0].point[0],rough.returns[0].point[0],'locked inputs still meet a moving board');
+assert.ok(smooth.catchTime && !rough.catchTime,'locked impulses must not force a catch on a different trajectory');
 const roughFlip=rough.at(500);
 assert.ok(Math.hypot(midFlip.roll-roughFlip.roll,midFlip.pitch-roughFlip.pitch)>.05,'terrain changes the flip before the catch');
 assert.ok(smooth.landing && !rough.landing,'a catch does not guarantee a roll-away on different ground');

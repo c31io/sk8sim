@@ -110,7 +110,7 @@ function experiment(trick,mode,surface,settings) {
     airbornePush(pulses,1-pop,0,width,x,z,down,commands.forward*down,commands.side*spinScale*guideScale,drag);
     if (commands.scoop && catchScale>0) {
       const {x,z}=stancePoint(settings.landing[1-pop],1-pop,-hand);
-      airbornePush(returns,1-pop,commands.delay,24,x,z,commands.front*catchScale,0,0);
+      airbornePush(returns,1-pop,null,24,x,z,commands.front*catchScale,0,0);
     } else if (boned && catchScale>0) {
       // Pull back along the rising kick. Its downward and backward loads
       // reverse pitch; delayed guide pressure brakes the return to level.
@@ -119,10 +119,10 @@ function experiment(trick,mode,surface,settings) {
         commands.rear*catchScale,-1.25*catchScale,commands.rearSide*catchScale,end*.08);
       airbornePush(returns,1-pop,commands.delay+46,36,-end*(front.x+.036),commands.frontZ+hand*(front.z-.025),
         commands.front*catchScale,0,commands.frontSide*catchScale,end*.054);
-    } else if (commands.delay && catchScale>0) {
-      airbornePush(returns,pop,commands.delay,24,end*.18,commands.rearZ,
+    } else if ((trick===2 || trick===3) && catchScale>0) {
+      airbornePush(returns,pop,null,24,end*.18,commands.rearZ,
         commands.rear*catchScale,0,0);
-      airbornePush(returns,1-pop,commands.delay+12,20,-end*.18,commands.frontZ,
+      airbornePush(returns,1-pop,null,20,-end*.18,commands.frontZ,
         commands.front*catchScale,0,0);
     }
   }
@@ -168,57 +168,122 @@ function analyze(run,config) {
     inFlight:airborne && f.gap>.00001};
 }
 
-// Test the unassisted trajectory at the scheduled interception. Only load
-// an airborne, grip-up deck moving into the shoes. A missed flick or late
-// arrival gets no braking impulse. Never set a pose or an angular velocity.
+// A reach envelope, not an anatomical leg model. The shoe may meet a
+// tilted deck, but it can't follow an inverted one around the roll axis.
+const catchTilt=Math.PI/9;
+const upright=f=>1-2*(f.qx*f.qx+f.qz*f.qz);
+function reachable(p,[a,b,c]) {
+  const {qx:x,qy:y,qz:z,qw:w}=p;
+  const dx=p.x-p.riderX+(1-2*(y*y+z*z))*a+2*(x*y-w*z)*(b-.018)+2*(x*z+w*y)*c;
+  const dz=p.z-p.riderZ+2*(x*z-w*y)*a+2*(y*z+w*x)*(b-.018)+(1-2*(x*x+y*y))*c;
+  return dx*dx+dz*dz<=.55**2;
+}
+
+function meetShoe(push,p,time,strike,settings,shove) {
+  const {point,foot}=push;
+  const hand=shove ? -settings.hand : settings.hand;
+  const grip=gripPoint(settings,foot,hand,p,shove);
+  if (Math.abs(grip.z)>=halfWidth(grip.x)) return false;
+  point[0]=grip.x;
+  if (shove) point[2]=grip.z;
+  else {
+    // Limit the lever to the part of the rail under this toe or heel.
+    const span=settings.shoe*Math.cos(grip.angle*Math.PI/180);
+    const reach=(point[2]-grip.z)*hand;
+    point[2]=grip.z+hand*Math.max(-.48*span,Math.min(.23*span,reach));
+    if (Math.abs(point[2])>halfWidth(grip.x) || point[2]*p.lx>=0) return false;
+    const spare=catchTilt-Math.acos(Math.min(1,upright(p)));
+    if (spare<0) return false;
+    // Bias the sole toward the loaded rail only within the remaining range.
+    grip.bank=Math.sign(point[2])*Math.min(spare,Math.atan(.006/.103));
+  }
+  point[1]=.024+profile(point[0],point[2]);
+  if (!reachable(p,point)) return false;
+  grip.plant=time;
+  push.grip=grip;
+  push.start=time-strike;
+  return true;
+}
+
+// Estimate braking distance from the current roll rate and the first
+// moment of the two half-sine impulses. For planning only, assume the
+// guide joins at peak rear load. Its actual contact is solved separately.
+function flipEntry(result,rear,guide) {
+  const a=rear.force[1]*rear.width, b=guide.force[1]*guide.width;
+  const lead=(rear.width+guide.width*b/(a+b))/2;
+  const rail=rear.point[2], f={};
+  let inverted=false, previous=0;
+  for (let t=result.release;t<result.land;t++) {
+    result.at(t,f);
+    const rate=f.roll-previous; // rad per sample (1 ms)
+    previous=f.roll;
+    if (upright(f)<0) inverted=true;
+    if (!inverted || upright(f)<Math.cos(catchTilt) || Math.abs(f.yaw)>.5) continue;
+    if (f.roll*rail<0 || rate*rail>=0 || f.lx*rail>=0) return null;
+    if (Math.abs(f.roll)<=Math.abs(rate)*lead) return t;
+  }
+  return null;
+}
+
+// Compare time left to a half-turn with the ballistic fall after the
+// guide push. Its downward impulse acts at the midpoint of the stroke.
+// This predicts when to reach, never the resulting yaw or wheel contact.
+function shoveEntry(result,guide) {
+  const dv=-guide.force[1]*guide.width/(500*Math.PI*2.25);
+  const f=result.at(0);
+  const rollingHeight=f.y;
+  let previous=0;
+  for (let t=result.release;t<result.land;t++) {
+    result.at(t,f);
+    const yaw=Math.abs(f.yaw), rate=(yaw-previous)*1000;
+    previous=yaw;
+    if (yaw<2*Math.PI/3 || rate<=0 || f.yaw*f.ly<=0 || upright(f)<Math.cos(catchTilt)) continue;
+    const dt=(Math.PI-yaw)/rate;
+    if (dt<guide.width/1000) return null;
+    const height=f.y+f.vy*dt-4.905*dt*dt-dv*(dt-guide.width/2000);
+    if (height>=rollingHeight) return t;
+  }
+  return null;
+}
+
 function intercept(run,result,config,settings) {
   const [first,second]=config.returns;
   if (!first || !result.airborne || result.strike<0) return null;
-  const time=result.strike+first.start;
-  if (time<=result.release || time>=result.land) return null;
+  const {strike,land}=result;
+  if (settings.boned) {
+    // An ollie is a continuous drag and pull, not a free-spinning catch.
+    const time=strike+first.start;
+    if (time<=result.release || time>=land) return null;
+    const f=run.at(time);
+    if (f.gap<.035 || upright(f)<Math.cos(Math.PI/6) || Math.abs(f.yaw)>.5 ||
+        f.lz*config.end<=0 || f.pitch*config.end<=0 || !reachable(f,first.point) ||
+        !reachable(run.at(strike+second.start),second.point)) return null;
+    run.integrate([...config.pulses,first,second],run.duration);
+    return time;
+  }
+  const time=second ? flipEntry(result,first,second) : shoveEntry(result,first);
+  if (time===null) return null;
   const f=run.at(time);
-  if (f.gap<.035 || 1-2*(f.qx*f.qx+f.qz*f.qz)<Math.cos(Math.PI/6)) return null;
-  if (!second) {
-    // A shove catch needs the swapped end under the guide shoe, still
-    // approaching it, not an under-rotation or an end already going away.
-    if (Math.abs(f.yaw)<2*Math.PI/3 || f.yaw*f.ly<=0) return null;
-  } else {
-    if (Math.abs(f.yaw)>.5) return null;
-    if (first.slide) {
-      if (f.lz*config.end<=0 || f.pitch*config.end<=0) return null;
-    } else {
-      const rail=first.point[2];
-      if (f.lx*rail>=0 || f.roll*rail<0) return null;
+  if (f.gap<.035 || !meetShoe(first,f,time,strike,settings,!second)) return null;
+  const pulses=[...config.pulses,first];
+  run.integrate(pulses,run.duration);
+  if (!second) return time;
+
+  // The rear impulse changes the rail trajectory. The guide can settle
+  // when the low rail rises within one concave depth of the centerline.
+  // If it never reaches the shoe, keep just the actual rear contact.
+  for (let t=time+1;t<land;t++) {
+    run.at(t,f);
+    if (f.gap<=0 || upright(f)<Math.cos(catchTilt) || f.lx*second.point[2]>=0) break;
+    if (Math.sin(f.roll)*second.point[2]>.006) continue;
+    if (meetShoe(second,f,t,strike,settings,false)) {
+      pulses.push(second);
+      run.integrate(pulses,run.duration);
+      return time;
     }
+    break;
   }
-  for (const push of config.returns) {
-    const {point,start,foot}=push;
-    const p=start===first.start ? f : run.at(result.strike+start);
-    if (!settings.boned) {
-      const hand=second ? settings.hand : -settings.hand;
-      const grip=gripPoint(settings,foot,hand,p,!second);
-      if (Math.abs(grip.z)>=halfWidth(grip.x)) return null;
-      grip.plant=result.strike+start;
-      push.grip=grip;
-      point[0]=grip.x;
-      if (second) {
-        // A flip is braked through the toe or heel, not by sliding the
-        // whole shoe from the rail to the landing dot after the catch.
-        const span=settings.shoe*Math.cos(grip.angle*Math.PI/180);
-        const reach=(point[2]-grip.z)*hand;
-        point[2]=grip.z+hand*Math.max(-.48*span,Math.min(.23*span,reach));
-        if (Math.abs(point[2])>halfWidth(grip.x)) return null;
-      } else point[2]=grip.z;
-      point[1]=.024+profile(point[0],point[2]);
-    }
-    // Reject a departing board rather than moving the shoe beyond reach.
-    const {qx:x,qy:y,qz:z,qw:w}=p;
-    const [a,b,c]=point;
-    const dx=p.x-p.riderX+(1-2*(y*y+z*z))*a+2*(x*y-w*z)*(b-.018)+2*(x*z+w*y)*c;
-    const dz=p.z-p.riderZ+2*(x*z-w*y)*a+2*(y*z+w*x)*(b-.018)+(1-2*(x*x+y*y))*c;
-    if (dx*dx+dz*dz>.55**2) return null;
-  }
-  run.integrate([...config.pulses,...config.returns],run.duration);
+  config.returns.pop();
   return time;
 }
 
@@ -314,11 +379,18 @@ function rideAway(run,result,settings,paths,returns,catchTime) {
       const push=returns.find(p=>p.foot===i);
       if (push) {
         pose=push.grip;
-      } else {
-        // The unweighted popping foot comes down as the guide finishes
-        // catching the shove. No second impulse or late change of stance.
-        const plant=Math.min(land,catchTime+returns[0].width);
-        pose=gripPoint(settings,i,hand,run.at(plant),true);
+      } else if (settings.feet[i].pop) {
+        // Wait for the guide to reverse pitch, bringing the low end
+        // back up under the unloaded popping foot.
+        let plant=catchTime;
+        const f=run.at(plant);
+        const end=Math.sign(settings.feet[i].x);
+        while (plant<land) {
+          const previous=f.pitch;
+          run.at(++plant,f);
+          if ((f.pitch-previous)*end<=0) break;
+        }
+        pose=gripPoint(settings,i,hand,f,true);
         pose.plant=plant;
       }
     }

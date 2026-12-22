@@ -128,8 +128,18 @@ try {
   const landingWidth=await plottedWidth(Number(await page.inputValue('#time')),20);
   assert.ok(flickWidth>2*landingWidth && popWidth>2*jumpWidth && Math.abs(flickWidth-popWidth)<.1,
     'pop and flick share a finer time scale than jump and landing');
+  await page.fill('#time','600');
+  assert.equal(await page.locator('#pushes text:visible').count(),0);
+  await stage.screenshot({path:'.playwright/heel-600.png'});
   await phase('Catch');
   assert.match(await page.locator('#pushes text:visible').textContent(),/^R/);
+  const catchCard=page.locator('#sequence .active');
+  const rearTime=parseInt(await catchCard.locator('time').innerText());
+  const lag=Number((await catchCard.innerText()).match(/follows ([0-9]+) ms later/)[1]);
+  await page.fill('#time',String(rearTime+lag-1));
+  assert.equal(await page.locator('#pushes text:visible').count(),1);
+  await page.fill('#time',String(rearTime+lag+1));
+  assert.equal(await page.locator('#pushes text:visible').count(),2);
   await click('Inputs & air');
   await page.getByRole('slider',{name:'Catch force'}).press('Home');
   assert.equal(await page.locator('#sequence').getByText('Catch',{exact:true}).count(),0);
