@@ -6,6 +6,7 @@ import { halfWidth, profile } from '../src/geometry.js';
 import { Quaternion, Vector3 } from 'three/webgpu';
 import { footMotion } from '../src/foot-motion.js';
 import { steadyGrip } from '../src/pushes.js';
+import { front, back } from '../src/insole.js';
 
 const bytes = await readFile('public/physics.wasm');
 const solve = await dynamics(bytes);
@@ -155,6 +156,15 @@ function checkMotion(m,id) {
   near(before.distanceTo(feet[0].position),0);
 }
 
+const total=t=>front[t]+back[t];
+assert.ok(front[420]>back[420]*3 && total(840)<300,'front-weighted roll-in then unweighting');
+assert.ok(total(1200)>1200 && total(1200)<1300 && back[1480]>front[1480]*3,'two-foot drive then rear snap');
+assert.ok(total(2110)>1550 && total(2110)<1650,'rolling ollie impact peak');
+for (const curve of [front,back]) {
+  for (let t=1;t<curve.length-1;t++) {
+    assert.ok(curve[t]>=0 && Math.abs(curve[t-1]-2*curve[t]+curve[t+1])<.5,'smooth nonnegative insole curve');
+  }
+}
 let count=0, worst=0;
 const failures=[];
 for (const [trick,name] of tricks.entries()) for (const [stance,label] of stances.entries()) {
@@ -193,8 +203,17 @@ for (const [trick,name] of tricks.entries()) for (const [stance,label] of stance
       const pop=m.at(m.snap+20), guide=m.at(Math.round(m.strike+12));
       const side=m.end===1?'left':'right', other=side==='left'?'right':'left';
       assert.ok(pop[side]>0 && pop[other]===0 && guide[side]===0 && guide[other]>0,id);
-      near(pop[`${side}ForceZ`]/pop[side],m.pulses[4].force[2]/-m.pulses[4].force[1]);
-      near(guide[`${other}ForceZ`]/guide[other],m.pulses[5].force[2]/-m.pulses[5].force[1]);
+      const snap=m.pulses.find(p=>p.start===m.snap);
+      const strike=m.pulses.find(p=>p.strike);
+      near(pop[`${side}ForceZ`]/pop[side],snap ? snap.force[2]/-snap.force[1] : 0);
+      near(guide[`${other}ForceZ`]/guide[other],strike.force[2]/-strike.force[1]);
+      if (m.settings.boned) {
+        const roll=m.at(400), dip=m.at(840), drive=m.at(1200);
+        assert.ok(roll[other]>3*roll[side] && dip.left+dip.right<300,`${id}: missing crouch`);
+        assert.ok(drive.left>500 && drive.right>500 && pop[side]>drive[side],`${id}: drive and release`);
+        const early=m.at(m.land+95), peak=m.at(m.land+180);
+        assert.ok(early[side]>early[other] && peak.left+peak.right>early.left+early.right,`${id}: impact load transfer`);
+      }
     }
     const clear=m.at(m.land-10);
     for (const side of ['left','right']) {
@@ -213,11 +232,16 @@ for (const [trick,name] of tricks.entries()) for (const [stance,label] of stance
     for (let t=0;t<=m.finish;t++) {
       m.at(t,sample);
       assert.ok(Object.values(sample).every(Number.isFinite),`${id}: nonfinite at ${t}`);
-      if (t<m.snap) impulse+=(sample.left+sample.right-65*9.81)*.001;
+      if (t<m.snap+(m.settings.boned ? m.popWidth : 0)) impulse+=(sample.left+sample.right-65*9.81)*.001;
       if (t>m.land && t<=landing.rolling) impact+=(sample.left+sample.right-65*9.81)*.001;
       near(Math.hypot(sample.qx,sample.qy,sample.qz,sample.qw),1);
     }
-    near(impulse,m.jumpImpulse,.01);
+    if (m.settings.boned) {
+      // Frames store the first half-step of each ms (t+.25). Correct the
+      // quadrature endpoints of the ramp from standing and back to standing.
+      near(impulse-.00025*(m.at(0).left+m.at(0).right),65*Math.sqrt(2*9.81*1.70*.15),.01);
+      impact-=.00075*65*9.81;
+    } else near(impulse,m.jumpImpulse,.01);
     near(impact,65*9.81*(m.land-m.snap)/2000,.05);
     count++;
   }

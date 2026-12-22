@@ -41,9 +41,10 @@ export function footMotion(model) {
     const sign = i===0 ? 1 : -1;
     const heading = (f,h) => (h<0 ? Math.PI : 0)+sign*f.angle*Math.PI/180;
     const initial = heading(foot,hand);
-    const sliding = !foot.pop && guide && strike>snap;
-    const off = foot.pop ? snap+pop.width : sliding ? strike+guide.width : snap;
-    const scoop = foot.pop ? pop.force[2]*pop.width*2/(1000*Math.PI) : 0;
+    const slideStart = boned ? snap+20 : snap;
+    const sliding = !foot.pop && guide && strike>slideStart;
+    const off = foot.pop ? snap+model.popWidth : sliding ? strike+guide.width : snap;
+    const scoop = foot.pop && pop ? pop.force[2]*model.popWidth*2/(1000*Math.PI) : 0;
     const flick = sliding && flip ? (trick===2 ? -1 : 1)*hand*spinScale : 0;
     const twist = foot.pop ? -.032*end*scoop : end*flick*(trick===2 ? .23 : .54);
     const tip = (trick===2 ? .205 : -.52)*shoe;
@@ -70,12 +71,12 @@ export function footMotion(model) {
       if (sliding) {
         // Drag along the grip first, then across the pocket to the exact
         // application point of the guide impulse. Pivot there until release.
-        const u=(time-snap)/(strike-snap);
+        const u=(time-slideStart)/(strike-slideStart);
         x=mix(x,guide.point[0],smooth(u));
         z=mix(z,guide.point[2],smooth((u-.3)/.7));
         angle+=twist*smooth((time-snap)/(off-snap));
       } else if (foot.pop) {
-        angle+=twist*smooth((time-snap)/pop.width);
+        angle+=twist*smooth((time-snap)/model.popWidth);
       }
       planted(out,frame,x,z,angle);
       if (flick) {

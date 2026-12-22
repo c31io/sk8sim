@@ -12,7 +12,8 @@ export async function dynamics(bytes) {
   const { instance } = await WebAssembly.instantiate(bytes,{math:Math});
   const wasm = instance.exports;
   const view = (address,length) => new Float64Array(wasm.memory.buffer,address,length);
-  const raw = view(wasm.samples(),2001*fields.length);
+  const raw = view(wasm.samples(),3201*fields.length);
+  const curves=[0,1].map(i=>view(wasm.curve(i),3200));
   const initial = view(wasm.state(),23);
   const commands = view(wasm.inputs(),16*11);
   panels(view(wasm.airfoil(),64*7));
@@ -52,11 +53,15 @@ export async function dynamics(bytes) {
     }
   }
   function integrate(pulses,duration,resume=0) {
-    pulses.forEach(({start,width,point,force,foot=0,strike=false,flat=false},i) => {
-      commands.set([start,width,...point,...force,foot,+strike,+flat],i*11);
+    pulses.forEach(({start,width,point,force,foot=0,strike=false,flat=false,curve},i) => {
+      if (curve) {
+        if (curve.length!==2*width) throw new RangeError('Expected two force samples per millisecond');
+        curves[foot].set(curve);
+      }
+      commands.set([start,width,...point,...force,foot,+strike,curve ? 2 : +flat],i*11);
     });
     const strike = wasm.simulate(pulses.length,duration,resume);
-    if (strike === -2) throw new RangeError('Expected at most 16 pulses and 2000 ms');
+    if (strike === -2) throw new RangeError('Expected at most 16 pulses and 3200 ms');
     return strike;
   }
   return function run({position=[0,.064,0], velocity=[3.6,0,0], momentum=[0,0,0], orientation=[0,0,0,1],

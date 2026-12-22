@@ -87,7 +87,7 @@ static void solve(Body *b,Axes a,Constraint *c,double target,double min,double m
 typedef struct {
     double start, duration; // ms; optionally relative to first wood strike
     V point, force;          // body point relative to COM, peak force in world N
-    double foot, onStrike, flat;
+    double foot, onStrike, shape; // half-sine, flat or sampled
 } Pulse;
 typedef struct {
     V p,v,L; Q q;
@@ -107,7 +107,9 @@ typedef struct {
 } Frame;
 static Pulse pulses[16];
 static Initial initial;
-static Frame frames[2001];
+static Frame frames[3201];
+static double curves[2][3200];
+EXPORT(curve) double *curve(int foot) { return curves[foot]; }
 EXPORT(inputs) Pulse *inputs(void) { return pulses; }
 EXPORT(state) Initial *state(void) { return &initial; }
 EXPORT(samples) Frame *samples(void) { return frames; }
@@ -242,7 +244,7 @@ static void drift(Body *b,Axes a) {
 // A frame stores pose before drift and momenta after the contact solve. Resume
 // there, without applying the touchdown reaction twice or flattening the board.
 EXPORT(simulate) double simulate(int count,int end,int resume) {
-    if (count<0 || count>16 || end<resume || end>2000 || resume<0) return -2;
+    if (count<0 || count>16 || end<resume || end>3200 || resume<0) return -2;
     Body b={initial.p,initial.v,initial.L,initial.q};
     double strike=-1;
     if (resume) {
@@ -266,11 +268,12 @@ EXPORT(simulate) double simulate(int count,int end,int resume) {
             if (p.onStrike && strike<0) continue;
             double elapsed=ms+.25-p.start-(p.onStrike ? strike : 0);
             if (elapsed<0 || elapsed>=p.duration) continue;
-            double factor=p.flat ? 1 : sin(pi*elapsed/p.duration);
+            int side=p.foot==0 ? 0 : 1;
+            double factor=p.shape==2 ? curves[side][(int)(elapsed*2)] :
+                          p.shape==1 ? 1 : sin(pi*elapsed/p.duration);
             V force=mul(p.force,factor);
             V r=rotate(a,p.point);
             impulse(&b,r,mul(force,dt));
-            int side=p.foot==0 ? 0 : 1;
             shoes[side].point=r;
             shoes[side].load-=force.y;
             push[side]=add(push[side],force);

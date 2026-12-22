@@ -4,11 +4,12 @@ import { createIcons, UserRound, Info, Footprints, Maximize, Orbit, Play, Pause,
   ArrowDownToLine, ChevronDown, SlidersHorizontal, Activity, ListOrdered, X, Box } from 'lucide';
 import { loadModel, preset, tricks, stances, surfaces } from './model.js';
 import { createView } from './view.js';
+import { front, back } from './insole.js';
 
 const $ = selector => document.querySelector(selector);
 const icons = {UserRound, Info, Footprints, Maximize, Orbit, Play, Pause, RotateCcw,
   ArrowDownToLine, ChevronDown, SlidersHorizontal, Activity, ListOrdered, X, Box};
-const colors = ['#6b4af3','#f57632'];
+const colors = ['#6b4af3','#e76823','#242637'];
 const descriptions = ['Jump clear while the board keeps rolling', 'Pop and level the board in the air',
   'Toe flick forward and down · heel-side roll', 'Heel flick forward and down · toe-side roll',
   '180° frontside rotation', '180° backside rotation'];
@@ -34,44 +35,58 @@ function buttons(selector, labels, onClick, prefix = () => '') {
   return select;
 }
 
-function drawForces(model,landed) {
+function drawForces(model,landed,reference) {
   const {feet,hand} = landed ? model.landing : model.settings;
   const contacts = landed ? feet : model.feet;
   const start = landed ? model.land : 0;
-  $('#load-label').textContent = landed ? 'Landing positions · peak impact load' : 'Peak push-down during preload';
-  $('#chart-time').textContent = landed ? 'Since landing (ms)' : 'Time (ms)';
-  $('#estimates').innerHTML = contacts.map((foot,i) => {
-    const offset = foot.z === 0 ? 'centered' : `${Math.round(Math.abs(foot.z)*1000)} mm ${foot.z*hand < 0 ? 'heel' : 'toe'} side`;
-    return `<div class="estimate" style="--color:${colors[i]}"><div class="foot-label"><b>${i?'R':'L'}</b>${i?'Right':'Left'} foot</div>
-      <strong>${Math.round(foot.peak)} <span>N</span></strong>
-      <span>${Math.round(Math.abs(foot.x)*1000)/10} cm toward ${foot.x>0?'nose':'tail'} · ${offset}</span><span>at ${landed?'+':''}${foot.time-start} ms</span></div>`;
-  }).join('');
-  const pushes=model.catchTime===null ? model.pulses : [...model.pulses,...model.returns];
-  const peak = landed ? contacts[0].peak : Math.max(...contacts.flatMap(f => [f.peak,f.snap]), ...pushes.map(p=>-p.force[1]));
-  const limit = Math.ceil(peak/200)*200;
-  const lastPush=Math.max(...pushes.map(p=>(p.strike ? model.strike : 0)+p.start+p.width));
-  const maxTime = landed ? model.finish-start : Math.min(model.land,Math.ceil(lastPush/50)*50);
+  $('#load-label').textContent = reference ? 'Rolling ollie · insole force over 3.14 s' :
+    landed ? 'Landing positions · peak impact load' : model.settings.boned ? 'Insole-based drive · peak before snap' : 'Peak push-down during preload';
+  $('#chart-time').textContent = reference ? 'Time (s)' : landed ? 'Since landing (ms)' : 'Time (ms)';
+  $('#credit').hidden=!reference;
+  $('#estimates').innerHTML = reference ?
+    '<div class="estimate"><b>Two-foot drive</b><strong>≈1,250 N</strong><span>Before snap</span><span>1.20 s</span></div><div class="estimate"><b>Landing</b><strong>≈1,600 N</strong><span>Combined peak</span><span>2.11 s</span></div>' :
+    contacts.map((foot,i) => {
+      const offset = foot.z === 0 ? 'centered' : `${Math.round(Math.abs(foot.z)*1000)} mm ${foot.z*hand < 0 ? 'heel' : 'toe'} side`;
+      return `<div class="estimate" style="--color:${colors[i]}"><div class="foot-label"><b>${i?'R':'L'}</b>${i?'Right':'Left'} foot</div>
+        <strong>${Math.round(foot.peak)} <span>N</span></strong>
+        <span>${Math.round(Math.abs(foot.x)*1000)/10} cm toward ${foot.x>0?'nose':'tail'} · ${offset}</span><span>at ${landed?'+':''}${foot.time-start} ms</span></div>`;
+    }).join('');
+  const labels=reference ? ['Front','Back','Total'] : ['Left','Right','Total'];
+  $('#curve-key').innerHTML=labels.map((label,i)=>`<span style="color:${colors[i]}">${label}</span>`).join('');
+  const maxTime=reference ? front.length-1 : landed ? model.finish-start : model.land;
+  const step=reference ? 5 : 2;
+  const count=Math.ceil(maxTime/step)+1;
+  const values=new Float64Array(count*3);
+  const sample={};
+  let peak=0;
+  for (let i=0;i<count;i++) {
+    const t=Math.min(i*step,maxTime);
+    if (!reference) model.at(start+t,sample);
+    const a=reference ? front[t] : sample.left, b=reference ? back[t] : sample.right;
+    values[3*i]=a; values[3*i+1]=b; values[3*i+2]=a+b;
+    peak=Math.max(peak,a+b);
+  }
+  const limit=Math.ceil(peak/200)*200;
   const x = t => 37 + 285*t/maxTime;
   const y = n => 111 - n*100/limit;
-  const sample = {};
   let svg = '';
   for (let i = 0; i <= 2; i++) {
     const n = limit*i/2;
     svg += `<path d="M37 ${y(n)}H322" stroke="#e2e4ee" stroke-dasharray="${i?'3 3':'none'}"/><text x="29" y="${y(n)+4}" text-anchor="end">${n}</text>`;
   }
-  for (let t = 0; t <= maxTime; t += landed ? 180 : 100) svg += `<text x="${x(t)}" y="130" text-anchor="middle">${t}</text>`;
-  contacts.forEach((foot,i) => {
-    let path = '';
-    for (let t = 0; t <= maxTime; t += 2) path += `${t?'L':'M'}${x(t).toFixed(1)} ${y(model.at(start+t,sample)[foot.side]).toFixed(1)}`;
-    svg += `<defs><linearGradient id="fill${i}" x2="0" y2="1"><stop stop-color="${colors[i]}" stop-opacity=".19"/><stop offset="1" stop-color="${colors[i]}" stop-opacity=".01"/></linearGradient></defs>
-      <path d="${path}V111H37Z" fill="url(#fill${i})"/><path d="${path}" fill="none" stroke="${colors[i]}" stroke-width="2.3" stroke-linejoin="round" ${i?'stroke-dasharray="5 3"':''}/>
-      <circle cx="${x(foot.time-start)}" cy="${y(foot.peak)}" r="3.7" fill="${colors[i]}" stroke="white" stroke-width="1.5"/>`;
-  });
-  $('#chart').innerHTML = `<svg role="img" aria-labelledby="load-label" viewBox="0 0 337 136">${svg}<path id="cursor" d="M0 5V111" stroke="#55546a" stroke-dasharray="3 2"/></svg>`;
+  const tick=reference ? 500 : landed ? 180 : Math.ceil(maxTime/500)*100;
+  for (let t=0;t<=maxTime;t+=tick) svg+=`<text x="${x(t)}" y="130" text-anchor="middle">${reference?t/1000:t}</text>`;
+  for (let i=0;i<3;i++) {
+    let path='';
+    for (let j=0;j<count;j++) path+=`${j?'L':'M'}${x(Math.min(j*step,maxTime)).toFixed(2)} ${y(values[3*j+i]).toFixed(2)}`;
+    svg+=`<path d="${path}" fill="none" stroke="${colors[i]}" stroke-width="${i===2?1.7:2.2}" stroke-linejoin="round" stroke-dasharray="${i===1?'5 3':'none'}"/>`;
+    if (!reference && i<2) svg+=`<circle cx="${x(contacts[i].time-start)}" cy="${y(contacts[i].peak)}" r="3.7" fill="${colors[i]}" stroke="white" stroke-width="1.5"/>`;
+  }
+  $('#chart').innerHTML = `<svg role="img" aria-labelledby="load-label curve-key" viewBox="0 0 337 136">${svg}<path id="cursor" d="M0 5V111" stroke="#55546a" stroke-dasharray="3 2"/></svg>`;
   const cursor = $('#cursor');
   return t => {
     t -= start;
-    cursor.style.display = t > maxTime ? 'none' : '';
+    cursor.style.display = reference || t > maxTime ? 'none' : '';
     cursor.setAttribute('transform', `translate(${x(t)},0)`);
   };
 }
@@ -80,8 +95,13 @@ function breakdown(m, seek) {
   const pop = m.feet.find(f=>f.pop);
   const guide = m.feet.find(f=>!f.pop);
   const phases = [[0,'Load',`Peak pressure at ${m.feet[0].time} ms. ${Math.round(m.settings.share*100)}% left, ${Math.round((1-m.settings.share)*100)}% right.`]];
+  if (m.settings.boned) {
+    phases[0]=[0,'Roll in','Pressure shifts toward the guide foot.'];
+    phases.push([840,'Unweight','Pressure drops before both feet drive upward.'],
+      [1000,'Drive',`${Math.round(m.drivePeak)} N combined before the guide foot releases.`,m.driveTime]);
+  }
   if (pop) {
-    phases.push([m.snap,'Pop',`${pop.side} foot · ${Math.round(pop.snap)} N peak over 40 ms on the ${m.end>0?'nose':'tail'}.`,m.snap+20]);
+    phases.push([m.snap,'Pop',`${pop.side} foot · ${Math.round(pop.snap)} N peak over ${m.popWidth} ms on the ${m.end>0?'nose':'tail'}.`,m.snap+20]);
     if (m.strike >= 0) {
       const pulse = m.pulses.at(-1);
       const lateral = pulse.force[2]*m.settings.hand;
@@ -98,7 +118,7 @@ function breakdown(m, seek) {
           phases.push([t,'Catch',`${pop.side} foot brakes the roll. ${guide.side} foot follows 12 ms later.`,t+6]);
         }
       }
-    } else phases.push([m.snap+40,'Release','No wood strike. No guide impulse applied.']);
+    } else phases.push([m.snap+m.popWidth,'Release','No wood strike. No guide impulse applied.']);
   } else {
     phases.push([m.release, 'Lift off', 'Release both feet together. The wheels stay on the ground.']);
     phases.push([Math.round((m.release+m.land)/2), 'Clear', 'The unloaded deck keeps rolling under the jump.']);
@@ -171,7 +191,12 @@ async function init() {
     fetch('/physics.wasm').then(res => res.arrayBuffer()).then(loadModel),
     createView($('canvas'), name => selectCamera(views.indexOf(name))),
   ]);
-  let model, curve, phase, frame = 0, ms = 0, previous, landed=false;
+  let model, curve, phase, frame = 0, ms = 0, previous, landed=false, reference=false;
+  buttons('#curve-mode',['Modeled','Insole reference'],i=>{
+    reference=i===1;
+    curve=drawForces(model,landed,reference);
+    curve(ms);
+  })(0);
   const slider = $('#time');
   function seek(value) {
     ms = Math.min(value, model.finish);
@@ -179,7 +204,7 @@ async function init() {
     if (landed!==onDeck || !curve) {
       const switched = landed!==onDeck;
       landed=onDeck;
-      curve=drawForces(model,landed);
+      curve=drawForces(model,landed,reference);
       selectPose(landed ? 1 : 0);
       if (switched) controls();
     }

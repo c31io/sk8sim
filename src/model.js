@@ -1,12 +1,12 @@
 import { halfWidth, profile } from './geometry.js';
 import { inputs } from './loads.js';
 import { dynamics } from './dynamics.js';
+import { takeoff, landingLoads, transfer, snapWidth, recovery } from './insole.js';
 
 export const tricks = ['Hippie jump', 'Ollie', 'Kickflip', 'Heelflip', 'FS pop shove-it', 'BS pop shove-it'];
 export const stances = ['Regular', 'Switch', 'Fakie', 'Nollie'];
 export const surfaces = ['Smooth', 'Rough'];
 const weight = 65*9.81;
-const snap = 280;
 
 // Ball-of-foot pressure locations in deck coordinates. Angles are measured
 // from across the deck toward the end closest to the shoe. Not universal fits.
@@ -44,18 +44,27 @@ function experiment(trick,stance,surface,settings) {
       force:[-end*forward*peak,-down*peak,lateral*peak]});
   }
   const jumpV = Math.sqrt(2*9.81*1.70*.15);
-  const popWidth = 40;
+  const snap=boned ? transfer : 280, popWidth=boned ? snapWidth : 40;
   const force = pop < 0 ? 0 : commands.snapForce*popScale;
-  const jumpImpulse = 65*jumpV + (pop<0 ? 0 : (weight-force*2/Math.PI)*popWidth/1000);
-  for (let i=0;i<2;i++) {
-    const fraction = i ? 1-share : share;
-    apply(i,0,snap,weight*fraction,undefined,undefined,0,false,true);
-    apply(i,0,snap,jumpImpulse*Math.PI*500/snap*fraction);
+  const meanPop=boned ? force/2 : force*2/Math.PI;
+  const jumpImpulse = 65*jumpV + (pop<0 ? 0 : (weight-meanPop)*popWidth/1000);
+  if (boned) {
+    const loads=takeoff(weight,jumpImpulse,share,pop,force);
+    for (const [foot,curve] of loads.entries()) {
+      const {x,z}=feet[foot];
+      pulses.push({foot,start:0,width:snap+popWidth,point:[x,.024+profile(x,z),z],force:[0,-1,0],curve});
+    }
+  } else {
+    for (let i=0;i<2;i++) {
+      const fraction = i ? 1-share : share;
+      apply(i,0,snap,weight*fraction,undefined,undefined,0,false,true);
+      apply(i,0,snap,jumpImpulse*Math.PI*500/snap*fraction);
+    }
   }
   if (pop>=0) {
     const guide=feet[1-pop];
     const sweep = commands.sweep*hand*end*spinScale;
-    apply(pop,snap,popWidth,force,undefined,undefined,sweep*Math.PI*500/popWidth);
+    if (!boned) apply(pop,snap,popWidth,force,undefined,undefined,sweep*Math.PI*500/popWidth);
     const width=24;
     const slide = [.0,.18,.19,.17,.14,.14][trick];
     const x = -end*Math.min(.342,Math.abs(guide.x)+slide);
@@ -72,14 +81,15 @@ function experiment(trick,stance,surface,settings) {
         commands.front*catchScale,0,commands.frontSide*catchScale);
     }
   }
-  return {pulses,returns,direction,end,jumpImpulse,riderMass:65,gripUntil:snap,velocity:[direction*3.6,0,0],
+  return {pulses,returns,direction,end,jumpImpulse,snap,popWidth,duration:snap+820,
+    riderMass:65,gripUntil:snap,velocity:[direction*3.6,0,0],
     position:[0,surface ? .066 : .064,0], amplitude:surface ? .0014 : 0, rolling:surface ? .042 : .014,
     restitution:surface ? .36 : .46,wind:[direction*wind,0,hand*crosswind],density:air ? 1.225 : 0};
 }
 
 function analyze(run,config) {
   const {at,strike,duration} = run;
-  const {end}=config;
+  const {end,snap}=config;
   const f={};
   let release=snap,land=0,airborne=false,roll=0,yaw=0,prevRoll=0,prevYaw=0;
   let height=0,airPeak=0;
@@ -121,7 +131,7 @@ function intercept(run,result,config) {
   return time;
 }
 function rideAway(run,result,settings) {
-  const {land,wheels,inFlight}=result;
+  const {land,wheels,inFlight,snap}=result;
   const contact=run.at(land);
   const up=1-2*(contact.qx**2+contact.qz**2);
   const nose=1-2*(contact.qy**2+contact.qz**2);
@@ -130,17 +140,26 @@ function rideAway(run,result,settings) {
   if (!wheels || inFlight || up<Math.cos(Math.PI/9) || Math.abs(nose)<Math.cos(Math.PI/6)) return null;
 
   const hand=settings.hand*Math.sign(nose);
-  const absorb=160, duration=900;
+  const absorb=settings.boned ? recovery : 160, duration=900;
   // Estimate incoming vertical momentum for a jump returning to the same
   // height. Spread the stopping impulse over both feet, then carry body weight.
   const impact=weight*(land-snap)/2000;
   const peak=impact*Math.PI*500/absorb;
+  const curves=settings.boned ? landingLoads(weight,impact,settings.feet.findIndex(f=>f.pop)) : null;
   const pulses=[];
   const feet=settings.landing.map((foot,i)=>{
     const x=foot.x*hand*(i ? -1 : 1), z=foot.z*hand;
     const point=[x,.024+profile(x,z),z];
-    pulses.push({foot:i,point,start:land,width:duration+1,force:[0,-weight/2,0],flat:true},
-      {foot:i,point,start:land,width:absorb,force:[0,-peak/2,0]});
+    const start=curves ? land+absorb : land;
+    pulses.push({foot:i,point,start,width:land+duration+1-start,force:[0,-weight/2,0],flat:true});
+    if (curves) {
+      const curve=curves[i];
+      pulses.push({foot:i,point,start:land,width:absorb,force:[0,-1,0],curve});
+      let highest=0;
+      for (let k=2;k<curve.length;k+=2) if (curve[k]>curve[highest]) highest=k;
+      return {...foot,x,z,peak:curve[highest],time:land+highest/2};
+    }
+    pulses.push({foot:i,point,start:land,width:absorb,force:[0,-peak/2,0]});
     return {...foot,x,z,peak:(weight+peak)/2,time:land+absorb/2};
   });
   const finish=land+duration;
@@ -158,19 +177,25 @@ export async function loadModel(bytes) {
     let result=analyze(run,config);
     const catchTime=intercept(run,result,config);
     if (catchTime!==null) result=analyze(run,config);
+    const {snap,popWidth}=config;
     const centerZ=run.at(snap).z;
     const landing=rideAway(run,result,settings);
     const sample={};
-    const feet=settings.feet.map(foot => {
-      let peak=0,time=0,snapPeak=0;
-      for (let t=0;t<=snap+40;t++) {
-        const value=result.at(t,sample)[foot.side];
-        if (t>=snap) snapPeak=Math.max(snapPeak,value);
-        else if (value>peak) {peak=value;time=t;}
+    const feet=settings.feet.map(foot=>({...foot,peak:0,time:0,snap:0}));
+    let driveTime=0,drivePeak=0;
+    for (let t=0;t<=snap+popWidth;t++) {
+      result.at(t,sample);
+      if (t<snap && sample.left+sample.right>drivePeak) {
+        drivePeak=sample.left+sample.right;
+        driveTime=t;
       }
-      return {...foot,peak,time,snap:snapPeak};
-    });
-    return {...result,...config,trick,stance,surface,feet,settings,landing,catchTime,centerZ,finish:landing?.finish ?? result.land,
+      for (const foot of feet) {
+        const value=sample[foot.side];
+        if (t>=snap) foot.snap=Math.max(foot.snap,value);
+        else if (value>foot.peak) {foot.peak=value;foot.time=t;}
+      }
+    }
+    return {...result,...config,trick,stance,surface,feet,driveTime,drivePeak,settings,landing,catchTime,centerZ,finish:landing?.finish ?? result.land,
       gripDirection:run.gripDirection};
   };
 }

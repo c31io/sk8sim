@@ -51,11 +51,14 @@
         <section class="forces">
           <div class="group" id="panes" role="group" aria-label="Analysis panel"></div>
           <div id="loads">
-            <h2><i data-lucide="activity"></i>Foot forces <small>Modeled</small></h2>
+            <h2><i data-lucide="activity"></i>Foot forces</h2>
+            <div id="curve-mode" class="group" role="group" aria-label="Force curves"></div>
             <p id="load-label"></p>
             <div id="estimates"></div>
             <div id="chart"></div>
-            <div class="legend">Downward force (N) <span id="chart-time"></span></div>
+            <div id="curve-key"></div>
+            <div class="legend">Force (N) <span id="chart-time"></span></div>
+            <p id="credit" hidden>Smoothed from the rolling ollie in <a href="https://www.thedailypush.com/content/how-to-increase-your-pop" target="_blank" rel="noopener">The Daily Push</a>. Approximate readings, not raw sensor data.</p>
           </div>
           <div id="placement" hidden>
             <div class="group" id="poses" role="group" aria-label="Foot placement phase"></div>
@@ -89,11 +92,14 @@
     <p>Regular rolls nose-first off the tail. Switch rolls tail-first off the nose. Fakie rolls tail-first off the tail. Nollie rolls nose-first off the nose. In a hippie jump the board stays grounded, so mechanically equivalent stances can give identical results.</p>
     <h3>Forces and rotation</h3>
     <p>Arrows show each foot’s push on the board in newtons. During preload and after landing, the display averages grip direction over up to 90 ms on each side of the current time. Downward loads, pop, scoop and flick are instantaneous. The chart shows only downward load. A cross in a circle points away from you, a dot points toward you. Choose Pop or Strike to inspect the peak push.</p>
-    <p>These are example inputs, not measurements. A 280 ms preload estimates the impulse for a jump of 15% of rider height. A 40 ms pop, a 24 ms guide or flick after wood strike and any airborne return loads are prescribed. Their amplitudes were fitted for the reference setups. Changing placement, force or wind does not retune them. The solver does not model leg motion or infer shoe slip in flight.</p>
+    <h3>Insole reference</h3>
+    <p>Forces → Insole reference shows one rolling ollie, reconstructed from the <a href="https://www.thedailypush.com/content/how-to-increase-your-pop" target="_blank" rel="noopener">published graph</a>. The <a href="https://moticon.com/wp-content/uploads/2021/05/pdf-pub-sports-015-Leuchanka-2017-Poster-Bipedal-in-shoe-kinetics-of-skateboarding-%E2%80%93-the-ollie.pdf" target="_blank" rel="noopener">Leuchanka, Ewen &amp; Cooper study</a> recorded underfoot forces at 50 Hz. The smooth curves interpolate approximate points from the figure, not raw data. In-shoe pressure is not a direct measurement of deck contact or sideways force.</p>
+    <p>Boned ollies use the rolling approach, unloading, two-foot drive and landing shape. The model limits rear bias while crouching over the kick, scales the drive to the rider’s jump impulse and releases the guide foot into a 46 ms snap. Impact starts at simulated wheel contact. The insole signal in free flight is not applied to the board.</p>
+    <p>Other presets use a 280 ms preload and, where applicable, a 40 ms pop. All use a jump estimate of 15% of rider height. The 24 ms guide or flick and airborne return loads are fitted inputs. Changing placement, force or wind does not retune them. The solver does not model leg motion or infer shoe slip in flight.</p>
     <p>The 2.25 kg board starts at 3.6 m/s. The solver integrates linear and angular momentum at 2 kHz. Wheel and wood contacts apply impact, friction and rolling resistance against the local slope. The deck and trucks are one rigid body. The wheels are rounded contact points, not independent spinning bodies. Roughness is a fixed corrugated surface. The grid is a distance reference.</p>
     <h3>Landing and roll-away</h3>
     <p>For a wheels-down return within 20° of upright and 30° of the travel axis, both feet load the deck at first contact. For a hippie jump they return at the estimated end of the jump. The default landing dots sit over the trucks, 25 mm toward the toes. Edit them separately in Foot setup → Landing. After a half-turn, the opposite end is under each foot.</p>
-    <p>The rider’s return impulse is estimated from jump time and split equally over 160 ms, followed by steady body weight. Shoe friction acts at each dot. The board keeps its momentum and orientation; the solver continues for 900 ms after contact. No automatic balance correction is applied.</p>
+    <p>The stopping impulse is estimated from jump time. Boned ollies distribute it across the feet over 460 ms; other setups split it equally over 160 ms. Both settle to steady body weight. Shoe friction acts at each dot. The board keeps its momentum and orientation through 900 ms of roll-away.</p>
     <h3>Air</h3>
     <p>64 deck panels see the local flow from translation, spin and wind. Normal pressure, skin drag and truck drag apply both force and torque. Estimated coefficients: 1.17 normal, 0.012 tangential and 0.0038 m² effective drag area per axle. This is a quasi-steady approximation, not a wind-tunnel measurement. Positive wind blows with travel or toward the toes.</p>
     <h3>Current run</h3><p id="run-info"></p>
