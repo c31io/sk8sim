@@ -32,9 +32,28 @@ export function preset(trick, mode, stance = 0) {
     boned:trick===1,catchScale:1,air:true,wind:0,crosswind:0,stiffness:stockStiffness,carve:0};
 }
 
-// Landing settings are in rider space. A half-turn swaps both deck axes.
+// Reach is specified from the hips. Project the horizontal rider/board
+// separation into deck axes. A half-turn swaps both axes of the stance.
 function stancePoint(foot,i,hand) {
   return {...foot,x:foot.x*hand*(i ? -1 : 1),z:foot.z*hand};
+}
+
+function trackHips(out,aim,f,share) {
+  const dx=f.riderX-f.x, dz=f.riderZ-f.z;
+  const c=Math.cos(f.yaw), b=Math.sin(f.yaw);
+  out.x=aim.x+share*(c*dx-b*dz);
+  out.z=aim.z+share*(b*dx+c*dz);
+}
+
+function gripPoint(settings,i,hand,f,shove) {
+  const foot=stancePoint(settings.landing[i],i,hand);
+  // At grip share the displacement equally, as for the ollie's brake.
+  // Catch a shove across the intended line on the rotating deck: a
+  // sideways miss here would apply an unintended roll impulse.
+  const line=foot.z;
+  trackHips(foot,foot,f,.5);
+  if (shove) foot.z=line;
+  return foot;
 }
 
 function experiment(trick,mode,surface,settings) {
@@ -152,23 +171,13 @@ function analyze(run,config) {
 // Test the unassisted trajectory at the scheduled interception. Only load
 // an airborne, grip-up deck moving into the shoes. A missed flick or late
 // arrival gets no braking impulse. Never set a pose or an angular velocity.
-function intercept(run,result,config) {
+function intercept(run,result,config,settings) {
   const [first,second]=config.returns;
   if (!first || !result.airborne || result.strike<0) return null;
   const time=result.strike+first.start;
   if (time<=result.release || time>=result.land) return null;
   const f=run.at(time);
   if (f.gap<.035 || 1-2*(f.qx*f.qx+f.qz*f.qz)<Math.cos(Math.PI/6)) return null;
-  // The rider cannot reach back indefinitely to brake a departing board.
-  // Approximate the horizontal reach from the hips at the scheduled loads.
-  for (const {point,start} of config.returns) {
-    const p=run.at(result.strike+start);
-    const {qx:x,qy:y,qz:z,qw:w}=p;
-    const [a,b,c]=point;
-    const dx=p.x-p.riderX+(1-2*(y*y+z*z))*a+2*(x*y-w*z)*(b-.018)+2*(x*z+w*y)*c;
-    const dz=p.z-p.riderZ+2*(x*z-w*y)*a+2*(y*z+w*x)*(b-.018)+(1-2*(x*x+y*y))*c;
-    if (dx*dx+dz*dz>.55**2) return null;
-  }
   if (!second) {
     // A shove catch needs the swapped end under the guide shoe, still
     // approaching it, not an under-rotation or an end already going away.
@@ -181,6 +190,33 @@ function intercept(run,result,config) {
       const rail=first.point[2];
       if (f.lx*rail>=0 || f.roll*rail<0) return null;
     }
+  }
+  for (const push of config.returns) {
+    const {point,start,foot}=push;
+    const p=start===first.start ? f : run.at(result.strike+start);
+    if (!settings.boned) {
+      const hand=second ? settings.hand : -settings.hand;
+      const grip=gripPoint(settings,foot,hand,p,!second);
+      if (Math.abs(grip.z)>=halfWidth(grip.x)) return null;
+      grip.plant=result.strike+start;
+      push.grip=grip;
+      point[0]=grip.x;
+      if (second) {
+        // A flip is braked through the toe or heel, not by sliding the
+        // whole shoe from the rail to the landing dot after the catch.
+        const span=settings.shoe*Math.cos(grip.angle*Math.PI/180);
+        const reach=(point[2]-grip.z)*hand;
+        point[2]=grip.z+hand*Math.max(-.48*span,Math.min(.23*span,reach));
+        if (Math.abs(point[2])>halfWidth(grip.x)) return null;
+      } else point[2]=grip.z;
+      point[1]=.024+profile(point[0],point[2]);
+    }
+    // Reject a departing board rather than moving the shoe beyond reach.
+    const {qx:x,qy:y,qz:z,qw:w}=p;
+    const [a,b,c]=point;
+    const dx=p.x-p.riderX+(1-2*(y*y+z*z))*a+2*(x*y-w*z)*(b-.018)+2*(x*z+w*y)*c;
+    const dz=p.z-p.riderZ+2*(x*z-w*y)*a+2*(y*z+w*x)*(b-.018)+(1-2*(x*x+y*y))*c;
+    if (dx*dx+dz*dz>.55**2) return null;
   }
   run.integrate([...config.pulses,...config.returns],run.duration);
   return time;
@@ -232,14 +268,12 @@ function ollieReturn(config,settings,result,pull) {
     function at(time,f,out) {
       const u=Math.min(1,Math.max(0,(time-start)/duration));
       const s=u*u*(3-2*u);
-      const dx=f.riderX-f.x, dz=f.riderZ-f.z;
-      const c=Math.cos(f.yaw), b=Math.sin(f.yaw);
       // During the half-sine brake transfer from following the hips to
       // sharing the displacement equally between legs and deck.
       const phase=Math.min(1,Math.max(0,(time-braking)/brake.width));
-      const follow=.75+.25*Math.cos(Math.PI*phase);
-      out.x=x0+(aim.x+follow*(c*dx-b*dz)-x0)*s;
-      out.z=z0+(aim.z+follow*(b*dx+c*dz)-z0)*s;
+      trackHips(out,aim,f,.75+.25*Math.cos(Math.PI*phase));
+      out.x=x0+(out.x-x0)*s;
+      out.z=z0+(out.z-z0)*s;
     }
     const planted={...aim};
     at(plant,frame,planted);
@@ -247,7 +281,7 @@ function ollieReturn(config,settings,result,pull) {
   });
 }
 
-function rideAway(run,result,settings,paths) {
+function rideAway(run,result,settings,paths,returns,catchTime) {
   const {land,wheels,inFlight,trucks}=result;
   if (trucks.bite!==null) return null;
   const contact=run.at(land);
@@ -274,8 +308,25 @@ function rideAway(run,result,settings,paths) {
   // Start the full absorption curve on the next 0.5 ms step.
   const resume=land+.5;
   const pulses=[];
-  const feet=settings.landing.map((foot,i)=>{
-    const pose=paths ? paths[i].planted : stancePoint(foot,i,hand);
+  const feet=settings.landing.map((_,i)=>{
+    let pose=paths?.[i].planted;
+    if (!pose && catchTime!==null) {
+      const push=returns.find(p=>p.foot===i);
+      if (push) {
+        pose=push.grip;
+      } else {
+        // The unweighted popping foot comes down as the guide finishes
+        // catching the shove. No second impulse or late change of stance.
+        const plant=Math.min(land,catchTime+returns[0].width);
+        pose=gripPoint(settings,i,hand,run.at(plant),true);
+        pose.plant=plant;
+      }
+    }
+    if (!pose) {
+      // A hippie jump and a classic ollie have no airborne catch.
+      pose=gripPoint(settings,i,hand,contact,false);
+      pose.plant=land;
+    }
     pose.peak=0;
     pose.time=land;
     return pose;
@@ -323,12 +374,12 @@ export async function loadModel(bytes) {
     const config=experiment(trick,mode,surface,settings);
     const run=solve(config);
     let result=analyze(run,config);
-    const catchTime=intercept(run,result,config);
+    const catchTime=intercept(run,result,config,settings);
     if (catchTime!==null) result=analyze(run,config);
     const {snap,popWidth}=config;
     const centerZ=run.at(snap).z;
     const paths=settings.boned && catchTime!==null ? ollieReturn(config,settings,result,catchTime) : null;
-    const landing=rideAway(run,result,settings,paths);
+    const landing=rideAway(run,result,settings,paths,config.returns,catchTime);
     const sample={};
     const feet=settings.feet.map(foot=>({...foot,peak:0,time:0}));
     let driveTime=0,drivePeak=0;

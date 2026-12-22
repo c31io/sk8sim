@@ -234,7 +234,7 @@ function breakdown(m, seek) {
           if (peak+1<m.land) phases.push([peak+1,'Back drag',`${pop.side} foot pulls back. ${guide.side} foot checks the rotation as the board comes under the skater.`,Math.min(t+rear.width*.75,m.land)]);
         } else if (m.trick>=4) {
           const x=m.returns[0].point[0];
-          phases.push([t,'Catch',`${guide.side} foot catches at its landing spot · ${Math.round(Math.abs(x)*1000)} mm toward the ${x>0?'nose':'tail'}.`,t+12]);
+          phases.push([t,'Catch',`${guide.side} foot catches ${Math.round(Math.abs(x)*1000)} mm toward the ${x>0?'nose':'tail'}. ${pop.side} foot follows as the catch finishes.`,t+12]);
         } else {
           phases.push([t,'Catch',`${pop.side} foot brakes the roll. ${guide.side} foot follows 12 ms later.`,t+6]);
         }
@@ -343,7 +343,7 @@ async function init() {
       landed=onDeck;
       showPeaks(model,landed && model.landing);
       selectPose(landed ? 1 : 0);
-      $('#placement p').textContent=landed && settings.boned ?
+      $('#placement p').textContent=landed ?
         'Set the intended stance. The dots show where the feet actually plant as the board comes back under the skater.' :
         'Dots mark ball pressure. Measure from deck center, then toward toes (+) or heels (−).';
       if (switched) controls(true);
@@ -469,7 +469,7 @@ async function init() {
     model = simulate(trick, mode, surface, settings);
     $('h1').textContent = tricks[trick];
     // A misplaced grip can prevent touchdown. Keep its sliders usable.
-    canEditLanding=Boolean(model.landing) || ((model.trick>=4 || settings.boned) && model.catchTime!==null);
+    canEditLanding=Boolean(model.landing) || model.catchTime!==null;
     $('#poses').hidden=!canEditLanding;
     $('#duration').textContent = (model.finish/1000).toFixed(2);
     slider.max = model.finish;

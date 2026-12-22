@@ -31,12 +31,6 @@ export function footMotion(model) {
   const lateral = new Vector3(1,0,0);
   const longitudinal = new Vector3(0,0,1);
   const shift = new Vector3();
-  // Move the ball marker so the active part of the sole, not its center,
-  // meets the pressure point. Positive distances run toward the toes.
-  function pivot(out,distance,bank) {
-    out.quaternion.multiply(rotation.setFromAxisAngle(lateral,bank));
-    out.position.sub(shift.set(0,0,distance).applyQuaternion(out.quaternion));
-  }
 
   const paths = model.feet.map((foot,i)=>{
     const sign = i===0 ? 1 : -1;
@@ -72,12 +66,10 @@ export function footMotion(model) {
       bank(out,mix(outside.x,edge.x,corner),mix(outside.z,edge.z,corner),roll);
     }
     const intercept = model.catchTime===null ? null : model.returns.find(p=>p.foot===i);
-    const meet = intercept ? strike+intercept.start : land;
-    const from = pose(), to = pose();
-    const release = at(off), touchdown = at(meet);
-    const target = landing?.feet[i];
-    const finalHeading = shove && intercept ? heading(settings.landing[i],-hand) :
-      target ? heading(target,landing.hand) : initial;
+    const target=landing?.feet[i] ?? intercept?.grip;
+    const finalHeading=target ? heading(target,landing?.hand ?? (shove ? -hand : hand)) : initial;
+    const meet=intercept ? strike+intercept.start : target?.plant ?? land;
+    const from=pose(), release=at(off);
     const path=model.paths?.[i];
     // During the approach the far rail can still be higher than the catch
     // point. Bound the grip under this shoe by its four outer corners.
@@ -163,22 +155,20 @@ export function footMotion(model) {
       if (lift>0) out.position.add(shift.set(0,lift+.00001,0).applyQuaternion(board));
     }
 
-    function riding(out,frame,time) {
-      const [x,,z]=intercept.point;
-      if (shove) {
-        planted(out,frame,x,z,finalHeading);
-        return;
+    // The rail is a pressure point under the toe or heel. Rock the ankle
+    // as the catch impulse dies out, without translating the ball to it.
+    function seat(out,frame,time) {
+      planted(out,frame,target.x,target.z,finalHeading);
+      let tilt=0;
+      if (flip && intercept) {
+        const bank=intercept.point[2]*hand>0 ? .14 : -.14;
+        tilt=bank*(1-smooth((time-meet)/intercept.width));
+        out.quaternion.multiply(rotation.setFromAxisAngle(lateral,tilt));
       }
-      const settle=meet+intercept.width;
-      const u=target ? smooth((time-settle)/Math.max(1,land-settle)) : 0;
-      planted(out,frame,mix(x,target?.x ?? x,u),mix(z,target?.z ?? z,u),finalHeading);
-      if (flip) {
-        const toeSide=z*hand>0;
-        pivot(out,(toeSide ? .20 : -.43)*shoe*(1-u),(toeSide ? .14 : -.14)*(1-u));
-      }
+      clearRim(out,frame,tilt===0);
     }
-    if (intercept) riding(to,touchdown,meet);
-    else if (target) planted(to,touchdown,target.x,target.z,finalHeading);
+    const to=pose(), touchdown=at(meet);
+    if (target) seat(to,touchdown,meet);
     else {
       // A missed board doesn't carry the feet with it. Bring the unplanted
       // shoes back under the departing rider, with clearance over the rails.
@@ -186,33 +176,62 @@ export function footMotion(model) {
         touchdown.riderZ-touchdown.z+hand*.025);
       to.quaternion.setFromAxisAngle(up,initial);
     }
+    // Track the hips in free flight, then match the moving grip before
+    // contact. Keep the sole clear until the deck has finished flipping.
+    const descending=target && !intercept && meet===land;
+    const alignFrom=descending ? .5 : flip ? 1-48/(meet-off) : .60;
+    const grip=target ? pose() : null;
+    if (grip) {
+      board.set(touchdown.qx,touchdown.qy,touchdown.qz,touchdown.qw).invert();
+      grip.position.copy(to.position);
+      grip.position.y-=touchdown.y;
+      grip.position.applyQuaternion(board);
+      grip.quaternion.multiplyQuaternions(board,to.quaternion);
+    }
     const airborne = new Quaternion().setFromAxisAngle(up,initial+twist);
     const apex = end ? model.height+(flip ? .15 : .18) : from.position.y+9.81*((land-off)/1000)**2/8;
-    const lift = apex-(from.position.y+to.position.y)/2;
+    const lift=apex-(from.position.y+to.position.y)/2;
+    const startX=release.x-release.riderX, startZ=release.z-release.riderZ;
+    const endX=touchdown.x-touchdown.riderX, endZ=touchdown.z-touchdown.riderZ;
     const sideReach = .075*flick+.035*scoop;
     const alongReach = -.105*end*Math.abs(flick);
     const ankle = new Quaternion();
     return (out,frame,time)=>{
       if (time<=off || (end && strike<0 && !model.airborne)) {
         contact(out,frame,time);
-      } else if (intercept && time>=meet) {
-        riding(out,frame,time);
-      } else if (target && time>=land) {
-        planted(out,frame,target.x,target.z,finalHeading);
+      } else if (target && time>=meet) {
+        seat(out,frame,time);
       } else {
-        // Follow the rider's heading, not deck roll/yaw. Interpolate horizontal
-        // travel in world space before subtracting the tracking camera origin.
+        // Interpolate from each shoe's release relative to the moving hips.
+        // This leaves a missed board free to depart underneath the skater.
         const u=Math.min(1,(time-off)/(meet-off));
         const reach=smooth(u/.20)*(1-smooth((u-.20)/.60));
         const drift=smooth(u);
         out.position.lerpVectors(from.position,to.position,drift);
-        out.position.x+=mix(release.x,touchdown.x,u)-frame.x+alongReach*reach;
-        out.position.z+=mix(release.z,touchdown.z,u)-frame.z+sideReach*reach;
-        out.position.y=mix(from.position.y,to.position.y,u)+4*lift*u*(1-u);
+        out.position.x+=mix(startX,endX,drift)+frame.riderX-frame.x+alongReach*reach;
+        out.position.z+=mix(startZ,endZ,drift)+frame.riderZ-frame.z+sideReach*reach;
+        const gap=4*lift*u*(1-u);
+        out.position.y=mix(from.position.y,to.position.y,u)+gap;
         out.quaternion.copy(from.quaternion).slerp(airborne,smooth(u/.28));
         out.quaternion.multiply(ankle.setFromAxisAngle(lateral,reach*(-.52*hand*flick+.025*scoop)));
         out.quaternion.multiply(ankle.setFromAxisAngle(longitudinal,reach*twist));
         out.quaternion.slerp(to.quaternion,smooth((u-.48)/.52));
+        if (grip && u>alignFrom) {
+          const align=smooth((u-alignFrom)/((descending ? .82 : 1)-alignFrom));
+          board.set(frame.qx,frame.qy,frame.qz,frame.qw);
+          shift.copy(grip.position).applyQuaternion(board);
+          shift.y+=frame.y;
+          if (descending) {
+            // Horizontal placement finishes before the vertical descent.
+            // A hippie jump retains its ballistic fall to the rolling deck.
+            const height=end ? gap*(1-smooth((u-.5)/.5)) : gap;
+            shift.addScaledVector(normal.copy(up).applyQuaternion(board),height);
+          } else {
+            shift.y+=gap*(1-align);
+          }
+          out.position.lerp(shift,align);
+          out.quaternion.slerp(rotation.multiplyQuaternions(board,grip.quaternion),align);
+        }
         if (flick) {
           // Aim the actual toe/heel below its release height, independent
           // of shoe length, ankle rotation and the height of the jump.

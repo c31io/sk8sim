@@ -128,16 +128,21 @@ function checkMotion(m,id) {
     }
     if (m.trick>=4) {
       const rear=m.feet[1-i].side;
-      const pressure=feet[1-i].position;
-      near(pressure.x,frame[`${rear}PointX`],.0021);
-      near(pressure.y-frame.y,frame[`${rear}PointY`],.0021);
-      near(pressure.z,frame[`${rear}PointZ`],.0021);
+      const scoop=feet[1-i].position;
+      near(scoop.x,frame[`${rear}PointX`],.0021);
+      near(scoop.y-frame.y,frame[`${rear}PointY`],.0021);
+      near(scoop.z,frame[`${rear}PointZ`],.0021);
       assert.ok(frame[rear]>0 && frame[side]>0 && frame.leftForceZ*frame.rightForceZ<0,`${id}: both feet turn the board`);
       assert.ok(m.catchTime>m.release && m.catchTime<m.land-24,`${id}: no airborne guide catch`);
       seek(Math.round(m.catchTime+12));
       assert.ok(frame[side]>0 && !frame[rear] && frame.gap>.035,`${id}: guide catches first`);
       const target=m.landing.feet[i];
-      near(shoe.position.distanceTo(new Vector3(frame[`${side}PointX`],frame.y+frame[`${side}PointY`],frame[`${side}PointZ`])),0,.0021);
+      const grip=pressure();
+      grip.y-=frame.y;
+      grip.applyQuaternion(inverse.set(frame.qx,frame.qy,frame.qz,frame.qw).invert());
+      near(grip.x,target.x);
+      near(grip.z,target.z);
+      assert.ok(onBoard(i).y-grip.y<.012,`${id}: guide must be on the grip while loaded`);
       const heading=inverse.set(frame.qx,frame.qy,frame.qz,frame.qw).invert().clone().multiply(shoe.quaternion);
       for (const t of [Math.ceil(m.catchTime),Math.round(m.catchTime+12),m.land-1,m.land,m.finish]) {
         seek(t);
@@ -243,6 +248,31 @@ function checkMotion(m,id) {
     near(f.quaternion.length(),1);
   }
   const before=feet[0].position.clone();
+  if (!m.settings.boned) {
+    for (const [j,foot] of m.landing.feet.entries()) {
+      const first=m.catchTime===null ? m.land-40 : Math.ceil(foot.plant);
+      if (m.catchTime!==null) {
+        const delay=m.trick>=4 ? (m.feet[j].pop ? 24 : 0) : (m.feet[j].pop ? 0 : 12);
+        near(foot.plant,m.catchTime+delay);
+      }
+      seek(first);
+      const height=onBoard(j).y;
+      for (let t=first;t<=m.land;t++) {
+        seek(t);
+        const p=onBoard(j);
+        near(p.x,foot.x); near(p.z,foot.z);
+        if (m.catchTime===null && t<m.land) near(frame[foot.side],0);
+      }
+      if (m.catchTime===null) assert.ok(height>onBoard(j).y+.005,`${id}: line up without planting early`);
+      seek(m.land+30);
+      const s=foot.side;
+      const arm=new Vector3(frame[`${s}PointX`],frame[`${s}PointY`],frame[`${s}PointZ`]);
+      arm.applyQuaternion(inverse.set(frame.qx,frame.qy,frame.qz,frame.qw).invert());
+      near(arm.x,foot.x); near(arm.z,foot.z);
+      seek(m.finish);
+      near(onBoard(j).x,foot.x); near(onBoard(j).z,foot.z);
+    }
+  }
   seek(m.land-1);
   const returning=feet[0].position.clone();
   seek(m.land);
@@ -511,10 +541,25 @@ for (const trick of [4,5]) {
   const single=simulate(trick,0,0,off);
   assert.ok(Math.abs(single.at(single.strike+100).z-single.centerZ)>.04,'removing the guide must expose sideways drift');
 }
-const classic=preset(1,0);
-classic.boned=false;
-const original=simulate(1,0,0,classic);
-assert.ok(original.at(520).pitch>0 && original.catchTime===null,'classic ollie retains its raised nose');
+for (const stance of stances.keys()) for (const mode of modes.keys()) for (const surface of surfaces.keys()) {
+  const classic=preset(1,mode,stance);
+  classic.boned=false;
+  const original=simulate(1,mode,surface,classic);
+  assert.ok(original.at(520).pitch*original.end<0 && original.catchTime===null,'classic ollie retains its raised end');
+  checkMotion(original,`classic ollie / ${stances[stance]} / ${modes[mode]} / ${surfaces[surface]}`);
+}
+for (const trick of [2,3]) {
+  const options=preset(trick,0);
+  const regular=simulate(trick,0,0,options);
+  const entry=regular.at(regular.catchTime-1);
+  const caught=regular.at(regular.catchTime+24);
+  options.landing[1].x-=.02;
+  const moved=simulate(trick,0,0,options);
+  assert.deepEqual(moved.at(moved.catchTime-1),entry);
+  assert.ok(Math.abs(moved.at(moved.catchTime+24).lz-caught.lz)>.02,'rear grip must affect the catch torque');
+  near(moved.landing.feet[1].x-regular.landing.feet[1].x,.02);
+  assert.ok(Math.abs(moved.landing.feet[1].x+options.landing[1].x)>.005,'catch must account for rider offset');
+}
 for (const trick of [1,2,3]) {
   const unbraked=preset(trick,0);
   unbraked.catchScale=0;
@@ -548,7 +593,8 @@ const edited=simulate(4,0,0,goofy);
 assert.deepEqual(edited.at(edited.catchTime-1),beforeCatch,'catch placement must not steer the approach');
 const caught=edited.at(edited.catchTime+25);
 assert.ok(Math.hypot(caught.lx-afterCatch.lx,caught.lz-afterCatch.lz)>.02,'moving the catching shoe must change airborne momentum');
-near(edited.returns[0].point[0],-.17);
+near(edited.returns[0].point[0]-normal.returns[0].point[0],.01);
+near(edited.returns[0].point[0],edited.landing.feet[1].x);
 near(edited.returns[0].point[2],.005);
 const reach=preset(1,0);
 const standard=simulate(1,0,0,reach);
@@ -574,7 +620,9 @@ const smooth=simulate(2,0,0,locked);
 const midFlip=smooth.at(500);
 const rough=simulate(2,0,1,locked);
 assert.deepEqual(smooth.pulses,rough.pulses);
-assert.deepEqual(smooth.returns,rough.returns);
+const catchInputs=m=>m.returns.map(({start,width,force,foot})=>({start,width,force,foot}));
+assert.deepEqual(catchInputs(smooth),catchInputs(rough));
+assert.notEqual(smooth.returns[0].point[0],rough.returns[0].point[0],'locked inputs still meet a moving board');
 const roughFlip=rough.at(500);
 assert.ok(Math.hypot(midFlip.roll-roughFlip.roll,midFlip.pitch-roughFlip.pitch)>.05,'terrain changes the flip before the catch');
 assert.ok(smooth.landing && !rough.landing,'a catch does not guarantee a roll-away on different ground');

@@ -203,6 +203,9 @@ try {
   await click('Side');
   await click('Classic');
   assert.equal(await page.locator('#sequence').getByText('Bone',{exact:true}).count(),0);
+  await phase('Landing');
+  await page.fill('#time',String(Number(await page.inputValue('#time'))-40));
+  await stage.screenshot({path:'.playwright/classic-approach.png'});
   await click('Boned');
   await phase('Bone');
   await click('Top');
@@ -215,12 +218,17 @@ try {
   await phase('Catch');
   assert.match(await page.locator('#pushes text:visible').textContent(),/^L/);
   await stage.screenshot({path:'.playwright/shove-catch.png'});
+  const caughtAt=async()=>Number((await page.locator('#sequence .active').innerText()).match(/([0-9]+) mm toward the tail/)[1]);
+  const originalGrip=await caughtAt();
   await click('Foot setup');
   await click('Landing');
   const catchSlider=page.getByRole('slider',{name:'Left · tail'});
   await catchSlider.press('ArrowLeft');
   await phase('Catch');
-  assert.match(await page.locator('#sequence .active').innerText(),/175 mm toward the tail/);
+  const editedGrip=await caughtAt();
+  assert.equal(editedGrip,originalGrip-5);
+  await phase('Landing');
+  assert.ok((await page.locator('#description').innerText()).includes(`L: ${editedGrip} mm toward tail`));
   await click('Forces');
   await click('BS pop shove-it');
   await phase('Shove');
@@ -235,9 +243,12 @@ try {
   const landingSlider=page.getByRole('slider',{name:'Right · tail'});
   assert.equal(await landingSlider.inputValue(),'180');
   await landingSlider.press('Home');
-  assert.equal(await page.inputValue('#time'),String(touchdown));
+  const editedTouch=Number(await page.inputValue('#time'));
+  assert.notEqual(editedTouch,touchdown,'the new rear grip should change flight');
+  const reported=Number((await page.locator('#description').innerText()).match(/R: ([0-9]+) mm toward tail/)[1]);
+  assert.notEqual(reported,Number(await landingSlider.inputValue()));
   await click('Forces');
-  assert.match(await page.locator('#estimates').innerText(),/11 cm toward tail/);
+  assert.ok((await page.locator('#estimates').innerText()).includes(`${reported/10} cm toward tail`));
   await click('Foot setup');
   await click('Takeoff');
   assert.equal(await landingSlider.inputValue(),'340');
@@ -297,6 +308,8 @@ try {
   const clearX=await cursor();
   await phase('Landing');
   const clearWidth=await cursor()-clearX;
+  await page.fill('#time',String(Number(await page.inputValue('#time'))-40));
+  await stage.screenshot({path:'.playwright/hippie-approach.png'});
   assert.ok(clearWidth>0 && clearWidth<await plottedWidth(280,20),'compress the unloaded part of the jump');
   assert.equal(await page.locator('#handoff').isVisible(),false);
   await click('BS pop shove-it');
@@ -322,8 +335,11 @@ try {
   await page.selectOption('#speed','1'); await click('Play');
   await page.waitForFunction(() => document.querySelector('#time').value === document.querySelector('#time').max);
   assert.match(await page.locator('#sequence .active').innerText(),/Roll away/);
-  assert.match(await page.locator('.estimate').first().innerText(),/18 cm toward tail/);
-  assert.match(await page.locator('.estimate').last().innerText(),/18 cm toward nose/);
+  const landingCard=await page.locator('#sequence button').filter({hasText:/^Landing/}).innerText();
+  for (const [i,endName] of ['tail','nose'].entries()) {
+    const mm=Number(landingCard.match(new RegExp(`([0-9]+) mm toward ${endName}`))[1]);
+    assert.ok((await page.locator('.estimate').nth(i).innerText()).includes(`${mm/10} cm toward ${endName}`));
+  }
   assert.equal(await page.locator('#pushes text:visible').count(),2,'both feet loaded on roll-away');
   const riding=await pixels();
   assert.ok(riding.purple>800 && riding.orange>800,'both soles remain on the rolling deck');
