@@ -75,7 +75,7 @@ function experiment(trick,mode,surface,settings) {
   }
   if (pop>=0) {
     const guide=feet[1-pop];
-    const width=24;
+    const width=boned ? 44 : 24;
     if (commands.scoop) {
       // Let the wheels unload. Both shoes turn the rising board during
       // the rebound: opposite transverse pushes, same sense of yaw torque.
@@ -84,7 +84,7 @@ function experiment(trick,mode,surface,settings) {
     }
     const slide = [.0,.18,.19,.17,.14,.14][trick];
     const x = -end*Math.min(.342,Math.abs(guide.x)+slide);
-    const drag=commands.scoop ? 0 : -end*.036;
+    const drag=commands.scoop ? 0 : -end*(boned ? .066 : .036);
     const limit = Math.min(.098,halfWidth(x+drag/2));
     const reach = trick===2 || trick===3 ? spinScale : 1;
     const z = Math.min(limit,Math.max(-limit,guide.z+hand*(commands.edge*reach-ballOffset[trick])));
@@ -93,12 +93,18 @@ function experiment(trick,mode,surface,settings) {
     if (commands.scoop && catchScale>0) {
       const [cx,,cz]=landingPoint(settings.landing[1-pop],1-pop,-hand);
       airbornePush(returns,1-pop,commands.delay,24,cx,cz,commands.front*catchScale,0,0);
-    } else if (commands.delay && catchScale>0) {
-      const at=commands.delay, arm=boned ? .25 : .18;
-      airbornePush(returns,pop,at,boned ? 46 : 24,end*arm,commands.rearZ,
-        commands.rear*catchScale,0,commands.rearSide*catchScale);
-      airbornePush(returns,1-pop,at+(boned ? 0 : 12),boned ? 46 : 20,-end*arm,commands.frontZ,
+    } else if (boned && catchScale>0) {
+      // Pull back along the rising kick. Its downward and backward loads
+      // reverse pitch; delayed guide pressure brakes the return to level.
+      airbornePush(returns,pop,commands.delay,48,end*.245,commands.rearZ,
+        commands.rear*catchScale,-1.25*catchScale,commands.rearSide*catchScale,end*.08);
+      airbornePush(returns,1-pop,commands.delay+46,36,-end*.265,commands.frontZ,
         commands.front*catchScale,0,commands.frontSide*catchScale);
+    } else if (commands.delay && catchScale>0) {
+      airbornePush(returns,pop,commands.delay,24,end*.18,commands.rearZ,
+        commands.rear*catchScale,0,0);
+      airbornePush(returns,1-pop,commands.delay+12,20,-end*.18,commands.frontZ,
+        commands.front*catchScale,0,0);
     }
   }
   return {pulses,returns,direction,end,jumpImpulse,travel,snap,overlap,popWidth:pop<0 ? overlap : popWidth,duration:snap+820,
@@ -115,7 +121,7 @@ function analyze(run,config) {
   const {end,snap}=config;
   const f={};
   let release=snap+config.overlap,land=0,airborne=false,roll=0,yaw=0,prevRoll=0,prevYaw=0;
-  let height=0,airPeak=0;
+  let height=0,airPeak=0,level=null;
   const trucks={clearance:Infinity,time:0,bite:null};
   const wrap = a => a>Math.PI ? a-2*Math.PI : a < -Math.PI ? a+2*Math.PI : a;
   for (let i=0;i<=duration;i++) {
@@ -135,10 +141,11 @@ function analyze(run,config) {
     } else if (!airborne) {
       if (f.gap>.008 && i>strike && (strike>=0 || i>snap+80)) { airborne=true; release=i; }
     } else if (f.gap<=.00001) { land=i;break; }
+    else if (level===null && f.pitch*end>=0) level=i;
   }
   if (!land) land=duration;
   const wheels=f.contact<4 && f.gap<.003 && (airborne || !end);
-  return {snap,release,land,roll,yaw,pitch:f.pitch,wheels,height,airPeak,airborne,strike:strike<=land ? strike : -1,at,trucks,
+  return {snap,release,land,level,roll,yaw,pitch:f.pitch,wheels,height,airPeak,airborne,strike:strike<=land ? strike : -1,at,trucks,
     inFlight:airborne && f.gap>.00001};
 }
 
@@ -168,10 +175,12 @@ function intercept(run,result,config) {
     if (Math.abs(f.yaw)<2*Math.PI/3 || f.yaw*f.ly<=0) return null;
   } else {
     if (Math.abs(f.yaw)>.5) return null;
-    const rail=first.point[2];
-    if (second.start>first.start) {
+    if (first.slide) {
+      if (f.lz*config.end<=0 || f.pitch*config.end<=0) return null;
+    } else {
+      const rail=first.point[2];
       if (f.lx*rail>=0 || f.roll*rail<0) return null;
-    } else if (f.lz*config.end<=0) return null;
+    }
   }
   run.integrate([...config.pulses,...config.returns],run.duration);
   return time;
@@ -241,10 +250,13 @@ function rideAway(run,result,settings) {
     return {...foot,x,z,peak:0,time:land};
   });
   let finish=land+duration;
+  let noseTouch=contact.noseLoad>0 ? land : null, tailTouch=contact.tailLoad>0 ? land : null;
   run.integrate(pulses,finish,land);
   const last={};
   for (let t=land+1;t<=finish;t++) {
     run.at(t,last);
+    if (noseTouch===null && last.noseLoad>0) noseTouch=t;
+    if (tailTouch===null && last.tailLoad>0) tailTouch=t;
     for (const foot of feet) {
       if (last[foot.side]>foot.peak) { foot.peak=last[foot.side]; foot.time=t; }
     }
@@ -258,7 +270,7 @@ function rideAway(run,result,settings) {
       break;
     }
   }
-  return {hand,feet,finish,rolling:Math.min(finish,land+absorb),distance:Math.hypot(last.x-contact.x,last.z-contact.z),
+  return {hand,feet,finish,noseTouch,tailTouch,rolling:Math.min(finish,land+absorb),distance:Math.hypot(last.x-contact.x,last.z-contact.z),
     speed:Math.hypot(last.vx,last.vz)};
 }
 

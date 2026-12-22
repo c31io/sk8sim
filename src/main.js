@@ -227,7 +227,11 @@ function breakdown(m, seek) {
       if (m.catchTime!==null) {
         const t=Math.round(m.catchTime);
         if (m.settings.boned) {
-          phases.push([t,'Bone',`${relativeOffset(m.at(t+23))}. Both feet push the deck back under the skater.`,t+23]);
+          const [rear]=m.returns;
+          const peak=t+rear.width/2;
+          if (m.level!==null && m.level<t) phases.push([m.level,'Level',`${guide.side} foot slides up the kick. The deck passes through level.`]);
+          phases.push([t,'Bone',`${guide.side} sole faces forward. ${relativeOffset(m.at(peak))}.`,peak]);
+          if (peak+1<m.land) phases.push([peak+1,'Back drag',`${pop.side} foot pulls back ${Math.round(Math.abs(rear.slide)*1000)} mm. ${guide.side} foot checks the return to level.`,Math.min(t+rear.width*.75,m.land)]);
         } else if (m.trick>=4) {
           const x=m.returns[0].point[0];
           phases.push([t,'Catch',`${guide.side} foot catches at its landing spot · ${Math.round(Math.abs(x)*1000)} mm toward the ${x>0?'nose':'tail'}.`,t+12]);
@@ -244,7 +248,10 @@ function breakdown(m, seek) {
   if (m.landing) {
     const {feet,rolling,distance,speed}=m.landing;
     const location = f => `${Math.round(Math.abs(f.x)*1000)} mm toward ${f.x>0?'nose':'tail'}`;
-    phases.push([m.land,'Landing',`L: ${location(feet[0])}. R: ${location(feet[1])}.`]);
+    const {noseTouch,tailTouch}=m.landing;
+    const trucks=m.settings.boned && noseTouch!==null && tailTouch!==null ?
+      `Nose ${noseTouch} ms · Tail ${tailTouch} ms. ` : '';
+    phases.push([m.land,'Landing',`${trucks}L: ${location(feet[0])}. R: ${location(feet[1])}.`]);
     if (bite===null && (m.balanceLost===undefined || m.balanceLost>rolling)) {
       phases.push([rolling,'Roll away',`${distance.toFixed(2)} m from landing · exit speed ${speed.toFixed(2)} m/s.`]);
     }
@@ -278,7 +285,7 @@ function breakdown(m, seek) {
     const showOffset=(m.trick>=4 || m.settings.boned) && ms>=m.snap && ms<m.land && (bite===null || ms<bite);
     if (showOffset) {
       const distance=relativeOffset(f);
-      $('#description').textContent=m.settings.boned ? `Boned ollie · ${distance} · ${angle(-m.end*f.pitch)} lead end` :
+      $('#description').textContent=m.settings.boned ? `${phases[active][1]} · ${distance} · ${angle(-m.end*f.pitch)} ${m.end<0?'nose':'tail'}` :
         `${angle(f.yaw)} yaw · ${distance}`;
     }
     if (active===previous) return;

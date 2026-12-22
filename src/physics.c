@@ -358,6 +358,7 @@ EXPORT(simulate) double simulate(int count,int end,int resume) {
     Trucks trucks={0};
     double strike=-1;
     double forward=1,sideways=0;
+    double tailHalf=0,noseHalf=0;
     if (resume) {
         Frame f=frames[resume];
         Axes a=axes(f.q);
@@ -452,7 +453,16 @@ EXPORT(simulate) double simulate(int count,int end,int resume) {
             double lean=absd(trucks.axle[i].lean);
             if (lean>trucks.maxLean) trucks.maxLean=lean;
         }
-        if (step%2==0) {
+        // Average both substeps in each displayed millisecond. An impact
+        // can last only half a millisecond, then rebound before the sample.
+        if (step%2) {
+            tailHalf=trucks.tailLoad;
+            noseHalf=trucks.noseLoad;
+        } else {
+            if (step) {
+                trucks.tailLoad=.5*(tailHalf+trucks.tailLoad);
+                trucks.noseLoad=.5*(noseHalf+trucks.noseLoad);
+            }
             for (int i=0;i<2;i++) {
                 if (resume) {
                     push[i].x+=shoes[i].x.value/dt;

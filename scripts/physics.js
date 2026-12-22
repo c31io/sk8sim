@@ -177,29 +177,40 @@ function checkMotion(m,id) {
     }
     if (m.settings.boned) {
       const hand=m.settings.hand;
-      assert.ok(frame[`${side}ForceZ`]*hand>0,`${id}: guide drags toe side`);
-      assert.ok(m.catchTime>m.release,`${id}: missing return push`);
+      const back=m.feet[1-i].side;
+      assert.ok(frame[`${side}ForceZ`]*hand>0 && frame[`${side}ForceX`]*m.end<0,`${id}: guide drags forward and toe side`);
+      assert.ok(m.level>m.release && m.level<m.catchTime && m.at(m.level-1).pitch*m.end<0 &&
+        m.at(m.level).pitch*m.end>=0,`${id}: front stroke must carry through level before the pull`);
       for (let t=Math.ceil(m.release);t<m.land;t+=3) {
         seek(t);
         for (let j=0;j<2;j++) {
           const ball=onBoard(j);
           let gap=ball.y-.006-profile(ball.x,ball.z);
-          if (j===i && t<m.strike+104) {
-            const q=inverse.multiply(feet[j].quaternion);
-            const p=new Vector3();
-            for (const {x,z} of rim) {
-              p.set(j?-x:x,0,z).multiplyScalar(m.settings.shoe).applyQuaternion(q).add(ball);
-              if (Math.abs(p.z)<=halfWidth(p.x)) gap=Math.min(gap,p.y-.006-profile(p.x,p.z));
-            }
+          const q=inverse.multiply(feet[j].quaternion);
+          const p=new Vector3();
+          for (const {x,z} of rim) {
+            p.set(j?-x:x,0,z).multiplyScalar(m.settings.shoe).applyQuaternion(q).add(ball);
+            if (Math.abs(p.z)<=halfWidth(p.x)) gap=Math.min(gap,p.y-.006-profile(p.x,p.z));
           }
           assert.ok(gap>=0 && gap<.04,`${id}: ${gap} m sole clearance at ${t}`);
         }
       }
-      seek(Math.round(m.catchTime+23));
+      seek(Math.round(m.catchTime+24));
       const across=(frame.z-m.centerZ)*hand;
       assert.ok(across>.020 && across<.032,`${id}: toe-side displacement ${across}`);
-      assert.ok(frame.pitch*m.end>5/deg,`${id}: raised end must dip below level`);
-      assert.ok(frame.leftForceZ*hand<0 && frame.rightForceZ*hand<0,`${id}: return push`);
+      assert.ok(frame.pitch*m.end>5/deg && frame.pitch*m.end<9/deg,`${id}: slight dip at full extension`);
+      const sole=new Vector3(0,-1,0).applyQuaternion(shoe.quaternion);
+      assert.ok(sole.x*-m.end>.85 && onBoard(i).x*-m.end>.30,`${id}: extended guide sole faces forward`);
+      assert.ok(frame[back]>0 && frame[`${back}ForceX`]*m.end>0 && !frame[side],`${id}: independent rear drag`);
+      const rearX=onBoard(1-i).x;
+      seek(Math.round(m.catchTime+44));
+      assert.ok((onBoard(1-i).x-rearX)*m.end>.03 && frame.lz*m.end<0,`${id}: rear drag reverses pitch`);
+      near(feet[1-i].position.x,frame[`${back}PointX`],.001);
+      assert.ok(frame[`${back}ForceZ`]*hand<0 && m.at(m.catchTime+64)[`${side}ForceZ`]*hand<0,`${id}: sequential lateral recovery`);
+      const approach=m.at(m.land-3);
+      assert.ok(Math.abs(approach.pitch)<.5/deg && Math.abs(approach.lz)<.04,`${id}: level before impact`);
+      assert.ok([m.landing.noseTouch,m.landing.tailTouch].every(t=>t>=m.land && t<=m.land+1),
+        `${id}: expected both trucks on impact, got ${m.landing.noseTouch}, ${m.landing.tailTouch} at ${m.land}`);
       assert.ok(Math.abs(m.at(m.land).z-m.centerZ)<.004,`${id}: return over takeoff line`);
     }
   }

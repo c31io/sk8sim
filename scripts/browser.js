@@ -180,6 +180,18 @@ try {
   await stage.screenshot({path:'.playwright/bone-top.png'});
   await click('Side');
   await stage.screenshot({path:'.playwright/bone-side.png'});
+  const boneTime=Number(await page.inputValue('#time'));
+  await phase('Level');
+  assert.ok(Number(await page.inputValue('#time'))<boneTime);
+  assert.match(await page.locator('#description').innerText(),/0° nose/);
+  await stage.screenshot({path:'.playwright/ollie-level.png'});
+  await phase('Back drag');
+  assert.ok(Number(await page.inputValue('#time'))>boneTime);
+  assert.match(await page.locator('#pushes text:visible').textContent(),/^R/);
+  await stage.screenshot({path:'.playwright/ollie-pull.png'});
+  await phase('Landing');
+  assert.match(await page.locator('#description').innerText(),new RegExp(`Nose ${impactTime} ms · Tail ${impactTime} ms`));
+  await stage.screenshot({path:'.playwright/ollie-touch.png'});
   await click('Classic');
   assert.equal(await page.locator('#sequence').getByText('Bone',{exact:true}).count(),0);
   await click('Boned');
