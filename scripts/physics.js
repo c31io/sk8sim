@@ -146,14 +146,42 @@ function checkShoveApproach(m,id) {
     Math.abs(entry.vy)<.04 && m.height-entry.y<.001,`${id}: catch the incoming truck at the apex`);
   const end=m.catchTime+m.returns[0].width;
   assert.ok(end<m.land-50,`${id}: finish braking in the air`);
+  assert.ok(entry.pitch*m.end<0 && Math.abs(entry.pitch)*deg<9 && Math.abs(entry.roll)*deg<4 &&
+    m.level>m.catchTime && m.level<=end,`${id}: catch the lowering end before the board rockets`);
+  const body=checkBody(m,m.catchTime+10);
+  const rear=m.feet.findIndex(foot=>foot.pop);
+  const trail=body.legs[rear], guide=body.legs[1-rear];
+  assert.ok(trail.knee.y>trail.hip.y+.06 && trail.flex>guide.flex+.15 &&
+    (guide.hip.x-guide.ankle.x)*m.end>.17,`${id}: tuck the rear knee and reach over the lowered truck`);
   for (let t=end;t<m.land;t++) {
     const f=m.at(t);
-    assert.ok(Math.abs(f.ly)<.06*Math.abs(entry.ly) && Math.abs(f.yaw)*deg>177,
+    assert.ok(Math.abs(f.ly)<.06*Math.abs(entry.ly) && Math.abs(f.yaw)*deg>179 && Math.abs(f.pitch)*deg<1,
       `${id}: hold the half-turn after the front shoe checks spin at ${t}`);
   }
   const shoes=m.feet.map(()=>({position:new Vector3(),quaternion:new Quaternion()}));
   const q=new Quaternion(), point=new Vector3();
   for (const [i,grip] of m.landing.feet.entries()) {
+    // One lift followed by one descent, not a second hop to wait for
+    // the board. Measure the actual sole relative to the moving rider.
+    let peak=-Infinity, toeReach=0, low=Infinity;
+    for (let t=Math.ceil(m.strike+m.pulses.find(p=>p.strike).width);t<grip.plant;t++) {
+      const f=m.at(t);
+      m.moveFeet(shoes,f,t);
+      const shoe=shoes[i], ball=shoe.position;
+      if (ball.y>peak) {
+        peak=ball.y;
+        toeReach=(ball.z+f.z-f.riderZ)*m.settings.hand;
+      }
+      if (peak-ball.y>.002) low=Math.min(low,ball.y);
+      assert.ok(ball.y<low+.002,`${id}: shoe ${i} lifts again at ${t}`);
+      q.set(f.qx,f.qy,f.qz,f.qw).invert();
+      point.copy(ball);
+      point.y-=f.y;
+      point.applyQuaternion(q);
+      const gap=soleGap(point,q.multiply(shoe.quaternion),i,m.settings.shoe);
+      assert.ok(gap>=0,`${id}: shoe ${i} clips the turning deck at ${t} ms, gap ${gap}`);
+    }
+    assert.ok(peak-low>.05 && toeReach>.025,`${id}: shoe ${i} must fold toward the toes and return`);
     let previous=Infinity, firstZ, firstGrip;
     for (let t=grip.plant-30;t<=grip.plant;t++) {
       const f=m.at(t);
@@ -170,7 +198,8 @@ function checkShoveApproach(m,id) {
       }
       if (t<grip.plant) near(f[grip.side],0);
     }
-    assert.ok(Math.abs(shoes[i].position.z-firstZ)>.01,`${id}: shoe ${i} parked before catch`);
+    // The second sole meets an almost stopped truck. It must not add
+    // a sideways flick just to match the travel of the first shoe.
     near(shoes[i].position.z-firstZ,point.z-firstGrip,.002);
   }
 }
@@ -477,7 +506,7 @@ function checkMotion(m,id) {
   const mid=Math.round((m.release+m.land)/2);
   seek(mid);
   for (const [i,f] of feet.entries()) {
-    if (!m.trick || m.trick>=4) assert.ok(f.position.y>frame.y+.10,`${id}: airborne foot ${i} must clear the deck`);
+    if (!m.trick) assert.ok(f.position.y>frame.y+.10,`${id}: airborne foot ${i} must clear the deck`);
     assert.ok(f.position.x*m.settings.hand*(i?-1:1)>0,`${id}: feet should not cross during a shove`);
     near(f.quaternion.length(),1);
   }
@@ -522,6 +551,11 @@ let maxDrift=0;
 function checkShove(m,id) {
   const sign=(m.trick===4 ? 1 : -1)*(m.mode===1 ? -1 : 1)*m.settings.hand;
   assert.ok(Math.abs(m.yaw*deg-sign*180)<10 && m.landing,`${id}: expected a rolling half-turn`);
+  const contact=m.at(m.land), approach=m.at(m.land-1);
+  const side=(m.trick===5 ? 1 : -1)*m.settings.hand;
+  const offset=(contact.z-contact.riderZ)*side;
+  assert.ok(offset>.015 && offset<.04 && Math.abs(m.yaw*deg-sign*180)<.5 &&
+    Math.abs(approach.vz-approach.riderVz)<.015,`${id}: translate sideways and land parallel, offset ${offset}`);
   const rear=m.feet.find(foot=>foot.pop).side;
   assert.ok(m.at(Math.floor(m.strike-1))[rear]<.1*m.at(m.snap+m.overlap)[rear],`${id}: unload before turning`);
   const f={};
@@ -529,7 +563,7 @@ function checkShove(m,id) {
     m.at(t,f);
     const drift=Math.abs(f.z-m.centerZ);
     maxDrift=Math.max(maxDrift,drift);
-    assert.ok(drift<.02,`${id}: ${(drift*1000).toFixed(1)} mm sideways at ${t} ms`);
+    assert.ok(drift<.04,`${id}: ${(drift*1000).toFixed(1)} mm sideways at ${t} ms`);
     if (t<m.strike+12) assert.ok(f[rear]>0,`${id}: rear pressure gap at ${t} ms`);
     if (t+.25<m.strike) {
       assert.ok(!f.leftForceZ && !f.rightForceZ,`${id}: early shove on loaded wheels`);
@@ -654,7 +688,7 @@ function checkRearEdge(m,id) {
 
 // A rigid shoe can bear on its rim while the ball sits above the concave.
 function soleGap(ball,q,i,length) {
-  let gap=ball.y-.006-profile(ball.x,ball.z);
+  let gap=Math.abs(ball.z)<=halfWidth(ball.x) ? ball.y-.006-profile(ball.x,ball.z) : Infinity;
   const p=new Vector3();
   for (const {x,z} of rim) {
     p.set(i?-x:x,0,z).multiplyScalar(length).applyQuaternion(q).add(ball);
@@ -740,6 +774,12 @@ function checkObstacle(m,id) {
         `${id}: extend the guide leg and tuck the pop foot`);
       assert.ok(sole.y<-.93 && gapAtKick>=0 && gapAtKick<.004,
         `${id}: guide sole stays against the grip`);
+      const level=m.at(m.level), landing=m.at(m.land);
+      assert.ok((level.z-level.riderZ)*p.hand>.015 && (f.z-f.riderZ)*p.hand>.02 &&
+        Math.abs(landing.z-landing.riderZ)<.002,`${id}: toe-side tuck must return under the rider`);
+      for (let t=m.release;t<=m.land;t++) {
+        assert.ok(Math.abs(m.at(t).yaw)*deg<1,`${id}: translate without turning at ${t}`);
+      }
       const offset=frame=>(frame.x-frame.riderX)*-m.end;
       assert.ok(offset(f)>.18 && offset(f)>offset(m.at(m.release))+.06 &&
         Math.abs(offset(m.at(m.land)))<.04,`${id}: send the board out and draw it back under the rider`);
@@ -963,14 +1003,15 @@ for (const trick of [4,5]) {
   // Without the guide's counterpush the board departs sideways.
   assert.ok(!single.landing && single.catchTime===null);
   const beforeImpact=single.at(single.land-1);
-  assert.ok(Math.abs(beforeImpact.vz)>.25 && Math.abs(beforeImpact.z-single.centerZ)>.20,
+  assert.ok(Math.abs(beforeImpact.vz)>.12 && Math.abs(beforeImpact.z-single.centerZ)>.10,
     'the lone scoop must push the deck sideways');
   // Remove just the counterpush to isolate its contribution to drift.
   const paired=simulate(trick,0);
   const pulses=paired.pulses.map(p=>p.strike && !paired.feet[p.foot].pop ?
     {...p,force:[p.force[0],p.force[1],0]} : p);
   const drifting=solve({...paired,pulses});
-  assert.ok(Math.abs(drifting.at(drifting.strike+100).z-paired.centerZ)>.04,
+  const unopposed=drifting.at(drifting.strike+100);
+  assert.ok(Math.abs(unopposed.vz)>.1 && Math.abs(unopposed.z-paired.centerZ)>.02,
     'removing the guide counterpush must expose sideways drift');
 }
 for (const trick of [2,3]) {

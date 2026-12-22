@@ -208,7 +208,7 @@ function breakdown(m, seek) {
   const {bite}=m.trucks;
   function relativeOffset(f) {
     const mm=Math.round((f.z-f.riderZ)*m.settings.hand*1000);
-    return `${Math.abs(mm)} mm ${mm<0?'heel':'toe'} side of COM`;
+    return mm ? `${Math.abs(mm)} mm ${mm<0?'heel':'toe'} side of COM` : 'Centered under COM';
   }
   const pop = m.feet.find(f=>f.pop);
   const guide = m.feet.find(f=>!f.pop);
@@ -251,8 +251,8 @@ function breakdown(m, seek) {
           const x=m.returns[0].point[0];
           const rear=m.landing?.feet.find(f=>f.side===pop.side);
           const follow=rear ? ` ${pop.side} foot settles ${rear.plant-t} ms later.` : '';
-          const inspect=rear ? Math.floor((t+rear.plant)/2) : t+m.returns[0].width/2;
-          phases.push([t,'Catch',`Front (${guide.side}) foot catches ${Math.round(Math.abs(x)*1000)} mm toward the ${x>0?'nose':'tail'}.${follow}`,inspect]);
+          const inspect=t+Math.floor(Math.min(m.returns[0].width/4,rear ? (rear.plant-t)/2 : Infinity));
+          phases.push([t,'Catch',`Front (${guide.side}) foot catches ${Math.round(Math.abs(x)*1000)} mm toward the ${x>0?'nose':'tail'} as the deck levels.${follow}`,inspect]);
         } else {
           const follow=m.returns[1];
           const detail=follow ? `${guide.side} foot follows ${follow.grip.plant-t} ms later.` : `${guide.side} foot misses the rail.`;
@@ -275,7 +275,8 @@ function breakdown(m, seek) {
     const {noseTouch,tailTouch}=m.landing;
     const trucks=m.trick===1 && noseTouch!==null && tailTouch!==null ?
       `Nose ${noseTouch} ms · Tail ${tailTouch} ms. ` : '';
-    phases.push([m.land,'Landing',`${trucks}L: ${location(feet[0])}. R: ${location(feet[1])}.`]);
+    const offset=m.trick===1 || m.trick>=4 ? ` ${relativeOffset(m.at(m.land))}.` : '';
+    phases.push([m.land,'Landing',`${trucks}L: ${location(feet[0])}. R: ${location(feet[1])}.${offset}`]);
     if (bite===null && (m.balanceLost===undefined || m.balanceLost>rolling)) {
       phases.push([rolling,'Roll away',`${distance.toFixed(2)} m from landing · exit speed ${speed.toFixed(2)} m/s.`]);
     }
@@ -310,7 +311,7 @@ function breakdown(m, seek) {
     if (showOffset) {
       const distance=relativeOffset(f);
       $('#description').textContent=m.trick===1 ? `${phases[active][1]} · ${distance} · ${angle(-m.end*f.pitch)} ${m.end<0?'nose':'tail'}` :
-        `${angle(f.yaw)} yaw · ${distance}`;
+        `${angle(f.yaw)} yaw · ${angle(-m.end*f.pitch)} pitch · ${distance}`;
     }
     if (active===previous) return;
     previous=active;

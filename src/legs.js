@@ -268,6 +268,20 @@ export function legSolver({settings,trick,snap,end,strike,overlap,catchTime},sup
       body.pelvis.x+=end*.061*stretch;
       body.pelvis.y+=(.052+.038*ease((.68-body.center.y+f.y)/.10))*stretch;
     }
+    if (trick>=4 && catchTime!==null) {
+      // Bone the catch over the incoming truck. Sit toward the tucked
+      // rear leg and hike the reaching hip, without moving the rider COM
+      // or sliding either shoe once it has taken pressure.
+      const t=time-catchTime;
+      const tuck=ease((t+105)/105)*(1-ease((t-35)/175));
+      fold=.22*tuck;
+      tilt-=end*hand*.23*tuck;
+      body.pelvis.x+=end*.084*tuck;
+      body.pelvis.y-=.028*tuck;
+      // Counter the toe-side travel of the folding feet with the hips.
+      // Leave enough ankle-to-hip span to avoid the 150° knee stop.
+      body.pelvis.z-=hand*.30*shoe*tuck;
+    }
     setHipAxis(tilt);
     body.pelvis.x-=end*.14*sweep;
     body.pelvis.y-=.10*fold+.083*sweep;

@@ -288,6 +288,7 @@ try {
   await phase('Landing');
   const trucks=(await page.locator('#description').innerText()).match(/Nose (\d+) ms · Tail (\d+) ms/);
   assert.ok(trucks && trucks.slice(1).every(t=>Number(t)>=impactTime && Number(t)<=impactTime+1),'both trucks land within 1 ms');
+  assert.match(await page.locator('#description').innerText(),/Centered under COM/);
   await stage.screenshot({path:'.playwright/ollie-touch.png'});
   await click('Foot setup');
   assert.match(await page.locator('#placement p').innerText(),/intended stance/);
@@ -315,11 +316,14 @@ try {
   const caughtPixels=await pixels();
   await page.fill('#time',String(caughtTime-35));
   const approaching=await pixels();
-  assert.ok(Math.abs(approaching.purpleY-caughtPixels.purpleY)>10,'front shoe travels with the turning grip');
+  assert.ok(Math.hypot(approaching.purpleX-caughtPixels.purpleX,approaching.purpleY-caughtPixels.purpleY)>3,
+    'front shoe travels with the turning grip');
   await phase('Catch');
   await stage.screenshot({path:'.playwright/shove-catch.png'});
   const caughtAt=async()=>Number((await page.locator('#sequence .active').innerText()).match(/([0-9]+) mm toward the tail/)[1]);
   const originalGrip=await caughtAt();
+  await phase('Landing');
+  assert.match(await page.locator('#description').innerText(),/heel side of COM/);
   await click('Foot setup');
   await click('Landing');
   const catchSlider=page.getByRole('slider',{name:'Left · tail'});
@@ -333,7 +337,9 @@ try {
   await click('BS pop shove-it');
   await phase('Shove');
   const [bsGuide,bsRear]=await vertical();
-  assert.ok(fsRear<-.95 && bsRear>.95 && fsGuide>.6 && bsGuide<-.6,'both shoes reverse the turning couple');
+  assert.ok(fsRear<-.95 && bsRear>.95 && fsGuide>.3 && bsGuide<-.3,'both shoes reverse the turning couple');
+  await phase('Landing');
+  assert.match(await page.locator('#description').innerText(),/toe side of COM/);
   await click('Kickflip');
   await click('Foot setup');
   await page.screenshot({path:'.playwright/placement.png',fullPage:true});

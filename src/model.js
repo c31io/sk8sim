@@ -69,8 +69,12 @@ function experiment(trick,mode,settings) {
     // The fitted point is the middle of the loaded stroke. Approximate the
     // short section of curved grip by its slope across the stroke.
     const rise=slide ? profile(x+slide/2,z)-profile(x-slide/2,z) : 0;
-    list.push({foot,start,width,point:[x,.024+profile(x,z),z],strike:true,slide,rise,
-      force:[-end*forward*peak,-down*peak,lateral*peak]});
+    const push={foot,start,width,point:[x,.024+profile(x,z),z],strike:true,slide,rise,
+      force:[-end*forward*peak,-down*peak,lateral*peak]};
+    // The loaded ollie sole resists twisting as it drags across the
+    // grip. The normal load limits the couple, not the board heading.
+    if (trick===1) push.brakeRadius=.29*settings.shoe;
+    list.push(push);
   }
   const jumpImpulse=65*obstacleSpeed[trick];
   const force=pop<0 ? 0 : commands.snapForce*popScale;
@@ -123,7 +127,8 @@ function experiment(trick,mode,settings) {
       const {x,z}=stancePoint(settings.landing[1-pop],1-pop,-hand);
       // Spread pressure along the planted sole, not just the ball. The
       // offset sets the roll moment; the friction couple is load-limited.
-      airbornePush(returns,1-pop,null,74,x,z+commands.pressure,commands.front*catchScale,0,0);
+      airbornePush(returns,1-pop,null,38,x,z+commands.pressure,commands.front*catchScale,
+        -end*commands.catchX*catchScale,commands.catchZ*catchScale);
       returns[0].brakeRadius=.29*settings.shoe;
     } else if (trick===1 && catchScale>0) {
       // Pull back along the rising kick. Its downward and backward loads
@@ -250,27 +255,26 @@ function flipEntry(result,rear,guide) {
   return null;
 }
 
-// Meet the incoming truck within the central part of the sole. The
-// rebound sets the apex; a mistimed half-turn can miss it entirely.
-function shoveEntry(result,guide,shoe) {
-  const entry=Math.PI-Math.asin(.09*shoe/axleX);
-  const duration=guide.width/1000;
-  const dv=-guide.force[1]*guide.width/(500*Math.PI*2.25);
-  const f=result.at(0);
-  const rollingHeight=f.y;
-  let previous=0;
-  for (let t=result.release;t<result.land;t++) {
+function shoveEntry(result,guide,shoe,end) {
+  // A loaded half-sine acts at its midpoint. Start it as the incoming
+  // truck approaches level, not after the leading end has risen again.
+  const span=.09*shoe;
+  const half=guide.width/2;
+  const f=result.at(result.release);
+  for (let t=result.release+1;t<result.land;t++) {
+    const previous=f.pitch;
     result.at(t,f);
-    const yaw=Math.abs(f.yaw), rate=(yaw-previous)*1000;
-    previous=yaw;
-    if (yaw<entry || rate<=0 || f.yaw*f.ly<=0 || upright(f)<Math.cos(catchTilt)) continue;
-    // Require the free-flight apex within half a pressure stroke of touch.
-    if (f.vy>9.81*duration/2) continue;
-    if (f.vy< -9.81*duration/2) return null;
-    // The guide must complete the braking impulse in the air. Its
-    // half-sine load acts, on average, halfway through that stroke.
-    const height=f.y+(f.vy-dv/2)*duration-4.905*duration*duration;
-    if (height>=rollingHeight) return t;
+    const rate=end*(f.pitch-previous);
+    if (rate<=0 || f.pitch*end>0 || -end*f.pitch>rate*half) continue;
+    if (f.yaw*f.ly<=0 || Math.cos(f.yaw)>=0 || Math.abs(Math.sin(f.yaw))*axleX>span ||
+        upright(f)<Math.cos(catchTilt)) continue;
+    // The free apex must fall inside the braking window. Reject a
+    // late approach if the loaded board would hit before the shoe seats.
+    const dt=guide.width/1000;
+    if (Math.abs(f.vy)>9.81*dt/2) continue;
+    const dv=-guide.force[1]*guide.width/(500*Math.PI*2.25);
+    if (f.y+(f.vy-dv/2)*dt-4.905*dt*dt<result.at(0).y) return null;
+    return t;
   }
   return null;
 }
@@ -290,7 +294,7 @@ function intercept(run,result,config,settings) {
     run.integrate([...config.pulses,...config.returns],run.duration);
     return time;
   }
-  const time=second ? flipEntry(result,first,second) : shoveEntry(result,first,settings.shoe);
+  const time=second ? flipEntry(result,first,second) : shoveEntry(result,first,settings.shoe,config.end);
   if (time===null) return null;
   const f=run.at(time);
   if (f.gap<.035 || !meetShoe(first,f,time,strike,settings,!second)) return null;
