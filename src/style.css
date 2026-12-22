@@ -79,6 +79,14 @@ canvas:active { cursor:grabbing; }
 #joints .left-leg::before, #joints .right-leg::before, #joints .upper::before, #joints .total::before { content:''; display:inline-block; width:8px; height:8px; margin-right:6px; border-radius:50%; background:var(--leg,var(--rider)); }
 #joints .upper::before { background:#444b68; transform:rotate(45deg); border-radius:1px; }
 #joints .total { color:var(--rider); }
+#joint-status { display:flex; gap:6px 16px; align-items:center; justify-content:space-between; flex-wrap:wrap; padding:10px 23px; border-top:1px solid var(--line); }
+#joint-status .check { margin:0; font-size:12px; }
+#capacity { font-size:12px; color:#007064; font-weight:620; text-align:left; }
+#capacity:not(:disabled) { text-decoration:underline; text-underline-offset:3px; }
+#capacity:disabled { cursor:default; }
+#joint-status.exceeded { background:#fff7eb; }
+#joint-status.exceeded button, #joints .over { color:#9d4406; }
+#joints .over { background:#fff2dc; font-weight:700; }
 .momentum-title { margin:14px 0 10px; font-size:14px; }
 .momentum-title small { color:var(--muted); font-weight:500; }
 .axes { font-size:11px; }

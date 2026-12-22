@@ -42,7 +42,9 @@ export function footMotion(model) {
     const anchor=anchors[i];
     const heading = (f,h) => (h<0 ? Math.PI : 0)+sign*f.angle*Math.PI/180;
     const initial = heading(foot,hand);
-    const slideStart = snap+model.overlap;
+    // Begin rolling and sliding as the guide unloads, not in a rush
+    // after its last newton of support. The hippie jump has no slide.
+    const slideStart = snap+model.overlap*(end ? .5 : 1);
     const sliding = !foot.pop && guide && strike>slideStart;
     const shove = rear && strike>slideStart;
     const off = shove || sliding ? strike+guide.width : foot.pop ? snap+model.popWidth : slideStart;
@@ -134,10 +136,12 @@ export function footMotion(model) {
         path.at(time,frame,moving);
         planted(out,frame,mix(startX,moving.x,reach),mix(startZ,moving.z,reach),mix(initial,finalHeading,reach));
         if (!foot.pop) {
-          const unbank=smooth((time-dip)/(meet+intercept.width-dip));
+          const unbank=smooth((time-dip+12)/(meet+intercept.width-dip+12));
           const roll=mix(-.86,1.15,reach)*(1-unbank);
           out.quaternion.multiply(rotation.setFromAxisAngle(longitudinal,sign*roll));
         }
+        // Blend off the actual edge tangent before tracking the ball.
+        if (time<off+12) out.quaternion.slerp(from.quaternion,1-smooth((time-off)/12));
         clearRim(out,frame,false);
         out.position.y+=(foot.pop ? .032 : .009)*4*reach*(1-reach);
       };
@@ -204,9 +208,9 @@ export function footMotion(model) {
     const startX=release.x-release.riderX, startZ=release.z-release.riderZ;
     const endX=touchdown.x-touchdown.riderX, endZ=touchdown.z-touchdown.riderZ;
     // A higher drive leaves less leg extension for the follow-through.
-    const sideReach = (settings.high ? .04 : .075)*flick+.035*scoop;
-    const alongReach = (settings.high ? -.06 : -.105)*end*Math.abs(flick);
-    const ankleFlick = (settings.high ? -.36 : -.52)*hand*flick+.025*scoop;
+    const sideReach = (settings.high || trick===3 ? .04 : .075)*flick+.035*scoop;
+    const alongReach = (settings.high ? -.06 : trick===3 ? -.07 : -.105)*end*Math.abs(flick);
+    const ankleFlick = (settings.high ? -.36 : trick===2 ? -.42 : -.52)*hand*flick+.025*scoop;
     return (out,frame,time)=>{
       if (time<=off || (end && strike<0 && !model.airborne)) {
         contact(out,frame,time);
@@ -259,7 +263,8 @@ export function footMotion(model) {
           const stroke=smooth(u/.20)*(1-smooth((u-.20)/.28));
           const offset=shift.copy(tip).applyQuaternion(out.quaternion).y;
           const rise=settings.high ? frame.riderY-release.riderY : 0;
-          out.position.y=mix(out.position.y,tipHeight-.05-offset+rise,stroke*Math.min(1,Math.abs(flick)));
+          const drop=!settings.high && trick===3 ? .025 : .05;
+          out.position.y=mix(out.position.y,tipHeight-drop-offset+rise,stroke*Math.min(1,Math.abs(flick)));
         }
         if (rails.length && u>.50) {
           board.set(frame.qx,frame.qy,frame.qz,frame.qw);

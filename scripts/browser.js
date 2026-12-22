@@ -21,6 +21,30 @@ try {
   await page.evaluate(() => document.fonts.ready);
   const stage = page.locator('.stage');
   await page.screenshot({ path:'.playwright/desktop.png',fullPage:true });
+  const capacity=page.locator('#capacity');
+  assert.match(await capacity.innerText(),/^Stopped · (left|right) (ankle|knee) (speed|torque)/);
+  const lastValid=Number(await page.locator('#time').getAttribute('max'));
+  assert.ok(lastValid>0 && await page.locator('#sequence').getByText('Roll away').count()===0);
+  await capacity.click();
+  assert.equal(Number(await page.inputValue('#time')),lastValid+1);
+  assert.match(await capacity.innerText(),/^Requested only/);
+  assert.ok(await page.locator('#joints .over:visible').count()>0);
+  await page.locator('.player').screenshot({path:'.playwright/joint-limit.png'});
+  await page.click('#rider');
+  await page.uncheck('#preview');
+  assert.equal(Number(await page.locator('#time').getAttribute('max')),lastValid);
+  await page.getByRole('button',{name:'Hippie jump',exact:true}).click();
+  await page.getByRole('button',{name:'Flatground',exact:true}).click();
+  assert.equal(await capacity.innerText(),'Within joint limits');
+  await page.getByRole('button',{name:'Inputs & air',exact:true}).click();
+  await page.getByRole('slider',{name:'Knee speed',exact:true}).press('Home');
+  assert.match(await capacity.innerText(),/knee speed/);
+  await page.getByRole('button',{name:'Reset inputs',exact:true}).click();
+  await page.getByRole('button',{name:'Forces',exact:true}).click();
+  await page.getByRole('button',{name:'Kickflip',exact:true}).click();
+  await page.getByRole('button',{name:'Obstacle',exact:true}).click();
+  // Inspect the complete demands, including the rejected board responses.
+  await page.check('#preview');
   // Read the browser-composited image, not a canvas flag or a renderer draw count.
   async function pixels() {
     const png = await stage.screenshot();

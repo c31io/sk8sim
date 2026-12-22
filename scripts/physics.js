@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { loadModel, preset, tricks, stances, modes, surfaces, supportMargin } from '../src/model.js';
 import { dynamics } from '../src/dynamics.js';
+import { channels, inverseDynamics } from '../src/actuation.js';
 import { halfWidth, profile } from '../src/geometry.js';
 import { Quaternion, Vector3 } from 'three/webgpu';
 import { footMotion } from '../src/foot-motion.js';
@@ -11,9 +12,60 @@ import { stockStiffness, proofLoad, progression, wheelGap } from '../src/trucks.
 
 const bytes = await readFile('public/physics.wasm');
 const solve = await dynamics(bytes);
-const simulate = await loadModel(bytes);
+const attempt = await loadModel(bytes);
+const outcomes={accepted:0,stopped:0};
+// Evaluate the physical stop on every run. The board response to a given
+// set of loads is a separate question, including when the rider can't
+// produce those loads. Keep testing that entire requested trajectory too.
+function simulate(...args) {
+  const run=attempt(...args);
+  const {first,read}=run.joints;
+  const state={};
+  if (first) {
+    outcomes.stopped++;
+    assert.equal(run.finish,Math.max(0,first.time-1));
+    assert.equal(run.landing,null);
+    assert.equal(run.at(first.time).riderY,run.at(run.finish).riderY);
+    read(first.time,first.side==='left'?0:1,state);
+    assert.ok(state[first.key]>run.settings[first.key]);
+    if (first.time<=run.requested.catchTime) assert.equal(run.catchTime,null);
+  } else outcomes.accepted++;
+  for (let t=0;t<=run.finish && t!==first?.time;t++) for (let i=0;i<2;i++) {
+    read(t,i,state);
+    for (const key of channels) assert.ok(state[key]<=run.settings[key],`${key} at ${t}`);
+  }
+  return run.requested??run;
+}
 const deg = 180/Math.PI;
 const near = (actual,expected,tol=1e-8) => assert.ok(Math.abs(actual-expected)<tol,`${actual} vs ${expected}`);
+
+// Stationary foot: an upward push ahead of the ankle opposes the foot's
+// weight moment. The shank is vertical so its weight adds no knee moment.
+const jointSolve=inverseDynamics(65,10);
+const link={hip:new Vector3(.42,.43,0),knee:new Vector3(0,.43,0),ankle:new Vector3(),
+  heel:new Vector3(-.05,0,0),toe:new Vector3(.21,0,0),pressure:new Vector3(.1,0,0),
+  push:new Vector3(0,-500,0),flex:1,bend:.2,bank:.1};
+const demand={};
+jointSolve(link,link,link,link,{...link,flex:.99,bank:.08},demand);
+near(demand.kneeTorque,50-.08*65*.0145*9.81);
+near(demand.ankleTorque,demand.kneeTorque);
+near(demand.kneeSpeed,10); near(demand.ankleSpeed,20);
+link.push.set(0,0,0);
+const fallen={...link};
+for (const k of ['knee','ankle','heel','toe']) fallen[k]=link[k].clone().add(new Vector3(0,-.5*9.81*.01**2,0));
+jointSolve(fallen,link,fallen,link,link,demand);
+near(demand.kneeTorque,0); near(demand.ankleTorque,0);
+for (const key of channels) {
+  const options=preset(0,0);
+  options[key]=key.endsWith('Speed')?1:80;
+  const stop=attempt(0,0,0,options);
+  assert.equal(stop.joints.first.key,key);
+  assert.ok(!stop.landing && stop.requested.landing);
+}
+const feasible=attempt(0,0,0);
+assert.ok(!feasible.joints.first && feasible.landing && feasible.finish>feasible.land);
+const delayed=attempt(0,0,0,{...preset(0,0),kneeTorque:300});
+assert.ok(delayed.finish>=delayed.requested.land && !delayed.landing,'failure during absorption cannot count as a roll-away');
 
 // No trick presets in these tests. Independently check F=ma, r×J, conservation,
 // aerodynamics and contact response using isolated initial-value problems.
@@ -394,6 +446,11 @@ function checkBody(m,t) {
       .addScaledVector(l.heel,.00725).addScaledVector(l.toe,.00725);
   }
   near(center.x+f.x,f.riderX); near(center.y,f.riderY); near(center.z+f.z,f.riderZ);
+  if (t===0) {
+    for (const {hip,knee} of b.legs) {
+      assert.ok(hip.y<knee.y && knee.y<center.y && center.y<b.upper.y,'squat must carry the upper mass above the knees');
+    }
+  }
   for (const axis of ['x','y','z']) {
     near(b.legL[axis]+b.upperL[axis],f['riderL'+axis]);
     near(b.legP[axis]+b.upperP[axis],65*f['riderV'+axis]);
@@ -432,7 +489,7 @@ for (const [k,name] of [...tricks,'Classic ollie'].entries()) {
   }
   highMargins.push(Math.floor(gap*1000));
 }
-console.log(`112 obstacle passes with supported roll-aways. Minimum gaps in mm (${[...tricks,'Classic'].join(', ')}): ${highMargins.join(', ')}.`);
+console.log(`112 requested obstacle trajectories. Minimum geometric gaps in mm (${[...tricks,'Classic'].join(', ')}): ${highMargins.join(', ')}.`);
 const low=preset(1,0);
 low.high=true; low.popScale=0;
 assert.ok(!(simulate(1,0,0,low).obstacle.clearance>0),'removing pop must not lift the deck over the stack');
@@ -567,7 +624,7 @@ for (const [trick,name] of tricks.entries()) for (const [stance,rider] of stance
 }
 assert.equal(count,96);
 assert.deepEqual(failures,[]);
-console.log(`${count}/96 reference landings and loaded roll-aways. Worst rotation error: ${worst.toFixed(2)}°.`);
+console.log(`${count}/96 requested flatground board responses with roll-aways. Worst rotation error: ${worst.toFixed(2)}°.`);
 console.log(`Stock ${stockStiffness} N·m/rad per truck; minimum landing clearance ${(tightest*1000).toFixed(2)} mm. Both carve directions and soft-bushing bite passed.`);
 console.log(`Maximum rider offset at touchdown: ${(1000*worstOffset).toFixed(1)} mm. Minimum support margin through roll-away: ${(1000*minSupport).toFixed(1)} mm.`);
 
@@ -737,3 +794,4 @@ locked.air=false;
 const vacuum=simulate(2,0,0,locked);
 assert.ok(smooth.airPeak>0 && vacuum.airPeak===0 && Math.abs(smooth.roll-vacuum.roll)>.001);
 console.log('No flick, no pop, contact relocation, locked terrain comparison and air-off passed.');
+console.log(`Joint envelope: ${outcomes.accepted} within limits, ${outcomes.stopped} stopped, including edited attempts.`);

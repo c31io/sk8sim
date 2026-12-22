@@ -5,7 +5,8 @@ import { profile } from './geometry.js';
 // skin markers. Segment mass fractions are per leg; the rest includes
 // the pelvis, trunk, head and both arms.
 const thigh=.42, shin=.43, halfPelvis=.095;
-const thighShare=.10, shinShare=.0465, footShare=.0145;
+export const shinShare=.0465, footShare=.0145;
+const thighShare=.10;
 const upperShare=1-2*(thighShare+shinShare+footShare);
 const rad=Math.PI/180;
 const reach=flex=>Math.sqrt(thigh**2+shin**2+2*thigh*shin*Math.cos(flex*rad));
@@ -18,13 +19,13 @@ const up=new Vector3(0,1,0), across=new Vector3(1,0,0);
 // Sit back as the legs tuck, rather than driving both knees straight
 // through the toes. This is a posture preference, never a COM correction.
 function pelvis(out,f,hand,soleHeight) {
-  let u=clamp((.98-(f.riderY-soleHeight))/.58,0,1);
+  let u=clamp((1.08-(f.riderY-soleHeight))/.66,0,1);
   u=u*u*(3-2*u);
   // Hinge through the middle of the squat. The hip moves heelward
   // before the knee folds fully so a planted shin needn't over-flex.
   const hinge=Math.sin(Math.PI*u);
-  const back=.065+.29*u+(.19-.08*u)*hinge;
-  return out.set(f.riderX-f.x,f.riderY-.15+.09*u+.08*hinge,f.riderZ-f.z-hand*back);
+  const back=.075+.18*u+.18*hinge;
+  return out.set(f.riderX-f.x,f.riderY-.187+.067*u+.06*hinge,f.riderZ-f.z-hand*back);
 }
 
 function leg() {

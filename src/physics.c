@@ -402,8 +402,12 @@ EXPORT(simulate) double simulate(int count,int end,int resume) {
                 p.point.x+=u*p.slide;
                 p.point.y+=u*p.rise;
             }
-            if (initial.carve && ms<.6*initial.gripUntil) {
-                double u=sin(pi*ms/(.6*initial.gripUntil));
+            // Hold the approach lean between smooth entry and release.
+            // Leave the last 40% of the drive for the hangers to settle.
+            double unwind=.6*initial.gripUntil;
+            if (initial.carve && ms<unwind) {
+                double edge=ms<unwind-ms ? ms : unwind-ms;
+                double u=sin(pi*.5*clamp(edge/(.3*unwind),0,1));
                 p.point.z=clamp(p.point.z+initial.carve*u*u,-.09,.09);
             }
             if (sideways) force=(V){forward*force.x-sideways*force.z,force.y,sideways*force.x+forward*force.z};

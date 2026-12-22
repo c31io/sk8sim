@@ -5,6 +5,7 @@ import { footMotion } from './foot-motion.js';
 import { obstacleClearance } from './obstacle.js';
 import { dynamics } from './dynamics.js';
 import { canPlant } from './legs.js';
+import { capacities, jointDemand } from './actuation.js';
 import { landingLoads, recovery } from './insole.js';
 import { takeoff, snap, popWidth, overlap } from './takeoff.js';
 import { stockStiffness, steering } from './trucks.js';
@@ -32,7 +33,7 @@ export function preset(trick, mode, stance = 0) {
     return {side:i ? 'right' : 'left', pop, x:sign*x,z:hand*z,angle};
   });
   const landing = feet.map(({side}) => ({side,x:.18,z:trick>=4 ? 0 : .025,angle:9}));
-  return {feet,landing,hand,shoe:.27,share:.5,popScale:1,travelScale:1,spinScale:1,guideScale:1,
+  return {...capacities,feet,landing,hand,shoe:.27,share:.5,popScale:1,travelScale:1,spinScale:1,guideScale:1,
     boned:trick===1,high:false,catchScale:1,air:true,wind:0,crosswind:0,stiffness:stockStiffness,carve:0};
 }
 
@@ -81,7 +82,7 @@ function experiment(trick,mode,surface,settings) {
   const speed=settings.high ? (trick===1 && !boned ? 3.85 : 3.18) : Math.sqrt(2*9.81*1.70*.15);
   const jumpImpulse=65*speed;
   const force=pop<0 ? 0 : commands.snapForce*popScale;
-  const loads=takeoff(weight,jumpImpulse,share,pop,force,trick>=4);
+  const loads=takeoff(weight,jumpImpulse,share,pop,force,trick>=4,settings.high);
   for (const [foot,curve] of loads.entries()) {
     const {x,z,pop}=feet[foot];
     const center=pop ? z : Math.max(-.09,Math.min(.09,z-hand*ballOffset[trick]));
@@ -111,7 +112,8 @@ function experiment(trick,mode,surface,settings) {
     const x = -end*Math.min(.342,Math.abs(guide.x)+slide);
     const drag=commands.scoop ? 0 : -end*(boned ? .066 : .036);
     const limit = Math.min(.098,halfWidth(x+drag/2));
-    const reach = trick===2 || trick===3 ? spinScale : 1;
+    // Removing a scoop also removes the guide's offset turning lever.
+    const reach = trick>=2 ? spinScale : 1;
     const z = Math.min(limit,Math.max(-limit,guide.z+hand*(commands.edge*reach-ballOffset[trick])));
     const down=commands.guide*guideScale;
     airbornePush(pulses,1-pop,0,width,x,z,down,commands.forward*down,commands.side*spinScale*guideScale,drag);
@@ -134,8 +136,9 @@ function experiment(trick,mode,surface,settings) {
     }
   }
   return {pulses,returns,direction,end,jumpImpulse,travel,snap,overlap,popWidth:pop<0 ? overlap : popWidth,duration:snap+(settings.high ? 1110 : 820),
-    // Start in a deep crouch so the legs can extend through touchdown.
-    riderMass:65,riderOffset:[(feet[0].x+feet[1].x)/2,.018+.40,(pulses[0].point[2]+pulses[1].point[2])/2],
+    // In a loaded squat the hips sit low but the trunk still carries
+    // most of the mass. Measure the start from the deck center.
+    riderMass:65,riderOffset:[(feet[0].x+feet[1].x)/2,.018+.52,(pulses[0].point[2]+pulses[1].point[2])/2],
     gripUntil:snap,velocity:[direction*3.6,0,0],stiffness:settings.stiffness,carve:hand*settings.carve,
     position:[0,surface ? .066 : .064,0], amplitude:surface ? .0014 : 0, rolling:surface ? .042 : .014,
     restitution:surface ? .36 : .46,wind:[direction*wind,0,hand*crosswind],density:air ? 1.225 : 0};
@@ -368,7 +371,8 @@ function rideAway(run,result,settings,paths,returns,catchTime) {
   trucks.clearance=contact.clearance;
   trucks.time=land;
   const hand=settings.hand*Math.sign(nose);
-  const absorb=settings.high ? 190 : settings.boned ? recovery : 160, duration=900;
+  const absorb=!result.airborne ? (settings.high ? 280 : 220) :
+    settings.high ? 190 : settings.boned ? recovery : 160, duration=900;
   // Absorb incoming vertical momentum, then support weight. The reaction
   // changes the rider's velocity; neither COM is reset at wheel contact.
   const impact=65*Math.max(0,-contact.riderVy);
@@ -449,6 +453,49 @@ function rideAway(run,result,settings,paths,returns,catchTime) {
     speed:Math.hypot(last.vx,last.vz)};
 }
 
+function takeoffPeaks({settings,snap,popWidth,land,at}) {
+  const feet=settings.feet.map(foot=>({...foot,peak:0,time:0}));
+  const f={};
+  let driveTime=0,drivePeak=0;
+  for (let t=0;t<=Math.min(snap+popWidth,land);t++) {
+    at(t,f);
+    if (t<snap && f.left+f.right>drivePeak) {
+      drivePeak=f.left+f.right;
+      driveTime=t;
+    }
+    for (const foot of feet) {
+      if (f[foot.side]>foot.peak) {foot.peak=f[foot.side];foot.time=t;}
+    }
+  }
+  return {feet,driveTime,drivePeak};
+}
+
+// As with wheel bite, stop the run rather than pretend an impossible
+// reaction was supplied. Keep the requested solution for diagnosis only.
+// In particular, no part of a later catch or roll-away counts as a result.
+function enforceLimits(plan) {
+  const failure=plan.joints.first;
+  if (!failure) return plan;
+  const finish=Math.max(0,failure.time-1), land=Math.min(finish,plan.land);
+  const at=(t,out)=>plan.at(Math.min(finish,t),out);
+  const result=analyze({at,strike:plan.strike,duration:land},plan);
+  const {trucks}=result;
+  const f=at(land);
+  for (let t=land+1;t<=finish;t++) {
+    at(t,f);
+    if (f.clearance<trucks.clearance) {trucks.clearance=f.clearance;trucks.time=t;}
+  }
+  const obstacle=plan.obstacle && {...plan.obstacle};
+  if (obstacle && (obstacle.x-f.x)*plan.direction>-.42) {
+    obstacle.clearance=null;
+    obstacle.time=finish;
+  }
+  const bounded={...plan,...result,requested:plan,finish,land,at,obstacle,
+    landing:null,balanceLost:undefined,catchTime:plan.catchTime<=finish ? plan.catchTime : null,
+    moveFeet:(shoes,frame,time,exchange)=>plan.moveFeet(shoes,frame,Math.min(time,finish),exchange)};
+  return Object.assign(bounded,takeoffPeaks(bounded));
+}
+
 export async function loadModel(bytes) {
   const solve = await dynamics(bytes);
   return (trick,mode,surface,settings=preset(trick,mode)) => {
@@ -457,28 +504,15 @@ export async function loadModel(bytes) {
     let result=analyze(run,config);
     const catchTime=intercept(run,result,config,settings);
     if (catchTime!==null) result=analyze(run,config);
-    const {snap,popWidth}=config;
-    const centerZ=run.at(snap).z;
+    const centerZ=run.at(config.snap).z;
     const paths=settings.boned && catchTime!==null ? ollieReturn(config,settings,result,catchTime) : null;
     const landing=rideAway(run,result,settings,paths,config.returns,catchTime);
-    const sample={};
-    const feet=settings.feet.map(foot=>({...foot,peak:0,time:0}));
-    let driveTime=0,drivePeak=0;
-    for (let t=0;t<=Math.min(snap+popWidth,result.land);t++) {
-      result.at(t,sample);
-      if (t<snap && sample.left+sample.right>drivePeak) {
-        drivePeak=sample.left+sample.right;
-        driveTime=t;
-      }
-      for (const foot of feet) {
-        const value=sample[foot.side];
-        if (value>foot.peak) {foot.peak=value;foot.time=t;}
-      }
-    }
-    const model={...result,...config,trick,stance:settings.hand<0 ? 1 : 0,mode,surface,feet,driveTime,drivePeak,settings,landing,catchTime,centerZ,finish:landing?.finish ?? result.land,
+    const model={...result,...config,trick,stance:settings.hand<0 ? 1 : 0,mode,surface,settings,landing,catchTime,centerZ,finish:landing?.finish ?? result.land,
       paths,gripDirection:run.gripDirection};
+    Object.assign(model,takeoffPeaks(model));
     model.moveFeet=footMotion(model);
+    model.joints=jointDemand(model);
     if (settings.high) model.obstacle=obstacleClearance(model);
-    return model;
+    return enforceLimits(model);
   };
 }

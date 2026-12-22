@@ -1,5 +1,6 @@
 import { Vector3 } from 'three/webgpu';
 import { supportMargin } from './model.js';
+import { channels } from './actuation.js';
 
 function skeleton(svg) {
   const group=svg.querySelector('.skeleton');
@@ -33,6 +34,10 @@ function jointReadout() {
       <tr><th scope="row">Knee flexion</th><td></td><td></td></tr>
       <tr><th scope="row">Ankle bend</th><td></td><td></td></tr>
       <tr><th scope="row">Lateral bank</th><td></td><td></td></tr>
+      <tr><th scope="row">Knee · N·m</th><td></td><td></td></tr>
+      <tr><th scope="row">Ankle · N·m</th><td></td><td></td></tr>
+      <tr><th scope="row">Knee · rad/s</th><td></td><td></td></tr>
+      <tr><th scope="row">Ankle · rad/s</th><td></td><td></td></tr>
     </tbody>
   </table>
   <table aria-label="Angular momentum about the skater COM">
@@ -43,7 +48,9 @@ function jointReadout() {
       <tr><th scope="row" class="total">Skater</th><td></td><td></td><td></td></tr>
     </tbody>
   </table>`;
-  const [flex,bend,bank,legs,upper,total]=panel.querySelectorAll('tbody tr');
+  const [flex,bend,bank,...loads]=panel.querySelectorAll('table:first-child tbody tr');
+  const [legs,upper,total]=panel.querySelectorAll('table:last-child tbody tr');
+  const state={};
   function value(cell,text) {
     if (cell.textContent!==text) cell.textContent=text;
   }
@@ -55,12 +62,18 @@ function jointReadout() {
     value(row.cells[2],y.toFixed(2));
     value(row.cells[3],z.toFixed(2));
   }
-  return (body,f)=>{
+  return (body,f,model,time)=>{
     for (let i=0;i<2;i++) {
       const leg=body.legs[i];
       value(flex.cells[i+1],degrees(leg.flex));
       value(bend.cells[i+1],degrees(leg.bend));
       value(bank.cells[i+1],degrees(leg.bank));
+      model.joints.read(time,i,state);
+      for (let j=0;j<channels.length;j++) {
+        const key=channels[j],cell=loads[j].cells[i+1];
+        value(cell,state[key].toFixed(1));
+        cell.classList.toggle('over',state[key]>model.settings[key]);
+      }
     }
     const {legL,upperL}=body;
     momentum(legs,legL.x,legL.y,legL.z);
@@ -133,7 +146,7 @@ export function riderOverlay(svg) {
       return xy;
     }
     pose(body,point);
-    readout(body,f);
+    readout(body,f,m,ms);
     let points='';
     for (const p of trail) {
       project(p.x,p.y,p.z);

@@ -1,0 +1,98 @@
+import { Quaternion, Vector3 } from 'three/webgpu';
+import { shinShare, footShare } from './legs.js';
+
+// Assumed per-limb capacities, not injury thresholds. Same on either side.
+export const capacities={kneeTorque:400,ankleTorque:200,kneeSpeed:26,ankleSpeed:24};
+export const channels=Object.keys(capacities);
+const point=()=>new Vector3();
+const ends=['knee','ankle','heel','toe'];
+function limb() {
+  return {hip:point(),knee:point(),ankle:point(),heel:point(),toe:point(),
+    pressure:point(),push:point(),flex:0,bend:0,bank:0};
+}
+
+// Absolute endpoint accelerations, including motion of the tracking origin.
+// For a uniform rod integrate (r-joint) × (a-g) over its length. Both r
+// and a vary linearly along the rod; the cross terms carry its spin inertia.
+export function inverseDynamics(mass,step) {
+  const acc={knee:point(),ankle:point(),heel:point(),toe:point()};
+  const arm=point(),sum=point(),cross=point(),moment=point(),axis=point();
+  const scale=(1000/step)**2;
+  function rod(joint,x,y,ax,ay,share) {
+    const m=mass*share/6;
+    moment.addScaledVector(cross.crossVectors(arm.subVectors(x,joint),sum.copy(ax).multiplyScalar(2).add(ay)),m);
+    moment.addScaledVector(cross.crossVectors(arm.subVectors(y,joint),sum.copy(ay).multiplyScalar(2).add(ax)),m);
+  }
+  return (a,b,c,leg,prev,out)=>{
+    for (const k of ends) {
+      acc[k].subVectors(a[k],b[k]).add(arm.subVectors(c[k],b[k])).multiplyScalar(scale);
+      acc[k].y+=9.81;
+    }
+    const {hip,knee,ankle,heel,toe,pressure,push}=leg;
+    // Stored push is shoe on board. Subtracting board on shoe therefore
+    // ADDS the stored moment, including the tangential grip impulse.
+    moment.crossVectors(arm.subVectors(pressure,ankle),push);
+    rod(ankle,heel,toe,acc.heel,acc.toe,footShare);
+    out.ankleTorque=moment.length();
+    // Translate the foot wrench to the knee and add the shank once.
+    sum.copy(acc.heel).add(acc.toe).multiplyScalar(mass*footShare/2).add(push);
+    moment.add(cross.crossVectors(arm.subVectors(ankle,knee),sum));
+    rod(knee,knee,ankle,acc.knee,acc.ankle,shinShare);
+    axis.crossVectors(arm.subVectors(hip,knee),sum.subVectors(ankle,knee)).normalize();
+    out.kneeTorque=Math.abs(moment.dot(axis));
+    // Angular motion relative to the adjoining link, not deck rotation.
+    // Great-circle angle of the shin in sole coordinates includes banking.
+    out.kneeSpeed=1000*Math.abs(leg.flex-prev.flex);
+    const h=Math.sin((leg.bank-prev.bank)/2)**2+
+      Math.cos(leg.bank)*Math.cos(prev.bank)*Math.sin((leg.bend-prev.bend)/2)**2;
+    out.ankleSpeed=2000*Math.asin(Math.sqrt(Math.min(1,h)));
+  };
+}
+
+// Test every 1 ms interval. The 10 ms spacing of the acceleration stencil
+// keeps substep contact chatter out of the second derivative. Do not filter
+// the shoe load or angular displacement. Endpoints use one-sided stencils.
+export function jointDemand(model) {
+  const {finish,at,moveFeet,riderMass,settings}=model;
+  const step=Math.min(10,Math.floor(finish/2));
+  const size=2*step+1, ring=Array.from({length:size},()=>[limb(),limb()]);
+  const feet=[0,1].map(()=>({position:point(),quaternion:new Quaternion()}));
+  const solve=inverseDynamics(riderMass,step), f={}, origin=point();
+  const values=new Float64Array((finish+1)*8), out={};
+  let first=null, next=0;
+  for (let t=0;t<=finish;t++) {
+    const mid=Math.max(step,Math.min(finish-step,t));
+    for (;next<=mid+step;next++) {
+      at(next,f);
+      const body=moveFeet(feet,f,next), pair=ring[next%size];
+      origin.set(f.x,0,f.z);
+      for (let i=0;i<2;i++) {
+        const l=body.legs[i], p=pair[i];
+        p.hip.copy(l.hip).add(origin);
+        for (const k of ends) p[k].copy(l[k]).add(origin);
+        p.flex=l.flex; p.bend=l.bend; p.bank=l.bank;
+        if (i===0) {
+          p.pressure.set(f.leftPointX,f.y+f.leftPointY,f.leftPointZ);
+          p.push.set(f.leftForceX,-f.left,f.leftForceZ);
+        } else {
+          p.pressure.set(f.rightPointX,f.y+f.rightPointY,f.rightPointZ);
+          p.push.set(f.rightForceX,-f.right,f.rightForceZ);
+        }
+        p.pressure.add(origin);
+      }
+    }
+    for (let i=0;i<2;i++) {
+      const leg=ring[t%size][i], prev=ring[Math.max(0,t-1)%size][i];
+      solve(ring[(mid-step)%size][i],ring[mid%size][i],ring[(mid+step)%size][i],leg,prev,out);
+      for (let j=0;j<channels.length;j++) {
+        const key=channels[j], demand=out[key], limit=settings[key];
+        values[8*t+4*i+j]=demand;
+        if (!first && demand>limit) first={time:t,side:model.feet[i].side,key,demand,limit};
+      }
+    }
+  }
+  return {first,read(t,i,out){
+    const offset=8*Math.round(t)+4*i;
+    for (let j=0;j<channels.length;j++) out[channels[j]]=values[offset+j];
+  }};
+}
