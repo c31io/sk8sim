@@ -8,18 +8,29 @@ const classic=[
   [3.0151,-.071,-.00704],[2.56135,-.211,.01496],[3.29887,-.247,-.02177],[2.83722,-.340,.01711],
   [4.26795,-1.343,.11747],[2.92289,.061,-.09336],[4.07604,-2.439,-.03131],[3.04321,-2.167,.01113],
 ];
-// Same guide fields, then rear sweep (N·s) and snap peak (N).
+// Shoves: guide down (N·s), pressure across deck (mm), magnitudes of
+// opposing rear and guide impulses (N·s). Small differences account for
+// side velocity out of the pop. These are open-loop like the flip inputs.
+const shovePeak=[930,790,905,775,970,855,860,815];
 const frontside=[
-  [.90612,67.499,-.17434,-9.531511,845],[.93142,67.609,.41611,8.952395,770],
-  [.86070,4.720,-.74269,-6.607248,760],[.95725,10.838,-1.34471,-7.880944,650],
-  [1.01647,58.238,.17572,-7.676202,790],[.72596,78.376,.25604,9.443115,730],
-  [1.35068,26.013,-.12384,-3.531578,790],[.98512,-18.094,-1.12134,-8.463431,630],
+  [2.63772,5.572,1.70345,1.63639],[2.62733,-.896,1.66814,1.62263],
+  [3.05175,5.216,1.70913,1.66629],[3.10562,.702,1.68401,1.66371],
+  [3.02822,5.174,1.55434,1.83311],[2.85089,1.830,1.49167,1.72065],
+  [3.05055,5.413,1.62465,1.65064],[3.10046,-1.032,1.62293,1.59456],
+  [3.04507,8.735,1.65423,1.46481],[2.87544,1.269,1.59466,1.42802],
+  [3.05385,7.022,1.65276,1.59493],[3.12294,-.036,1.60289,1.65782],
+  [2.57571,7.065,1.65807,1.66257],[2.70768,1.195,1.61420,1.71401],
+  [3.02958,4.935,1.71661,1.66079],[3.10548,.066,1.66596,1.69183],
 ];
 const backside=[
-  [.90610,-66.468,.16021,9.597665,845],[.88838,-73.832,-.34864,-8.563879,770],
-  [.74425,-25.424,.47324,5.405226,760],[.92924,-8.550,1.29044,7.657547,650],
-  [1.21835,-65.306,-.08484,8.324244,790],[1.03491,-73.143,-.34571,-9.21267,750],
-  [1.40569,-21.449,.40678,5.007188,790],[.76147,27.474,.85929,7.446701,630],
+  [2.62652,-7.896,1.64648,1.72554],[2.61751,-.697,1.62470,1.67750],
+  [3.05021,-5.834,1.69255,1.71494],[3.11922,-.368,1.66741,1.67241],
+  [3.08200,-7.426,1.69383,1.42611],[2.89592,-.955,1.61142,1.39185],
+  [3.05581,-6.998,1.64979,1.60910],[3.13060,-.398,1.61226,1.62518],
+  [3.01854,-3.774,1.60126,1.80166],[2.83704,-1.566,1.50349,1.67943],
+  [3.08118,-5.416,1.61953,1.66273],[3.11930,.606,1.63194,1.56172],
+  [2.58216,-7.111,1.67021,1.67831],[2.72347,1.551,1.69151,1.59832],
+  [3.04002,-6.104,1.68570,1.72104],[3.10503,-1.034,1.68586,1.64466],
 ];
 
 // Guide down, across mm, toe impulse, rear down, rear and front lateral,
@@ -65,21 +76,27 @@ export function inputs(trick,stance,surface,hand,boned) {
   if (!trick) return null;
   const row=4*surface+stance;
   const fit=surface && hand<0 ? row+4 : row;
+  const mirrored=hand<0 && !surface ? 12+stance : fit;
   const end=stance%2 ? 1 : -1;
+  if (trick>=4) {
+    const [guide,mm,scoop,counter]=(trick===4 ? frontside : backside)[mirrored];
+    const sign=(trick===4 ? 1 : -1)*(stance===1 ? -1 : 1)*hand*end;
+    return {snapForce:shovePeak[row],guide,edge:mm/1000,forward:.45,
+      side:sign*counter,scoop:-sign*scoop,rear:1.8,delay:265,front:3.6};
+  }
   if (trick===1 && boned) {
-    const [guide,mm,side,rear,rearSide,frontSide,rearMM]=bone[hand<0 && !surface ? 12+stance : fit];
-    return {snapForce:popPeak[row],guide,edge:mm/1000,side:hand*side,sweep:0,forward:.65,
+    const [guide,mm,side,rear,rearSide,frontSide,rearMM]=bone[mirrored];
+    return {snapForce:popPeak[row],guide,edge:mm/1000,side:hand*side,forward:.65,
       delay:[170,195,180,200,150,170,180,180][row],rear,front:1.45,
       rearSide:hand*rearSide,frontSide:hand*frontSide,rearZ:hand*rearMM/1000,frontZ:0};
   }
   if (trick===2 || trick===3) {
     const sign=trick===2 ? -1 : 1;
     const [guide,mm,side,rear,front]=(sign<0 ? toe : heel)[fit];
-    return {snapForce:popPeak[row],guide,edge:sign*mm/1000,side:sign*hand*side,sweep:0,forward:.48,
+    return {snapForce:popPeak[row],guide,edge:sign*mm/1000,side:sign*hand*side,forward:.48,
       delay:[275,trick===2?312:320,285,310,230,292,285,275][row],rear,front,
       rearSide:0,frontSide:0,rearZ:-sign*hand*.092,frontZ:-sign*hand*.092};
   }
-  const table=trick===1 ? classic : trick===4 ? frontside : backside;
-  const [guide,mm,side,sweep=0,snapForce=popPeak[row]]=table[row];
-  return {snapForce,guide,edge:mm/1000,side:side*hand*end,sweep,forward:0};
+  const [guide,mm,side]=classic[row];
+  return {snapForce:popPeak[row],guide,edge:mm/1000,side:side*hand*end,forward:0};
 }

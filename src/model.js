@@ -43,16 +43,20 @@ function experiment(trick,stance,surface,settings) {
   }
   const jumpImpulse=65*Math.sqrt(2*9.81*1.70*.15);
   const force=pop<0 ? 0 : commands.snapForce*popScale;
-  const loads=takeoff(weight,jumpImpulse,share,pop,force);
+  const loads=takeoff(weight,jumpImpulse,share,pop,force,trick>=4);
   for (const [foot,curve] of loads.entries()) {
     const {x,z}=feet[foot];
     pulses.push({foot,start:0,width:curve.length/2,point:[x,.024+profile(x,z),z],force:[0,-1,0],curve});
   }
   if (pop>=0) {
     const guide=feet[1-pop];
-    const sweep=commands.sweep*hand*end*spinScale;
-    if (sweep) pulses.push({foot:pop,start:snap,width:40,point:pulses[pop].point,force:[0,0,sweep*Math.PI*500/40]});
     const width=24;
+    if (commands.scoop) {
+      // Let the wheels unload. Both shoes turn the rising board during
+      // the rebound: opposite transverse pushes, same sense of yaw torque.
+      const rear=feet[pop];
+      airbornePush(pulses,pop,0,width,rear.x,rear.z,commands.rear,0,commands.scoop*spinScale);
+    }
     const slide = [.0,.18,.19,.17,.14,.14][trick];
     const x = -end*Math.min(.342,Math.abs(guide.x)+slide);
     const limit = Math.min(.098,halfWidth(x));
@@ -60,7 +64,10 @@ function experiment(trick,stance,surface,settings) {
     const z = Math.min(limit,Math.max(-limit,guide.z+hand*(commands.edge*reach-[0,.035,-.005,.070,.033,.033][trick])));
     const down=commands.guide*guideScale;
     airbornePush(pulses,1-pop,0,width,x,z,down,commands.forward*down,commands.side*spinScale*guideScale);
-    if (commands.delay && catchScale>0) {
+    if (commands.scoop && catchScale>0) {
+      // The guide shoe meets the former popping end as it comes around.
+      airbornePush(returns,1-pop,commands.delay,24,end*.245,0,commands.front*catchScale,0,0);
+    } else if (commands.delay && catchScale>0) {
       const at=commands.delay, arm=boned ? .25 : .18;
       airbornePush(returns,pop,at,boned ? 46 : 24,end*arm,commands.rearZ,
         commands.rear*catchScale,0,commands.rearSide*catchScale);
@@ -104,16 +111,23 @@ function analyze(run,config) {
 // an airborne, grip-up deck moving into the shoes. A missed flick or late
 // arrival gets no braking impulse. Never set a pose or an angular velocity.
 function intercept(run,result,config) {
-  const [rear]=config.returns;
-  if (!rear || !result.airborne || result.strike<0) return null;
-  const time=result.strike+rear.start;
+  const [first,second]=config.returns;
+  if (!first || !result.airborne || result.strike<0) return null;
+  const time=result.strike+first.start;
   if (time<=result.release || time>=result.land) return null;
   const f=run.at(time);
-  if (f.gap<.035 || 1-2*(f.qx*f.qx+f.qz*f.qz)<Math.cos(Math.PI/6) || Math.abs(f.yaw)>.5) return null;
-  const rail=rear.point[2];
-  if (config.returns[1].start>rear.start) {
-    if (f.lx*rail>=0 || f.roll*rail<0) return null;
-  } else if (f.lz*config.end<=0) return null;
+  if (f.gap<.035 || 1-2*(f.qx*f.qx+f.qz*f.qz)<Math.cos(Math.PI/6)) return null;
+  if (!second) {
+    // A shove catch needs the swapped end under the guide shoe, still
+    // approaching it, not an under-rotation or an end already going away.
+    if (Math.abs(f.yaw)<2*Math.PI/3 || f.yaw*f.ly<=0) return null;
+  } else {
+    if (Math.abs(f.yaw)>.5) return null;
+    const rail=first.point[2];
+    if (second.start>first.start) {
+      if (f.lx*rail>=0 || f.roll*rail<0) return null;
+    } else if (f.lz*config.end<=0) return null;
+  }
   run.integrate([...config.pulses,...config.returns],run.duration);
   return time;
 }

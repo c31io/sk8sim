@@ -87,6 +87,18 @@ function checkMotion(m,id) {
     near(guide.x,frame[`${side}PointX`],.0021);
     near(guide.y-frame.y,frame[`${side}PointY`],.0021);
     near(guide.z,frame[`${side}PointZ`],.0021);
+    if (m.trick>=4) {
+      const rear=m.feet[1-i].side;
+      const pressure=feet[1-i].position;
+      near(pressure.x,frame[`${rear}PointX`],.0021);
+      near(pressure.y-frame.y,frame[`${rear}PointY`],.0021);
+      near(pressure.z,frame[`${rear}PointZ`],.0021);
+      assert.ok(frame[rear]>0 && frame[side]>0 && frame.leftForceZ*frame.rightForceZ<0,`${id}: both feet turn the board`);
+      assert.ok(m.catchTime>m.release && m.catchTime<m.land-24,`${id}: no airborne guide catch`);
+      seek(Math.round(m.catchTime+12));
+      assert.ok(frame[side]>0 && !frame[rear] && frame.gap>.035,`${id}: guide catches first`);
+      assert.ok(onBoard(i).x*m.end>.2,`${id}: catch the swapped end`);
+    }
     if (flip) {
       const rear=m.feet[1-i].side;
       assert.ok(frame[`${side}ForceX`]*m.end<0 && frame[side]>0,`${id}: forward-down flick`);
@@ -155,6 +167,28 @@ function checkMotion(m,id) {
   near(before.distanceTo(feet[0].position),0);
 }
 
+let maxDrift=0;
+function checkShove(m,id) {
+  const sign=(m.trick===4 ? 1 : -1)*(m.stance===1 ? -1 : 1)*m.settings.hand;
+  assert.ok(Math.abs(m.yaw*deg-sign*180)<10 && m.landing,`${id}: expected a rolling half-turn`);
+  const rear=m.feet.find(foot=>foot.pop).side;
+  assert.ok(m.at(Math.floor(m.strike-1))[rear]<.1*65*9.81,`${id}: unload before turning`);
+  const f={};
+  for (let t=m.snap;t<=m.land;t++) {
+    m.at(t,f);
+    const drift=Math.abs(f.z-m.centerZ);
+    maxDrift=Math.max(maxDrift,drift);
+    assert.ok(drift<.02,`${id}: ${(drift*1000).toFixed(1)} mm sideways at ${t} ms`);
+    if (t<m.strike+12) assert.ok(f[rear]>0,`${id}: rear pressure gap at ${t} ms`);
+    if (t+.25<m.strike) {
+      assert.ok(!f.leftForceZ && !f.rightForceZ,`${id}: early shove on loaded wheels`);
+      assert.ok(Math.abs(f.yaw)<.08,`${id}: wheel scrub before strike`);
+    } else if (t<m.strike+24) {
+      assert.ok(f.gap>0 || f.contact>=4 || !f.normalImpulse,`${id}: pushing across a loaded wheel`);
+    }
+  }
+}
+
 let count=0, worst=0;
 const failures=[];
 for (const [trick,name] of tricks.entries()) for (const [stance,label] of stances.entries()) {
@@ -194,10 +228,11 @@ for (const [trick,name] of tricks.entries()) for (const [stance,label] of stance
     if (trick) {
       const pop=m.at(m.snap+m.overlap), guide=m.at(Math.round(m.strike+12));
       const side=m.end===1?'left':'right', other=side==='left'?'right':'left';
-      assert.ok(pop[side]>0 && pop[other]===0 && guide[side]===0 && guide[other]>0,id);
-      const scoop=m.pulses.find(p=>p.start===m.snap);
-      const strike=m.pulses.find(p=>p.strike);
-      near(pop[`${side}ForceZ`],scoop ? scoop.force[2]*Math.sin(Math.PI*(m.overlap+.25)/scoop.width) : 0);
+      assert.ok(pop[side]>0 && pop[other]===0 && guide[other]>0,id);
+      if (trick>=4) checkShove(m,id);
+      else near(guide[side],0);
+      const strike=m.pulses.find(p=>p.strike && m.feet[p.foot].side===other);
+      near(pop[`${side}ForceZ`],0);
       const drive=m.at(m.driveTime), start=m.at(m.snap-1);
       assert.ok(drive.left>500 && drive.right>500 && start[side]>400,`${id}: shared drive until transfer`);
       for (let t=m.snap;t<m.snap+m.overlap;t++) {
@@ -233,10 +268,15 @@ for (const [trick,name] of tricks.entries()) for (const [stance,label] of stance
         near(sample.left,sample.right);
       }
       if (t<m.snap+m.popWidth) impulse+=(sample.left+sample.right-65*9.81)*.001;
+      else if (trick>=4 && t<m.strike+24) impulse+=(sample.left+sample.right)*.001;
       if (t>m.land && t<=landing.rolling) impact+=(sample.left+sample.right-65*9.81)*.001;
       near(Math.hypot(sample.qx,sample.qy,sample.qz,sample.qw),1);
     }
     // Frames sample t+.25 ms. Account for the endpoint bias in the integral.
+    // Include the residual toe load, but not the new rebound impulses.
+    if (trick>=4) for (const p of m.pulses) {
+      if (p.strike) impulse+=p.force[1]*p.width/(500*Math.PI);
+    }
     near(impulse-.00025*65*9.81,65*Math.sqrt(2*9.81*1.70*.15),.01);
     if (m.settings.boned) impact-=.00075*65*9.81;
     near(impact,65*9.81*(m.land-(trick ? m.snap : m.release))/2000,.05);
@@ -282,11 +322,23 @@ const missed=simulate(2,0,0,custom);
 assert.equal(missed.airborne,false,'no launch from a missing pop');
 assert.equal(missed.landing,null,'a missed pop must not invent a catch');
 assert.equal(missed.finish,missed.land);
-for (const trick of [1,2,3]) for (const stance of stances.keys()) for (const surface of surfaces.keys()) {
+for (const trick of [1,2,3,4,5]) for (const stance of stances.keys()) for (const surface of surfaces.keys()) {
   const id=`goofy ${stances[stance]} ${tricks[trick]} ${surfaces[surface]}`;
   const mirrored=simulate(trick,stance,surface,preset(trick,stance,true));
   assert.ok(mirrored.landing,`${id}: failed landing`);
   checkMotion(mirrored,id);
+  if (trick>=4) checkShove(mirrored,id);
+}
+console.log(`Maximum shove-it deck-center displacement through touchdown: ${(maxDrift*1000).toFixed(1)} mm.`);
+for (const trick of [4,5]) {
+  const off=preset(trick,0);
+  off.spinScale=0;
+  const straight=simulate(trick,0,0,off);
+  assert.ok(Math.abs(straight.yaw)<.25 && straight.catchTime===null,'no automatic shove or catch');
+  off.spinScale=1;
+  off.guideScale=0;
+  const single=simulate(trick,0,0,off);
+  assert.ok(Math.abs(single.at(single.strike+100).z-single.centerZ)>.04,'removing the guide must expose sideways drift');
 }
 const classic=preset(1,0);
 classic.boned=false;

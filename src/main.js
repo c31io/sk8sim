@@ -97,16 +97,27 @@ function breakdown(m, seek) {
     phases.push([m.snap+m.overlap,'Pop',`${pop.side} foot · ${Math.round(m.at(m.snap+m.overlap)[pop.side])} N on the ${m.end>0?'nose':'tail'}.`]);
     if (m.strike >= 0) {
       const pulse = m.pulses.at(-1);
-      const lateral = pulse.force[2]*m.settings.hand;
-      const impulse = (-pulse.force[1]*.024*2/Math.PI).toFixed(2);
-      const action=m.trick===2 ? 'toe' : m.trick===3 ? 'heel' : 'foot';
-      const forward=pulse.force[0] ? `${Math.round(Math.abs(pulse.force[0]))} N peak forward, ` : '';
-      phases.push([Math.round(m.strike),'Strike',`${guide.side} ${action} · ${forward}${impulse} N·s down${Math.abs(lateral)>1?`, ${Math.round(Math.abs(lateral))} N peak ${lateral>0?'toe':'heel'} side`:''}.`,Math.round(m.strike+pulse.width/2)]);
+      if (m.trick>=4) {
+        const f=m.at(m.strike+pulse.width/2);
+        const push=foot=>{
+          const force=f[`${foot.side}ForceZ`]*m.settings.hand;
+          return `${foot.side} ${Math.round(Math.abs(force))} N ${force>0?'toe':'heel'} side`;
+        };
+        phases.push([Math.round(m.strike),'Shove',`As the wood rebounds: ${push(pop)}, ${push(guide)}.`,Math.round(m.strike+pulse.width/2)]);
+      } else {
+        const lateral = pulse.force[2]*m.settings.hand;
+        const impulse = (-pulse.force[1]*pulse.width/(500*Math.PI)).toFixed(2);
+        const action=m.trick===2 ? 'toe' : m.trick===3 ? 'heel' : 'foot';
+        const forward=pulse.force[0] ? `${Math.round(Math.abs(pulse.force[0]))} N peak forward, ` : '';
+        phases.push([Math.round(m.strike),'Strike',`${guide.side} ${action} · ${forward}${impulse} N·s down${Math.abs(lateral)>1?`, ${Math.round(Math.abs(lateral))} N peak ${lateral>0?'toe':'heel'} side`:''}.`,Math.round(m.strike+pulse.width/2)]);
+      }
       if (m.catchTime!==null) {
         const t=Math.round(m.catchTime);
         if (m.settings.boned) {
           const offset=Math.round((m.at(t+20).z-m.centerZ)*m.settings.hand*1000);
           phases.push([t,'Bone',`${offset} mm toe side. Both feet push back toward the takeoff line.`,t+23]);
+        } else if (m.trick>=4) {
+          phases.push([t,'Catch',`${guide.side} foot meets the ${m.end>0?'nose':'tail'} as it comes around.`,t+12]);
         } else {
           phases.push([t,'Catch',`${pop.side} foot brakes the roll. ${guide.side} foot follows 12 ms later.`,t+6]);
         }
@@ -141,14 +152,17 @@ function breakdown(m, seek) {
   const sample={};
   return ms => {
     const active = phases.findLastIndex(([t]) => ms >= t);
-    if (m.settings.boned && ms<m.land) {
+    const showOffset=(m.trick>=4 || m.settings.boned) && ms<m.land;
+    if (showOffset) {
       const f=m.at(ms,sample);
       const offset=Math.round((f.z-m.centerZ)*m.settings.hand*1000);
-      $('#description').textContent=`Boned ollie · ${Math.abs(offset)} mm ${offset<0?'heel':'toe'} side · ${angle(-m.end*f.pitch)} lead end`;
+      const distance=`${Math.abs(offset)} mm ${offset<0?'heel':'toe'} side`;
+      $('#description').textContent=m.settings.boned ? `Boned ollie · ${distance} · ${angle(-m.end*f.pitch)} lead end` :
+        `${angle(f.yaw)} yaw · ${distance}`;
     }
     if (active===previous) return;
     previous=active;
-    if (!m.settings.boned || ms>=m.land) {
+    if (!showOffset) {
       $('#description').textContent = ms>=m.land || phases[active][1]==='Catch' ? `${phases[active][1]} · ${phases[active][2]}` : descriptions[m.trick];
     }
     Array.from($('#sequence').children).forEach((b,i) => b.classList.toggle('active', i===active));
@@ -259,8 +273,8 @@ async function init() {
     if (trick) {
       slider('#forces','Pop force',settings,'popScale','%',100,0,140);
       slider('#forces','Guide force',settings,'guideScale','%',100,0,150);
-      if(trick>1) slider('#forces',trick<4?'Flick reach':'Scoop force',settings,'spinScale','%',100,0,140);
-      if(settings.boned || trick===2 || trick===3) slider('#forces',settings.boned?'Return push':'Catch force',settings,'catchScale','%',100,0,140);
+      if(trick>1) slider('#forces',trick<4?'Flick reach':'Shove force',settings,'spinScale','%',100,0,140);
+      if(settings.boned || trick>1) slider('#forces',settings.boned?'Return push':'Catch force',settings,'catchScale','%',100,0,140);
     }
     slider('#wind','Tailwind',settings,'wind',' m/s',1,-15,15,.5);
     slider('#wind','Crosswind',settings,'crosswind',' m/s',1,-15,15,.5);

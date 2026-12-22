@@ -13,8 +13,8 @@ export function footMotion(model) {
   const {hand,spinScale,boned,shoe} = settings;
   const board = new Quaternion(), rotation = new Quaternion(), normal = new Vector3();
   const flip = trick===2 || trick===3;
-  const guide = model.pulses.find(p=>p.strike);
-  const pop = model.pulses.find(p=>p.start===snap && !p.strike);
+  const guide = model.pulses.find(p=>p.strike && !model.feet[p.foot].pop);
+  const rear = model.pulses.find(p=>p.strike && model.feet[p.foot].pop);
 
   function planted(out,frame,x,z,heading) {
     board.set(frame.qx,frame.qy,frame.qz,frame.qw);
@@ -43,10 +43,12 @@ export function footMotion(model) {
     const initial = heading(foot,hand);
     const slideStart = snap+model.overlap;
     const sliding = !foot.pop && guide && strike>slideStart;
-    const off = foot.pop ? snap+model.popWidth : sliding ? strike+guide.width : slideStart;
-    const scoop = foot.pop && pop ? pop.force[2]*pop.width*2/(1000*Math.PI) : 0;
+    const shove = rear && strike>slideStart;
+    const off = shove || sliding ? strike+guide.width : foot.pop ? snap+model.popWidth : slideStart;
+    const push = foot.pop ? rear : guide;
+    const scoop = shove ? push.force[2]*push.width*2/(1000*Math.PI) : 0;
     const flick = sliding && flip ? (trick===2 ? -1 : 1)*hand*spinScale : 0;
-    const twist = foot.pop ? -.032*end*scoop : end*flick*(trick===2 ? .23 : .54);
+    const twist = shove ? .10*Math.sign(foot.x)*scoop : end*flick*(trick===2 ? .23 : .54);
     const tip = (trick===2 ? .205 : -.52)*shoe;
     const intercept = model.catchTime===null ? null : model.returns.find(p=>p.foot===i);
     const meet = intercept ? strike+intercept.start : land;
@@ -74,10 +76,11 @@ export function footMotion(model) {
         const u=(time-slideStart)/(strike-slideStart);
         x=mix(x,guide.point[0],smooth(u));
         z=mix(z,guide.point[2],smooth((u-.3)/.7));
-        angle+=twist*smooth((time-snap)/(off-snap));
-      } else if (foot.pop) {
-        angle+=twist*smooth((time-snap)/model.popWidth);
+        if (!shove) angle+=twist*smooth((time-snap)/(off-snap));
       }
+      // Wind up as the pop unloads, keeping both contact dots on the
+      // wood through the coupled shove instead of lifting the rear early.
+      if (shove) angle+=twist*smooth((time-slideStart)/(off-slideStart));
       planted(out,frame,x,z,angle);
       if (flick) {
         const roll=smooth((time-snap)/(strike-snap))*Math.min(1,Math.abs(flick));
@@ -99,7 +102,7 @@ export function footMotion(model) {
       planted(out,frame,px,pz,mix(initial,finalHeading,slide));
       if (boned) {
         out.position.y+=(foot.pop ? .035 : .012)*4*slide*(1-slide);
-      } else {
+      } else if (flip) {
         const toe=z*hand>0;
         pivot(out,(toe ? .20 : -.43)*shoe*(1-u),(toe ? .14 : -.14)*(1-u));
       }
@@ -114,7 +117,7 @@ export function footMotion(model) {
     const airborne = new Quaternion().setFromAxisAngle(up,initial+twist);
     const apex = end ? model.height+(flip ? .15 : .18) : from.position.y+9.81*((land-off)/1000)**2/8;
     const lift = apex-(from.position.y+to.position.y)/2;
-    const sideReach = .075*flick+.016*scoop;
+    const sideReach = .075*flick+.035*scoop;
     const alongReach = -.105*end*Math.abs(flick);
     const ankle = new Quaternion();
     return (out,frame,time)=>{
