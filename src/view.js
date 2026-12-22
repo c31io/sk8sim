@@ -1,0 +1,118 @@
+import * as T from 'three/webgpu';
+import { makeBoard, texture } from './board.js';
+
+function grid(ctx, w) {
+  ctx.strokeStyle = '#838da84f';
+  ctx.lineWidth = 1.25;
+  for (let i = 0; i <= w; i += w/24) {
+    ctx.beginPath(); ctx.moveTo(0,i); ctx.lineTo(w,i); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(i,0); ctx.lineTo(i,w); ctx.stroke();
+  }
+  const fade = ctx.createRadialGradient(w/2,w/2,w*.055,w/2,w/2,w*.38);
+  fade.addColorStop(0,'white'); fade.addColorStop(1,'transparent');
+  ctx.globalCompositeOperation = 'destination-in';
+  ctx.fillStyle = fade; ctx.fillRect(0,0,w,w);
+}
+
+function shadow(ctx, w) {
+  const gradient = ctx.createRadialGradient(w/2,w/2,0,w/2,w/2,w/2);
+  gradient.addColorStop(0,'#15152a'); gradient.addColorStop(.55,'#20204196');
+  gradient.addColorStop(1,'#23203a00');
+  ctx.fillStyle = gradient; ctx.fillRect(0,0,w,w);
+}
+
+export async function createView(canvas, selectCamera) {
+  const renderer = new T.WebGPURenderer({ canvas, alpha: true, antialias: true });
+  await renderer.init();
+  if (!renderer.backend.isWebGPUBackend) throw new Error('Enable WebGPU in a compatible browser to view the simulation.');
+  renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+  const scene = new T.Scene();
+  const camera = new T.OrthographicCamera(-1,1,1,-1,.01,10);
+  const { board, soles, place } = makeBoard();
+  const sun = new T.DirectionalLight(0xfff7ed, 2.1);
+  sun.position.set(-2,4,3);
+  const edge = new T.DirectionalLight(0xeaeaff, 1.5);
+  edge.position.set(1,2,-4);
+  scene.add(board, new T.HemisphereLight(0xffffff,0xb6bbdd,1.7),sun,edge);
+  function plane(w,h,map) {
+    const mesh = new T.Mesh(new T.PlaneGeometry(w,h),new T.MeshBasicMaterial({map, transparent:true,depthWrite:false}));
+    mesh.rotation.x = -Math.PI/2;
+    scene.add(mesh);
+    return mesh;
+  }
+  const ground = plane(2.88,2.88,texture(2048,2048,grid));
+  const blur = texture(256,256,shadow);
+  const shade = plane(.97,.335,blur);
+  shade.renderOrder = 1;
+  const contacts = [];
+  for (const x of [-.18,.18]) for (const z of [-.076,.076]) {
+    const spot = plane(.115,.081,blur);
+    spot.position.set(x,.001,z); spot.renderOrder = 2;
+    contacts.push(spot);
+  }
+  let azimuth, elevation, width, height, current, time, feet = true;
+  const frame = {};
+  function draw() {
+    if (!current || !width || !height) return;
+    current.at(time,frame);
+    const {x,y,pitch,roll,yaw} = frame;
+    board.position.y = y;
+    board.rotation.set(roll,yaw,pitch,'YZX');
+    const airborne = Math.max(0,y-.082);
+    const zoom = 1 + airborne*.69 + Math.abs(pitch)*.26;
+    const scale = Math.max(1.005/width, .59/height)*zoom/2;
+    camera.left = -width*scale; camera.right = -camera.left;
+    camera.top = height*scale; camera.bottom = -camera.top;
+    camera.updateProjectionMatrix();
+    const center = y - airborne*.19;
+    camera.position.set(2*Math.sin(azimuth)*Math.cos(elevation),center+2*Math.sin(elevation),2*Math.cos(azimuth)*Math.cos(elevation));
+    camera.lookAt(0,center,0);
+    ground.position.x = -x % .12;
+    ground.material.opacity = current.surface ? .99 : .68;
+    shade.rotation.set(-Math.PI/2,yaw,0,'YXZ');
+    shade.scale.set(1,1+airborne*3,1);
+    shade.material.opacity = .41/(1+airborne*9);
+    contacts.forEach(spot => {
+      const lift = airborne + spot.position.x*Math.sin(pitch);
+      spot.material.opacity = .61 * Math.max(0,1-Math.max(0,lift)*28);
+    });
+    soles.forEach((sole,i) => {
+      const pop = (i === 0 ? 1 : -1) === current.end;
+      const off = pop ? current.release : current.snap;
+      sole.visible = feet && time < off;
+      sole.material.opacity = .93 * Math.min(1,(off-time)/26);
+    });
+    renderer.render(scene,camera);
+    canvas.dataset.backend = 'webgpu';
+  }
+  function setView(name) {
+    azimuth = name === '3D' ? -.62 : 0;
+    elevation = name === '3D' ? .64 : name === 'Side' ? .08 : Math.PI/2-.001;
+    selectCamera(name);
+    draw();
+  }
+  let drag;
+  canvas.onpointerdown = e => {
+    canvas.setPointerCapture(e.pointerId);
+    drag = { x:e.clientX, y:e.clientY, azimuth, elevation };
+  };
+  canvas.onpointermove = e => {
+    if (!drag) return;
+    azimuth = drag.azimuth - (e.clientX-drag.x)*.008;
+    elevation = T.MathUtils.clamp(drag.elevation + (e.clientY-drag.y)*.008,.025,Math.PI/2-.001);
+    selectCamera(null); draw();
+  };
+  canvas.onlostpointercapture = () => { drag = null; };
+  new ResizeObserver(([entry]) => {
+    ({width,height} = entry.contentRect);
+    renderer.setSize(width,height,false);
+    draw();
+  }).observe(canvas);
+  setView('3D');
+  return {
+    setView,
+    setup(result) { current = result; place(result.feet); },
+    showFeet(value) { feet = value; draw(); },
+    seek(ms) { time = ms; draw(); },
+  };
+}

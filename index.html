@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SK8SIM — Skateboard physics lab</title>
+  <link rel="icon" href="/mark.svg" type="image/svg+xml">
+  <script type="module" src="/src/main.js"></script>
+</head>
+<body>
+  <header><div class="wrap head">
+    <div class="logo"><img src="/mark.svg" width="36" height="36" alt="">SK8SIM</div>
+    <div class="divider"></div><span class="subtitle">Skateboard physics lab</span>
+    <div class="skater"><i data-lucide="user-round"></i>170 cm <b>·</b> 65 kg</div>
+    <button id="notes"><i data-lucide="info"></i>Model notes</button>
+  </div></header>
+  <main class="wrap">
+    <nav id="tricks" aria-label="Trick"></nav>
+    <div class="workspace">
+      <section class="player panel" aria-label="Board simulation">
+        <div class="stage">
+          <canvas aria-label="3D skateboard. Drag to orbit."></canvas>
+          <div class="title"><h1></h1><p id="description"></p></div>
+          <div class="tools">
+            <button id="feet" title="Toggle foot placement" aria-label="Foot placement" aria-pressed="true"><i data-lucide="footprints"></i></button>
+            <button id="expand" title="Fullscreen" aria-label="Fullscreen"><i data-lucide="maximize"></i></button>
+          </div>
+          <div class="view-controls">
+            <div id="camera" class="group" role="group" aria-label="Camera angle"></div>
+            <span class="drag"><i data-lucide="orbit"></i>Drag to orbit</span>
+          </div>
+          <div id="loading" role="status">Initializing WebGPU…</div>
+        </div>
+        <div class="transport">
+          <button aria-label="Play" id="play"><i data-lucide="play"></i></button>
+          <button aria-label="Restart" title="Restart" id="reset"><i data-lucide="rotate-ccw"></i></button>
+          <div class="scrub"><input aria-label="Simulation time" id="time" type="range" min="0" value="0" step="1"><div id="marks"></div></div>
+          <span class="time"><strong id="elapsed">0.00</strong> / <span id="duration"></span> s</span>
+          <label class="speed"><select id="speed" aria-label="Playback speed"><option value="0.1">0.1×</option><option value="0.25" selected>0.25×</option><option value="0.5">0.5×</option><option value="1">1×</option></select><i data-lucide="chevron-down"></i></label>
+        </div>
+      </section>
+      <aside class="panel">
+        <section class="setup">
+          <h2><i data-lucide="sliders-horizontal"></i>Setup</h2>
+          <h3>Stance</h3><div class="group" id="stance" role="group" aria-label="Stance"></div>
+          <h3>Surface</h3><div id="surface" role="group" aria-label="Surface"></div>
+        </section>
+        <section class="forces">
+          <h2><i data-lucide="activity"></i>Foot forces <small>Modeled</small></h2>
+          <p>Peak push-down before takeoff</p>
+          <div id="estimates"></div>
+          <div id="chart"></div>
+          <div class="legend">Downward force (N) <span>Time (ms)</span></div>
+        </section>
+      </aside>
+    </div>
+    <section class="timeline panel"><h2><i data-lucide="list-ordered"></i>Trick breakdown</h2><div id="sequence"></div></section>
+    <footer><span class="status"></span><span id="engine">Initializing</span><span>Physics estimates only, not measured coaching advice.</span></footer>
+  </main>
+  <dialog aria-labelledby="notes-title">
+    <form method="dialog"><button title="Close" aria-label="Close"><i data-lucide="x"></i></button></form>
+    <h2 id="notes-title">Model notes</h2>
+    <p>These are approximate inputs for one possible trajectory, not measured technique or coaching advice. The skater is 170 cm and 65 kg, equally skilled in every stance. No body motion is simulated.</p>
+    <h3>Reading the board</h3>
+    <p>The longer, higher end is the nose. The stripe marks the tail. L and R are initial shoe contact areas, not tracked feet. Placement is measured from deck center; offset is toward the heel or toe edge.</p>
+    <p>Regular rolls nose-first off the tail. Switch rolls tail-first off the nose. Fakie rolls tail-first off the tail. Nollie rolls nose-first off the nose. In a hippie jump the board stays grounded, so mechanically equivalent stances can give identical results.</p>
+    <h3>Forces and rotation</h3>
+    <p>The model estimates a 280 ms push from the impulse needed to jump above the board. The load splits to balance moments about deck center. The chart shows this load and the separate end snap, not catch forces. The guide impulse levels the deck. Roll and yaw use an edge flick or opposing scoop forces followed by an equal braking impulse.</p>
+    <p>A 2.25 kg, 80.5 × 20.6 cm board starts at 3.6 m/s. It pivots on a truck, rebounds, then travels under gravity until wheel contact. The target rise is a fraction of skater height by trick, not a prediction of individual ability. Rough ground adds corrugations, wheel impact losses, more rolling resistance and less rebound. The grid is a distance reference.</p>
+    <h3>Current run</h3><p id="run-info"></p>
+  </dialog>
+</body>
+</html>
