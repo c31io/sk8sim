@@ -6,7 +6,7 @@ import { channels, inverseDynamics } from '../src/actuation.js';
 import { halfWidth, profile } from '../src/geometry.js';
 import { Quaternion, Vector3 } from 'three/webgpu';
 import { footMotion } from '../src/foot-motion.js';
-import { rim } from '../src/sole.js';
+import { rim, toe } from '../src/sole.js';
 import { steadyGrip } from '../src/pushes.js';
 import { stockStiffness, proofLoad, progression, wheelGap } from '../src/trucks.js';
 
@@ -44,7 +44,32 @@ function execute(trick,mode,surface,p) {
   assert.ok(!run.joints.first,`${id}: ${JSON.stringify(run.joints.first)}`);
   assert.ok(run.landing && run.finish===run.land+900 && !run.balanceLost && run.trucks.bite===null,id);
   if (trick>=2) checkCatch(run,id);
+  if (trick===2) checkKick(run,id);
   return run;
+}
+
+// Project the two reference markers, not the anatomical knee angle:
+// pelvis to knee from above, knee to outside toe from the side.
+function checkKick(m,id) {
+  const i=m.feet.findIndex(f=>!f.pop), hand=m.settings.hand;
+  const corner=new Vector3((i?-1:1)*toe.x,0,toe.z).multiplyScalar(m.settings.shoe);
+  function sample(t) {
+    const body=checkBody(m,t), {knee}=body.legs[i], {pelvis}=body;
+    const tip=corner.clone().applyQuaternion(joints[i].quaternion).add(joints[i].position);
+    return {
+      top:deg*Math.atan2((pelvis.x-knee.x)*m.end,(knee.z-pelvis.z)*hand),
+      side:deg*Math.atan2(knee.y-tip.y,(knee.x-tip.x)*-m.end),
+      legYaw:body.legL.y, upperYaw:body.upperL.y
+    };
+  }
+  const off=m.strike+24, flight=m.landing.feet[i].plant-off;
+  const setup=sample(0), loaded=sample(Math.round(off-3));
+  const exit=sample(Math.round(off+.20*flight)), through=sample(Math.round(off+.48*flight));
+  assert.ok(setup.top>10 && setup.top<25 && loaded.top>60 && loaded.top<80,`${id}: open the guide thigh`);
+  assert.ok(loaded.side>45 && loaded.side<68 && exit.side>loaded.side && exit.side<90 &&
+    through.side>90 && through.side<110,`${id}: knee must lead the toe, then let it pass`);
+  assert.ok(Math.abs(exit.legYaw-through.legYaw)>.1,`${id}: leg sweep must exchange angular momentum`);
+  near(exit.legYaw+exit.upperYaw,through.legYaw+through.upperYaw,1e-5);
 }
 
 function checkCatch(m,id) {

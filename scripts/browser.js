@@ -162,6 +162,14 @@ try {
   const board=page.locator('#rider-overlay .board-dot');
   const stats=page.locator('#rider-panel');
   await player.screenshot({path:'.playwright/rider.png'});
+  await phase('Strike');
+  await stage.screenshot({path:'.playwright/kick-knee.png'});
+  await click('Top');
+  await stage.screenshot({path:'.playwright/kick-open.png'});
+  await click('Side');
+  await page.fill('#time','505');
+  await stage.screenshot({path:'.playwright/kick-through.png'});
+  await page.fill('#time','440');
   const bodyBox=await rider.boundingBox(), boardBox=await board.boundingBox();
   assert.ok(bodyBox.y+70<boardBox.y,'rider COM above the deck in side view');
   const airStats=await stats.innerText();

@@ -18,4 +18,4 @@ function support(a) {
   const point=rim.reduce((p,q)=>q.x*x+q.z*z>p.x*x+p.z*z ? q : p);
   return {...point,a};
 }
-export const outside=support(0), forefoot=support(.18), toe=support(.84), heel=support(-.84);
+export const outside=support(0), forefoot=support(.18), toe=support(1.06), heel=support(-.84);
