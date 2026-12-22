@@ -82,7 +82,9 @@ outline.bezierCurveTo(-7,135,3,26,120,9);
 
 function sole(ctx, w, h, left) {
   ctx.fillStyle = 'white'; ctx.fillRect(0,0,w,h);
-  if (left) { ctx.translate(w,0); ctx.scale(-1,1); }
+  // Viewed from above, the outline's arch is on the right: a left shoe.
+  ctx.save();
+  if (!left) { ctx.translate(w,0); ctx.scale(-1,1); }
   ctx.beginPath();
   for (const {x,y} of outline.getPoints()) ctx.lineTo(x,y);
   ctx.closePath();
@@ -98,8 +100,8 @@ function sole(ctx, w, h, left) {
   // Ball pressure center is 28% of the shoe length behind the toe.
   ctx.beginPath(); ctx.arc(w/2,h*.28,24,0,2*Math.PI);
   ctx.fillStyle = '#221f34'; ctx.fill(); ctx.strokeStyle = 'white'; ctx.lineWidth = 9; ctx.stroke();
+  ctx.restore();
   ctx.translate(120,326);
-  if (left) ctx.scale(-1,1);
   ctx.beginPath(); ctx.arc(0,0,63,0,2*Math.PI);
   ctx.fillStyle = 'white'; ctx.fill();
   ctx.fillStyle = left ? '#5936db' : '#df5612';
@@ -151,7 +153,7 @@ export function makeBoard() {
   // ball-of-foot point as the pressure marker, at every shoe length.
   const soles = [true,false].map(left => {
     const map = texture(240,576,(ctx,w,h) => sole(ctx,w,h,left));
-    const points = outline.getPoints().map(p=>p.set((left ? 1 : -1)*.39*(p.x/240-.5),p.y/576-.28));
+    const points = outline.getPoints().map(p=>p.set((left ? -1 : 1)*.39*(p.x/240-.5),p.y/576-.28));
     const geometry = new T.ExtrudeGeometry(new T.Shape(points),{depth:.048,bevelEnabled:false});
     const {position,uv}=geometry.attributes;
     for (let i=0;i<position.count;i++) uv.setXY(i,.5-position.getX(i)/.39,.72-position.getY(i));
