@@ -309,10 +309,15 @@ try {
   await phase('Shove');
   const [fsGuide,fsRear]=await vertical();
   await stage.screenshot({path:'.playwright/scoop.png'});
+  await phase('Level');
+  const levelTime=Number(await page.inputValue('#time'));
+  assert.match(await page.locator('#description').innerText(),/0° pitch/);
+  await stage.screenshot({path:'.playwright/shove-level.png'});
   await phase('Catch');
   assert.match(await page.locator('#pushes text:visible').textContent(),/^L/);
   assert.ok(Math.abs(parseFloat(await page.locator('#description').innerText()))>160,'shove catch near the half-turn');
   const caughtTime=Number(await page.inputValue('#time'));
+  assert.ok(caughtTime-levelTime>150,'shove turns over a level deck well before the catch');
   const caughtPixels=await pixels();
   await page.fill('#time',String(caughtTime-35));
   const approaching=await pixels();

@@ -15,7 +15,7 @@ const icons = {UserRound, Info, Footprints, Maximize, Orbit, Play, Pause, Rotate
 const colors = ['#6b4af3','#e76823','#242637'];
 const descriptions = ['Jump clear while the board keeps rolling', 'Pop and level the board in the air',
   'Toe flick forward and down · heel-side roll', 'Heel flick forward and down · toe-side roll',
-  '180° frontside rotation', '180° backside rotation'];
+  'Rear foot heel-side · 180° frontside', 'Rear foot toe-side · 180° backside'];
 
 function pictogram(i) {
   const deck = '<path d="M3 18q3 3 7 3h21q4 0 7-3"/><circle cx="11" cy="25" r="1.6"/><circle cx="30" cy="25" r="1.6"/>';
@@ -225,6 +225,10 @@ function breakdown(m, seek) {
           return `${foot.side} ${Math.round(Math.abs(force))} N ${force>0?'toe':'heel'} side`;
         };
         phases.push([Math.round(m.strike),'Shove',`As the wood rebounds: ${push(pop)}, ${push(guide)}.`,Math.round(m.strike+pulse.width/2)]);
+        if (m.level!==null && (m.catchTime===null || m.level<m.catchTime)) {
+          const turn=Math.round(Math.abs(m.at(m.level).yaw)*180/Math.PI);
+          phases.push([m.level,'Level',`Deck passes through level at ${turn}° of turn. ${pop.side} foot finishes the scoop and clears the rail.`]);
+        }
       } else {
         const lateral = pulse.force[2]*m.settings.hand;
         const impulse = (-pulse.force[1]*pulse.width/(500*Math.PI)).toFixed(2);
@@ -249,10 +253,10 @@ function breakdown(m, seek) {
           if (peak+1<m.land) phases.push([peak+1,'Back drag',`${pop.side} foot pulls back on its outside edge. ${guide.side} foot checks the rotation as the board comes under the skater.`,Math.min(t+rear.width*.75,m.land)]);
         } else if (m.trick>=4) {
           const x=m.returns[0].point[0];
-          const rear=m.landing?.feet.find(f=>f.side===pop.side);
-          const follow=rear ? ` ${pop.side} foot settles ${rear.plant-t} ms later.` : '';
-          const inspect=t+Math.floor(Math.min(m.returns[0].width/4,rear ? (rear.plant-t)/2 : Infinity));
-          phases.push([t,'Catch',`Front (${guide.side}) foot catches ${Math.round(Math.abs(x)*1000)} mm toward the ${x>0?'nose':'tail'} as the deck levels.${follow}`,inspect]);
+          const rear=m.returns[1]?.grip;
+          const follow=rear ? ` ${pop.side} foot joins ${rear.plant-t} ms later to check the turn.` : ` ${pop.side} foot misses the rail.`;
+          const inspect=t+Math.floor(rear ? (rear.plant-t)/2 : m.returns[0].width/2);
+          phases.push([t,'Catch',`Front (${guide.side}) foot catches ${Math.round(Math.abs(x)*1000)} mm toward the ${x>0?'nose':'tail'}.${follow}`,inspect]);
         } else {
           const follow=m.returns[1];
           const detail=follow ? `${guide.side} foot follows ${follow.grip.plant-t} ms later.` : `${guide.side} foot misses the rail.`;

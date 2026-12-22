@@ -273,16 +273,36 @@ export function legSolver({settings,trick,snap,end,strike,overlap,catchTime},sup
       // rear leg and hike the reaching hip, without moving the rider COM
       // or sliding either shoe once it has taken pressure.
       const t=time-catchTime;
-      const tuck=ease((t+105)/105)*(1-ease((t-35)/175));
+      const unwind=1-ease((t-35)/175);
+      const tuck=ease((t+105)/105)*unwind;
       fold=.22*tuck;
-      tilt-=end*hand*.23*tuck;
-      body.pelvis.x+=end*.084*tuck;
+      tilt-=end*hand*.38*tuck;
+      body.pelvis.x+=end*.14*tuck;
       body.pelvis.y-=.028*tuck;
-      // Counter the toe-side travel of the folding feet with the hips.
-      // Leave enough ankle-to-hip span to avoid the 150° knee stop.
-      body.pelvis.z-=hand*.30*shoe*tuck;
+      // Sit back before the incoming truck passes under the tucked
+      // heel, preserving knee travel as the feet close on their grips.
+      body.pelvis.z-=hand*.44*shoe*ease((t+150)/85)*unwind;
+    }
+    // A shove keeps the pop knee slightly bent for the scoop. Stand
+    // up over that ankle, hiking the opposite hip as the guide rides
+    // up the kick, then let the rising legs fold under the rider.
+    const dt=time-strike;
+    const press=trick>=4 && strike>0 ? ease(1+dt/150)*(1-ease(dt/94)) : 0;
+    if (press) {
+      const start=snap+overlap-2;
+      const v=(transfer(time-start)-transfer(dt-3))/(strike+3-start);
+      tilt+=press*(end*hand*(.93-1.50*v)-tilt);
     }
     setHipAxis(tilt);
+    if (press) {
+      const foot=feet[pop];
+      target.copy(ankleOffset).applyQuaternion(foot.quaternion).add(foot.position);
+      target.x-=end*.23;
+      target.y+=.70;
+      target.z-=hand*.245;
+      target.addScaledVector(hipAxis,pop ? 1 : -1);
+      body.pelvis.lerp(target,press);
+    }
     body.pelvis.x-=end*.14*sweep;
     body.pelvis.y-=.10*fold+.083*sweep;
     body.pelvis.z+=hand*.03*fold;
@@ -308,7 +328,6 @@ export function legSolver({settings,trick,snap,end,strike,overlap,catchTime},sup
       const tuck=1-ease((f.riderY-soleHeight-.48)/.37);
       body.pelvis.z-=hand*.14*catchLoad*tuck*ease((.1+hand*f.roll)/.28);
     }
-    const dt=time-strike;
     const extension=drive ? (dt<0 ? ease(1+dt/132) : (1-ease(dt/170))**2) : 0;
     body.upper.copy(body.center);
     for (let j=0;j<2;j++) {

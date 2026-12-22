@@ -17,6 +17,7 @@ const weight = 65*9.81;
 // Ball markers and centers of pressure are distinct. On a heelflip the
 // rear ball sits heel-side and the guide toes hang over the opposite rail.
 const ballOffset=[.035,.035,-.005,.070,.033,.033];
+const rearOffset=[0,0,0,-.040,-.025,.025];
 const obstacleSpeed=[2.70,2.96,2.90,2.80,2.80,2.80];
 
 // Ball-of-foot locations in deck coordinates. Angles are measured
@@ -29,7 +30,7 @@ export function preset(trick, mode, stance = 0, shoe = .27) {
   const feet = [hand,-hand].map((sign,i) => {
     const pop = trick !== 0 && sign === end;
     const x = pop ? (sign > 0 ? .365 : .34) : guideX;
-    const z = pop ? (trick===3 ? -.04 : 0) : ballOffset[trick];
+    const z = pop ? rearOffset[trick] : ballOffset[trick];
     const angle = pop ? 5 : guideAngle;
     return {side:i ? 'right' : 'left', pop, x:sign*x,z:hand*z,angle};
   });
@@ -83,7 +84,7 @@ function experiment(trick,mode,settings) {
     const {x,z,pop}=feet[foot];
     // On the heel setup, load the back toes opposite the guide midsole.
     // Equal drive then balances about the centerline; edits still move it.
-    const offset=trick===3 ? (pop ? .03 : -.06) : pop ? 0 : -ballOffset[trick];
+    const offset=trick===3 ? (pop ? .03 : -.06) : pop ? -rearOffset[trick] : -ballOffset[trick];
     const center=Math.max(-.09,Math.min(.09,z+hand*offset));
     pulses.push({foot,start:0,width:curve.length/2,point:[x,.024+profile(x,center),center],force:[0,-1,0],curve});
   }
@@ -106,10 +107,12 @@ function experiment(trick,mode,settings) {
     const transfer=commands.scoop ? commands.rear*(1-spinScale) : 0;
     if (commands.scoop) {
       const rear=feet[pop];
-      airbornePush(pulses,pop,0,width,rear.x,rear.z,commands.rear*spinScale,0,commands.scoop*spinScale);
+      // Start on the same pressure line used during the shared drive;
+      // the staggered ball marker rolls onto this point as the tail drops.
+      airbornePush(pulses,pop,0,width,rear.x,pulses[pop].point[2],commands.rear*spinScale,0,commands.scoop*spinScale);
     }
     // Aim at the pocket, independent of how far back the slide starts.
-    const x = -end*(trick===2 || trick===3 ? .295 : .30);
+    const x = -end*(trick===2 || trick===3 ? .295 : commands.scoop ? .34 : .30);
     const drag=commands.scoop ? 0 : -end*(trick===1 ? .066 : .036);
     const limit = Math.min(.098,halfWidth(x+drag/2));
     // Removing a scoop also removes the guide's offset turning lever.
@@ -123,13 +126,21 @@ function experiment(trick,mode,settings) {
       airbornePush(pulses,1-pop,215,70,-end*.343,commands.pressZ,commands.press*guideScale,
         commands.push*guideScale,commands.pressSide*guideScale,-end*.036);
     }
+    if (commands.scoop) {
+      // Check the pitch imparted by the guide while finishing the scoop
+      // over the rising tail. After this stroke both shoes are clear.
+      airbornePush(pulses,pop,102,36,end*.35,commands.checkZ*spinScale,commands.check*spinScale,
+        commands.push*spinScale,commands.sweep*spinScale);
+    }
     if (commands.scoop && catchScale>0) {
-      const {x,z}=stancePoint(settings.landing[1-pop],1-pop,-hand);
-      // Spread pressure along the planted sole, not just the ball. The
-      // offset sets the roll moment; the friction couple is load-limited.
-      airbornePush(returns,1-pop,null,38,x,z+commands.pressure,commands.front*catchScale,
-        -end*commands.catchX*catchScale,commands.catchZ*catchScale);
-      returns[0].brakeRadius=.29*settings.shoe;
+      for (const i of [1-pop,pop]) {
+        const {x,z}=stancePoint(settings.landing[i],i,-hand);
+        const front=i!==pop;
+        const across=front ? commands.frontPressure : commands.backPressure;
+        airbornePush(returns,i,null,40,x,z+across,(front ? commands.front : commands.back)*catchScale,
+          (front ? commands.frontX : commands.backX)*catchScale,(front ? commands.frontZ : commands.backZ)*catchScale);
+        returns.at(-1).brakeRadius=.175*settings.shoe;
+      }
     } else if (trick===1 && catchScale>0) {
       // Pull back along the rising kick. Its downward and backward loads
       // reverse pitch; delayed guide pressure brakes the return to level.
@@ -255,25 +266,15 @@ function flipEntry(result,rear,guide) {
   return null;
 }
 
-function shoveEntry(result,guide,shoe,end) {
-  // A loaded half-sine acts at its midpoint. Start it as the incoming
-  // truck approaches level, not after the leading end has risen again.
-  const span=.09*shoe;
-  const half=guide.width/2;
+// The guide has already leveled the deck on the rise. Intercept the
+// incoming truck on the forefoot near the apex, leaving room to brake.
+function shoveEntry(result,guide,shoe) {
+  const span=.22*shoe, dt=guide.width/1000;
   const f=result.at(result.release);
-  for (let t=result.release+1;t<result.land;t++) {
-    const previous=f.pitch;
+  for (let t=result.release;t<result.land;t++) {
     result.at(t,f);
-    const rate=end*(f.pitch-previous);
-    if (rate<=0 || f.pitch*end>0 || -end*f.pitch>rate*half) continue;
     if (f.yaw*f.ly<=0 || Math.cos(f.yaw)>=0 || Math.abs(Math.sin(f.yaw))*axleX>span ||
-        upright(f)<Math.cos(catchTilt)) continue;
-    // The free apex must fall inside the braking window. Reject a
-    // late approach if the loaded board would hit before the shoe seats.
-    const dt=guide.width/1000;
-    if (Math.abs(f.vy)>9.81*dt/2) continue;
-    const dv=-guide.force[1]*guide.width/(500*Math.PI*2.25);
-    if (f.y+(f.vy-dv/2)*dt-4.905*dt*dt<result.at(0).y) return null;
+        upright(f)<Math.cos(catchTilt) || Math.abs(f.vy)>9.81*dt/2) continue;
     return t;
   }
   return null;
@@ -294,22 +295,27 @@ function intercept(run,result,config,settings) {
     run.integrate([...config.pulses,...config.returns],run.duration);
     return time;
   }
-  const time=second ? flipEntry(result,first,second) : shoveEntry(result,first,settings.shoe,config.end);
+  const shove=config.trick>=4;
+  const time=shove ? shoveEntry(result,first,settings.shoe) : flipEntry(result,first,second);
   if (time===null) return null;
   const f=run.at(time);
-  if (f.gap<.035 || !meetShoe(first,f,time,strike,settings,!second)) return null;
+  if (f.gap<.035 || !meetShoe(first,f,time,strike,settings,shove)) return null;
   const pulses=[...config.pulses,first];
   run.integrate(pulses,run.duration);
-  if (!second) return time;
-
-  // The rear impulse changes the rail trajectory. The guide can settle
-  // when the low rail rises within one concave depth of the centerline.
-  // If it never reaches the shoe, keep just the actual rear contact.
+  // Rear contact on a shove needs both truck alignment under the shoe
+  // and at least a quarter of the front half-sine impulse (width/3).
+  // On flips the second shoe waits for the low rail to rise.
   for (let t=time+1;t<land;t++) {
     run.at(t,f);
-    if (f.gap<=0 || upright(f)<Math.cos(catchTilt) || f.lx*second.point[2]>=0) break;
-    if (Math.sin(f.roll)*second.point[2]>.006) continue;
-    if (meetShoe(second,f,t,strike,settings,false)) {
+    if (f.gap<=0 || upright(f)<Math.cos(catchTilt)) break;
+    if (shove) {
+      if (Math.cos(f.yaw)>=0) break;
+      if (t-time<first.width/3 || Math.abs(Math.sin(f.yaw))*axleX>.12*settings.shoe) continue;
+    } else {
+      if (f.lx*second.point[2]>=0) break;
+      if (Math.sin(f.roll)*second.point[2]>.006) continue;
+    }
+    if (meetShoe(second,f,t,strike,settings,shove)) {
       pulses.push(second);
       run.integrate(pulses,run.duration);
       return time;
@@ -411,21 +417,6 @@ function rideAway(run,result,settings,paths,returns,catchTime) {
       const push=returns.find(p=>p.foot===i);
       if (push) {
         pose=push.grip;
-      } else if (settings.feet[i].pop) {
-        // The low end can approach level without reversing pitch.
-        // Settle on reversal or when relative vertical travel across
-        // the stance drops below one 6 mm concave depth per 50 ms.
-        let plant=catchTime;
-        const f=run.at(plant);
-        const end=Math.sign(settings.feet[i].x);
-        const span=settings.landing[i].x+settings.landing[1-i].x;
-        while (plant<land) {
-          const previous=f.pitch;
-          run.at(++plant,f);
-          if ((f.pitch-previous)*end*span<=.006/50) break;
-        }
-        pose=gripPoint(settings,i,hand,f,true);
-        pose.plant=plant;
       }
     }
     if (!pose) {
