@@ -4,7 +4,6 @@ import { createIcons, UserRound, Info, Footprints, Maximize, Orbit, Play, Pause,
   ArrowDownToLine, ChevronDown, SlidersHorizontal, Activity, ListOrdered, X, Box } from 'lucide';
 import { loadModel, preset, tricks, stances, surfaces } from './model.js';
 import { createView } from './view.js';
-import { front, back } from './insole.js';
 
 const $ = selector => document.querySelector(selector);
 const icons = {UserRound, Info, Footprints, Maximize, Orbit, Play, Pause, RotateCcw,
@@ -35,58 +34,56 @@ function buttons(selector, labels, onClick, prefix = () => '') {
   return select;
 }
 
-function drawForces(model,landed,reference) {
+function drawForces(model,landed,wide) {
   const {feet,hand} = landed ? model.landing : model.settings;
   const contacts = landed ? feet : model.feet;
   const start = landed ? model.land : 0;
-  $('#load-label').textContent = reference ? 'Rolling ollie · insole force over 3.14 s' :
-    landed ? 'Landing positions · peak impact load' : model.settings.boned ? 'Insole-based drive · peak before snap' : 'Peak push-down during preload';
-  $('#chart-time').textContent = reference ? 'Time (s)' : landed ? 'Since landing (ms)' : 'Time (ms)';
-  $('#credit').hidden=!reference;
-  $('#estimates').innerHTML = reference ?
-    '<div class="estimate"><b>Two-foot drive</b><strong>≈1,250 N</strong><span>Before snap</span><span>1.20 s</span></div><div class="estimate"><b>Landing</b><strong>≈1,600 N</strong><span>Combined peak</span><span>2.11 s</span></div>' :
-    contacts.map((foot,i) => {
+  $('#load-label').textContent = landed ? 'Landing positions · peak impact load' : `Takeoff peaks · ${Math.round(model.drivePeak)} N combined`;
+  $('#chart-time').textContent = landed ? 'Since landing (ms)' : 'Time (ms)';
+  $('#handoff').hidden=landed || !model.end;
+  if (!$('#handoff').hidden) $('#handoff').textContent=`${model.overlap} ms transfer to the ${model.feet.find(f=>f.pop).side} foot`;
+  $('#estimates').innerHTML = contacts.map((foot,i) => {
       const offset = foot.z === 0 ? 'centered' : `${Math.round(Math.abs(foot.z)*1000)} mm ${foot.z*hand < 0 ? 'heel' : 'toe'} side`;
       return `<div class="estimate" style="--color:${colors[i]}"><div class="foot-label"><b>${i?'R':'L'}</b>${i?'Right':'Left'} foot</div>
         <strong>${Math.round(foot.peak)} <span>N</span></strong>
         <span>${Math.round(Math.abs(foot.x)*1000)/10} cm toward ${foot.x>0?'nose':'tail'} · ${offset}</span><span>at ${landed?'+':''}${foot.time-start} ms</span></div>`;
     }).join('');
-  const labels=reference ? ['Front','Back','Total'] : ['Left','Right','Total'];
+  const labels=['Left','Right','Total'];
   $('#curve-key').innerHTML=labels.map((label,i)=>`<span style="color:${colors[i]}">${label}</span>`).join('');
-  const maxTime=reference ? front.length-1 : landed ? model.finish-start : model.land;
-  const step=reference ? 5 : 2;
+  const maxTime=landed ? model.finish-start : wide ? model.land : model.snap+model.popWidth+14;
+  const step=wide || landed ? 2 : 1;
   const count=Math.ceil(maxTime/step)+1;
   const values=new Float64Array(count*3);
   const sample={};
   let peak=0;
   for (let i=0;i<count;i++) {
     const t=Math.min(i*step,maxTime);
-    if (!reference) model.at(start+t,sample);
-    const a=reference ? front[t] : sample.left, b=reference ? back[t] : sample.right;
+    model.at(start+t,sample);
+    const a=sample.left, b=sample.right;
     values[3*i]=a; values[3*i+1]=b; values[3*i+2]=a+b;
     peak=Math.max(peak,a+b);
   }
   const limit=Math.ceil(peak/200)*200;
   const x = t => 37 + 285*t/maxTime;
   const y = n => 111 - n*100/limit;
-  let svg = '';
+  let svg = !landed && model.end ? `<rect x="${x(model.snap)}" y="6" width="${x(model.snap+model.overlap)-x(model.snap)}" height="105" fill="#e7e1ff"/>` : '';
   for (let i = 0; i <= 2; i++) {
     const n = limit*i/2;
     svg += `<path d="M37 ${y(n)}H322" stroke="#e2e4ee" stroke-dasharray="${i?'3 3':'none'}"/><text x="29" y="${y(n)+4}" text-anchor="end">${n}</text>`;
   }
-  const tick=reference ? 500 : landed ? 180 : Math.ceil(maxTime/500)*100;
-  for (let t=0;t<=maxTime;t+=tick) svg+=`<text x="${x(t)}" y="130" text-anchor="middle">${reference?t/1000:t}</text>`;
+  const tick=landed ? 180 : wide ? Math.ceil(maxTime/500)*100 : 50;
+  for (let t=0;t<=maxTime;t+=tick) svg+=`<text x="${x(t)}" y="130" text-anchor="middle">${t}</text>`;
   for (let i=0;i<3;i++) {
     let path='';
     for (let j=0;j<count;j++) path+=`${j?'L':'M'}${x(Math.min(j*step,maxTime)).toFixed(2)} ${y(values[3*j+i]).toFixed(2)}`;
     svg+=`<path d="${path}" fill="none" stroke="${colors[i]}" stroke-width="${i===2?1.7:2.2}" stroke-linejoin="round" stroke-dasharray="${i===1?'5 3':'none'}"/>`;
-    if (!reference && i<2) svg+=`<circle cx="${x(contacts[i].time-start)}" cy="${y(contacts[i].peak)}" r="3.7" fill="${colors[i]}" stroke="white" stroke-width="1.5"/>`;
+    if (i<2) svg+=`<circle cx="${x(contacts[i].time-start)}" cy="${y(contacts[i].peak)}" r="3.7" fill="${colors[i]}" stroke="white" stroke-width="1.5"/>`;
   }
   $('#chart').innerHTML = `<svg role="img" aria-labelledby="load-label curve-key" viewBox="0 0 337 136">${svg}<path id="cursor" d="M0 5V111" stroke="#55546a" stroke-dasharray="3 2"/></svg>`;
   const cursor = $('#cursor');
   return t => {
     t -= start;
-    cursor.style.display = reference || t > maxTime ? 'none' : '';
+    cursor.style.display = t > maxTime ? 'none' : '';
     cursor.setAttribute('transform', `translate(${x(t)},0)`);
   };
 }
@@ -94,14 +91,10 @@ function drawForces(model,landed,reference) {
 function breakdown(m, seek) {
   const pop = m.feet.find(f=>f.pop);
   const guide = m.feet.find(f=>!f.pop);
-  const phases = [[0,'Load',`Peak pressure at ${m.feet[0].time} ms. ${Math.round(m.settings.share*100)}% left, ${Math.round((1-m.settings.share)*100)}% right.`]];
-  if (m.settings.boned) {
-    phases[0]=[0,'Roll in','Pressure shifts toward the guide foot.'];
-    phases.push([840,'Unweight','Pressure drops before both feet drive upward.'],
-      [1000,'Drive',`${Math.round(m.drivePeak)} N combined before the guide foot releases.`,m.driveTime]);
-  }
+  const phases = [[0,'Jump',`Both feet push together. ${Math.round(m.drivePeak)} N combined at ${m.driveTime} ms.`,m.driveTime]];
   if (pop) {
-    phases.push([m.snap,'Pop',`${pop.side} foot · ${Math.round(pop.snap)} N peak over ${m.popWidth} ms on the ${m.end>0?'nose':'tail'}.`,m.snap+20]);
+    phases.push([m.snap,'Transfer',`${guide.side} foot unloads as the ${pop.side} foot snaps. ${m.overlap} ms of overlap.`,m.snap+m.overlap/2]);
+    phases.push([m.snap+m.overlap,'Pop',`${pop.side} foot · ${Math.round(m.at(m.snap+m.overlap)[pop.side])} N on the ${m.end>0?'nose':'tail'}.`]);
     if (m.strike >= 0) {
       const pulse = m.pulses.at(-1);
       const lateral = pulse.force[2]*m.settings.hand;
@@ -138,12 +131,12 @@ function breakdown(m, seek) {
   $('#sequence').innerHTML = phases.map(([t,label,detail]) => `<button><span>${label}</span><time>${t} ms</time><p>${detail}</p></button>`).join('');
   Array.from($('#sequence').children).forEach((b,i) => {
     const [start,,,peak] = phases[i];
-    if (peak !== undefined) b.title = `Inspect peak push at ${peak} ms`;
+    if (peak !== undefined) b.title = `Inspect forces at ${peak} ms`;
     b.onclick = () => seek(peak ?? start);
   });
   $('#marks').innerHTML = phases.filter(([t])=>t>0 && t<m.finish).map(([t]) => `<b style="left:${100*t/m.finish}%"></b>`).join('');
   const last = m.at(m.land);
-  $('#run-info').textContent = `${tricks[m.trick]} · ${stances[m.stance]} · ${surfaces[m.surface]}. ${m.direction === 1 ? 'Nose' : 'Tail'} first, ${Math.abs(last.x).toFixed(2)} m along track, ${Math.hypot(last.vx,last.vz).toFixed(2)} m/s horizontal speed at ${m.land} ms. Preparatory impulse above baseline: ${m.jumpImpulse.toFixed(1)} N·s.`;
+  $('#run-info').textContent = `${tricks[m.trick]} · ${stances[m.stance]} · ${surfaces[m.surface]}. ${m.direction === 1 ? 'Nose' : 'Tail'} first, ${Math.abs(last.x).toFixed(2)} m along track, ${Math.hypot(last.vx,last.vz).toFixed(2)} m/s horizontal speed at ${m.land} ms. Net takeoff impulse including pop: ${m.jumpImpulse.toFixed(1)} N·s.`;
   let previous=-1;
   const sample={};
   return ms => {
@@ -191,20 +184,17 @@ async function init() {
     fetch('/physics.wasm').then(res => res.arrayBuffer()).then(loadModel),
     createView($('canvas'), name => selectCamera(views.indexOf(name))),
   ]);
-  let model, curve, phase, frame = 0, ms = 0, previous, landed=false, reference=false;
-  buttons('#curve-mode',['Modeled','Insole reference'],i=>{
-    reference=i===1;
-    curve=drawForces(model,landed,reference);
-    curve(ms);
-  })(0);
+  let model, curve, phase, frame = 0, ms = 0, previous, landed=false, wide=false;
   const slider = $('#time');
   function seek(value) {
     ms = Math.min(value, model.finish);
     const onDeck = Boolean(model.landing && ms>=model.land);
-    if (landed!==onDeck || !curve) {
+    const showFlight=!onDeck && ms>model.snap+model.popWidth;
+    if (landed!==onDeck || wide!==showFlight || !curve) {
       const switched = landed!==onDeck;
       landed=onDeck;
-      curve=drawForces(model,landed,reference);
+      wide=showFlight;
+      curve=drawForces(model,landed,wide);
       selectPose(landed ? 1 : 0);
       if (switched) controls();
     }
@@ -265,7 +255,7 @@ async function init() {
       slider('#positions',`${name} · across`,foot,'z',' mm',acrossScale,-acrossLimit,acrossLimit,5);
       slider('#positions',`${name} · angle`,foot,'angle','°',1,-20,65);
     }
-    slider('#forces','Left preload',settings,'share','%',100,30,70);
+    slider('#forces','Left jump share',settings,'share','%',100,30,70);
     if (trick) {
       slider('#forces','Pop force',settings,'popScale','%',100,0,140);
       slider('#forces','Guide force',settings,'guideScale','%',100,0,150);

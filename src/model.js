@@ -1,7 +1,8 @@
 import { halfWidth, profile } from './geometry.js';
 import { inputs } from './loads.js';
 import { dynamics } from './dynamics.js';
-import { takeoff, landingLoads, transfer, snapWidth, recovery } from './insole.js';
+import { landingLoads, recovery } from './insole.js';
+import { takeoff, snap, popWidth, overlap } from './takeoff.js';
 
 export const tricks = ['Hippie jump', 'Ollie', 'Kickflip', 'Heelflip', 'FS pop shove-it', 'BS pop shove-it'];
 export const stances = ['Regular', 'Switch', 'Fakie', 'Nollie'];
@@ -35,36 +36,22 @@ function experiment(trick,stance,surface,settings) {
   const end = pop<0 ? 0 : Math.sign(feet[pop].x);
   const pulses = [];
   const returns = [];
-  function apply(i,start,width,down,x=feet[i].x,z=feet[i].z,lateral=0,strike=false,flat=false) {
-    pulses.push({foot:i,start,width,point:[x,.024+profile(x,z),z],force:[0,-down,lateral],strike,flat});
-  }
   function airbornePush(list,foot,start,width,x,z,down,forward,lateral) {
     const peak=Math.PI*500/width;
     list.push({foot,start,width,point:[x,.024+profile(x,z),z],strike:true,
       force:[-end*forward*peak,-down*peak,lateral*peak]});
   }
-  const jumpV = Math.sqrt(2*9.81*1.70*.15);
-  const snap=boned ? transfer : 280, popWidth=boned ? snapWidth : 40;
-  const force = pop < 0 ? 0 : commands.snapForce*popScale;
-  const meanPop=boned ? force/2 : force*2/Math.PI;
-  const jumpImpulse = 65*jumpV + (pop<0 ? 0 : (weight-meanPop)*popWidth/1000);
-  if (boned) {
-    const loads=takeoff(weight,jumpImpulse,share,pop,force);
-    for (const [foot,curve] of loads.entries()) {
-      const {x,z}=feet[foot];
-      pulses.push({foot,start:0,width:snap+popWidth,point:[x,.024+profile(x,z),z],force:[0,-1,0],curve});
-    }
-  } else {
-    for (let i=0;i<2;i++) {
-      const fraction = i ? 1-share : share;
-      apply(i,0,snap,weight*fraction,undefined,undefined,0,false,true);
-      apply(i,0,snap,jumpImpulse*Math.PI*500/snap*fraction);
-    }
+  const jumpImpulse=65*Math.sqrt(2*9.81*1.70*.15);
+  const force=pop<0 ? 0 : commands.snapForce*popScale;
+  const loads=takeoff(weight,jumpImpulse,share,pop,force);
+  for (const [foot,curve] of loads.entries()) {
+    const {x,z}=feet[foot];
+    pulses.push({foot,start:0,width:curve.length/2,point:[x,.024+profile(x,z),z],force:[0,-1,0],curve});
   }
   if (pop>=0) {
     const guide=feet[1-pop];
-    const sweep = commands.sweep*hand*end*spinScale;
-    if (!boned) apply(pop,snap,popWidth,force,undefined,undefined,sweep*Math.PI*500/popWidth);
+    const sweep=commands.sweep*hand*end*spinScale;
+    if (sweep) pulses.push({foot:pop,start:snap,width:40,point:pulses[pop].point,force:[0,0,sweep*Math.PI*500/40]});
     const width=24;
     const slide = [.0,.18,.19,.17,.14,.14][trick];
     const x = -end*Math.min(.342,Math.abs(guide.x)+slide);
@@ -81,7 +68,7 @@ function experiment(trick,stance,surface,settings) {
         commands.front*catchScale,0,commands.frontSide*catchScale);
     }
   }
-  return {pulses,returns,direction,end,jumpImpulse,snap,popWidth,duration:snap+820,
+  return {pulses,returns,direction,end,jumpImpulse,snap,overlap,popWidth:pop<0 ? overlap : popWidth,duration:snap+820,
     riderMass:65,gripUntil:snap,velocity:[direction*3.6,0,0],
     position:[0,surface ? .066 : .064,0], amplitude:surface ? .0014 : 0, rolling:surface ? .042 : .014,
     restitution:surface ? .36 : .46,wind:[direction*wind,0,hand*crosswind],density:air ? 1.225 : 0};
@@ -91,7 +78,7 @@ function analyze(run,config) {
   const {at,strike,duration} = run;
   const {end,snap}=config;
   const f={};
-  let release=snap,land=0,airborne=false,roll=0,yaw=0,prevRoll=0,prevYaw=0;
+  let release=snap+config.overlap,land=0,airborne=false,roll=0,yaw=0,prevRoll=0,prevYaw=0;
   let height=0,airPeak=0;
   const wrap = a => a>Math.PI ? a-2*Math.PI : a < -Math.PI ? a+2*Math.PI : a;
   for (let i=0;i<=duration;i++) {
@@ -102,7 +89,7 @@ function analyze(run,config) {
     airPeak=Math.max(airPeak,Math.hypot(f.airX,f.airY,f.airZ));
     if (i<snap) continue;
     if (!end) {
-      if (i>=snap+2000*config.jumpImpulse/weight) {land=i;break;}
+      if (i>=release+2000*config.jumpImpulse/weight) {land=i;break;}
     } else if (!airborne) {
       if (f.gap>.008 && i>strike && (strike>=0 || i>snap+80)) { airborne=true; release=i; }
     } else if (f.gap<=.00001) { land=i;break; }
@@ -143,7 +130,7 @@ function rideAway(run,result,settings) {
   const absorb=settings.boned ? recovery : 160, duration=900;
   // Estimate incoming vertical momentum for a jump returning to the same
   // height. Spread the stopping impulse over both feet, then carry body weight.
-  const impact=weight*(land-snap)/2000;
+  const impact=weight*(land-(settings.feet.some(f=>f.pop) ? snap : result.release))/2000;
   const peak=impact*Math.PI*500/absorb;
   const curves=settings.boned ? landingLoads(weight,impact,settings.feet.findIndex(f=>f.pop)) : null;
   const pulses=[];
@@ -181,7 +168,7 @@ export async function loadModel(bytes) {
     const centerZ=run.at(snap).z;
     const landing=rideAway(run,result,settings);
     const sample={};
-    const feet=settings.feet.map(foot=>({...foot,peak:0,time:0,snap:0}));
+    const feet=settings.feet.map(foot=>({...foot,peak:0,time:0}));
     let driveTime=0,drivePeak=0;
     for (let t=0;t<=snap+popWidth;t++) {
       result.at(t,sample);
@@ -191,8 +178,7 @@ export async function loadModel(bytes) {
       }
       for (const foot of feet) {
         const value=sample[foot.side];
-        if (t>=snap) foot.snap=Math.max(foot.snap,value);
-        else if (value>foot.peak) {foot.peak=value;foot.time=t;}
+        if (value>foot.peak) {foot.peak=value;foot.time=t;}
       }
     }
     return {...result,...config,trick,stance,surface,feet,driveTime,drivePeak,settings,landing,catchTime,centerZ,finish:landing?.finish ?? result.land,

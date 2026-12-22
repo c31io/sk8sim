@@ -6,7 +6,6 @@ import { halfWidth, profile } from '../src/geometry.js';
 import { Quaternion, Vector3 } from 'three/webgpu';
 import { footMotion } from '../src/foot-motion.js';
 import { steadyGrip } from '../src/pushes.js';
-import { front, back } from '../src/insole.js';
 
 const bytes = await readFile('public/physics.wasm');
 const solve = await dynamics(bytes);
@@ -156,15 +155,6 @@ function checkMotion(m,id) {
   near(before.distanceTo(feet[0].position),0);
 }
 
-const total=t=>front[t]+back[t];
-assert.ok(front[420]>back[420]*3 && total(840)<300,'front-weighted roll-in then unweighting');
-assert.ok(total(1200)>1200 && total(1200)<1300 && back[1480]>front[1480]*3,'two-foot drive then rear snap');
-assert.ok(total(2110)>1550 && total(2110)<1650,'rolling ollie impact peak');
-for (const curve of [front,back]) {
-  for (let t=1;t<curve.length-1;t++) {
-    assert.ok(curve[t]>=0 && Math.abs(curve[t-1]-2*curve[t]+curve[t+1])<.5,'smooth nonnegative insole curve');
-  }
-}
 let count=0, worst=0;
 const failures=[];
 for (const [trick,name] of tricks.entries()) for (const [stance,label] of stances.entries()) {
@@ -189,7 +179,9 @@ for (const [trick,name] of tricks.entries()) for (const [stance,label] of stance
     else smoothSpeed=loaded;
     assert.ok(trick ? m.height>.19 && m.strike>=m.snap && m.airborne : m.height<.095,id);
     for (const foot of m.feet) {
-      assert.ok(foot.peak>0 && foot.time>0 && foot.time<m.snap,id);
+      const drive=m.at(m.driveTime)[foot.side], pop=m.at(m.snap+m.overlap)[foot.side];
+      near(foot.peak,Math.max(drive,pop));
+      near(m.at(foot.time)[foot.side],foot.peak);
       assert.ok(Math.abs(foot.z)<halfWidth(foot.x),`${id}: off-deck contact`);
     }
     const landing=m.landing;
@@ -200,17 +192,21 @@ for (const [trick,name] of tricks.entries()) for (const [stance,label] of stance
     assert.ok(exit.contact<4 && Math.abs(exit.gap)<.004 && 1-2*(exit.qx**2+exit.qz**2)>.98,`${id}: unstable roll-away (${exit.gap} m gap)`);
     near(exit.left+exit.right,65*9.81);
     if (trick) {
-      const pop=m.at(m.snap+20), guide=m.at(Math.round(m.strike+12));
+      const pop=m.at(m.snap+m.overlap), guide=m.at(Math.round(m.strike+12));
       const side=m.end===1?'left':'right', other=side==='left'?'right':'left';
       assert.ok(pop[side]>0 && pop[other]===0 && guide[side]===0 && guide[other]>0,id);
-      const snap=m.pulses.find(p=>p.start===m.snap);
+      const scoop=m.pulses.find(p=>p.start===m.snap);
       const strike=m.pulses.find(p=>p.strike);
-      near(pop[`${side}ForceZ`]/pop[side],snap ? snap.force[2]/-snap.force[1] : 0);
+      near(pop[`${side}ForceZ`],scoop ? scoop.force[2]*Math.sin(Math.PI*(m.overlap+.25)/scoop.width) : 0);
+      const drive=m.at(m.driveTime), start=m.at(m.snap-1);
+      assert.ok(drive.left>500 && drive.right>500 && start[side]>400,`${id}: shared drive until transfer`);
+      for (let t=m.snap;t<m.snap+m.overlap;t++) {
+        const f=m.at(t), prev=m.at(t-1);
+        assert.ok(f[side]>=prev[side] && f[other]>0 && f[other]<prev[other],`${id}: handoff at ${t}`);
+        assert.ok(f.left+f.right<drive.left+drive.right,`${id}: pop must not add a second jump`);
+      }
       near(guide[`${other}ForceZ`]/guide[other],strike.force[2]/-strike.force[1]);
       if (m.settings.boned) {
-        const roll=m.at(400), dip=m.at(840), drive=m.at(1200);
-        assert.ok(roll[other]>3*roll[side] && dip.left+dip.right<300,`${id}: missing crouch`);
-        assert.ok(drive.left>500 && drive.right>500 && pop[side]>drive[side],`${id}: drive and release`);
         const early=m.at(m.land+95), peak=m.at(m.land+180);
         assert.ok(early[side]>early[other] && peak.left+peak.right>early.left+early.right,`${id}: impact load transfer`);
       }
@@ -232,17 +228,18 @@ for (const [trick,name] of tricks.entries()) for (const [stance,label] of stance
     for (let t=0;t<=m.finish;t++) {
       m.at(t,sample);
       assert.ok(Object.values(sample).every(Number.isFinite),`${id}: nonfinite at ${t}`);
-      if (t<m.snap+(m.settings.boned ? m.popWidth : 0)) impulse+=(sample.left+sample.right-65*9.81)*.001;
+      if (t<m.snap) {
+        assert.ok(sample.left+sample.right>=65*9.81,`${id}: no squat before drive`);
+        near(sample.left,sample.right);
+      }
+      if (t<m.snap+m.popWidth) impulse+=(sample.left+sample.right-65*9.81)*.001;
       if (t>m.land && t<=landing.rolling) impact+=(sample.left+sample.right-65*9.81)*.001;
       near(Math.hypot(sample.qx,sample.qy,sample.qz,sample.qw),1);
     }
-    if (m.settings.boned) {
-      // Frames store the first half-step of each ms (t+.25). Correct the
-      // quadrature endpoints of the ramp from standing and back to standing.
-      near(impulse-.00025*(m.at(0).left+m.at(0).right),65*Math.sqrt(2*9.81*1.70*.15),.01);
-      impact-=.00075*65*9.81;
-    } else near(impulse,m.jumpImpulse,.01);
-    near(impact,65*9.81*(m.land-m.snap)/2000,.05);
+    // Frames sample t+.25 ms. Account for the endpoint bias in the integral.
+    near(impulse-.00025*65*9.81,65*Math.sqrt(2*9.81*1.70*.15),.01);
+    if (m.settings.boned) impact-=.00075*65*9.81;
+    near(impact,65*9.81*(m.land-(trick ? m.snap : m.release))/2000,.05);
     count++;
   }
 }
@@ -313,7 +310,8 @@ goofy.landing[0].x=.125;
 goofy.landing[0].z=-.045;
 const relocated=simulate(4,0,0,goofy);
 assert.deepEqual(relocated.at(relocated.land),touchdown,'landing edits must not change flight');
-assert.ok(Math.abs(relocated.at(relocated.finish).x-settled.x)>1e-5,'landing position must affect physical contact');
+const shifted=relocated.at(relocated.finish);
+assert.ok(Math.hypot(shifted.x-settled.x,shifted.z-settled.z)>.001,'landing position must affect the roll-away path');
 const adjusted=preset(1,0);
 const baseline=simulate(1,0,0,adjusted);
 adjusted.feet[1].x=-.26;
@@ -326,9 +324,10 @@ const midFlip=smooth.at(500);
 const rough=simulate(2,0,1,locked);
 assert.deepEqual(smooth.pulses,rough.pulses);
 assert.deepEqual(smooth.returns,rough.returns);
-assert.ok(Math.abs(midFlip.roll-rough.at(500).roll)>.05,'terrain changes the flip before the catch');
-assert.ok(Math.abs(smooth.pitch-rough.pitch)>.2 && smooth.landing && !rough.landing,
-  'a back-foot catch must not force a level landing on different ground');
+const roughFlip=rough.at(500);
+assert.ok(Math.hypot(midFlip.roll-roughFlip.roll,midFlip.pitch-roughFlip.pitch)>.05,'terrain changes the flip before the catch');
+assert.ok(smooth.catchTime && !rough.catchTime && Math.abs(smooth.roll-rough.roll)>1 && smooth.landing && !rough.landing,
+  'locked smooth-ground inputs must not force a catch or landing on rough ground');
 locked.air=false;
 const vacuum=simulate(2,0,0,locked);
 assert.ok(smooth.airPeak>0 && vacuum.airPeak===0 && Math.abs(smooth.roll-vacuum.roll)>.001);

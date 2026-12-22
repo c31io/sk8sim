@@ -41,10 +41,10 @@ export function footMotion(model) {
     const sign = i===0 ? 1 : -1;
     const heading = (f,h) => (h<0 ? Math.PI : 0)+sign*f.angle*Math.PI/180;
     const initial = heading(foot,hand);
-    const slideStart = boned ? snap+20 : snap;
+    const slideStart = snap+model.overlap;
     const sliding = !foot.pop && guide && strike>slideStart;
-    const off = foot.pop ? snap+model.popWidth : sliding ? strike+guide.width : snap;
-    const scoop = foot.pop && pop ? pop.force[2]*model.popWidth*2/(1000*Math.PI) : 0;
+    const off = foot.pop ? snap+model.popWidth : sliding ? strike+guide.width : slideStart;
+    const scoop = foot.pop && pop ? pop.force[2]*pop.width*2/(1000*Math.PI) : 0;
     const flick = sliding && flip ? (trick===2 ? -1 : 1)*hand*spinScale : 0;
     const twist = foot.pop ? -.032*end*scoop : end*flick*(trick===2 ? .23 : .54);
     const tip = (trick===2 ? .205 : -.52)*shoe;
