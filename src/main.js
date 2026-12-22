@@ -373,7 +373,7 @@ async function init() {
       selectPose(landed ? 1 : 0);
       $('#placement p').textContent=landed ?
         'Set the intended stance. The dots show where the feet actually plant as the board comes back under the skater.' :
-        'Dots mark ball pressure. Measure from deck center, then toward toes (+) or heels (−).';
+        'Dots mark the balls of the feet. Measure from deck center, then toward toes (+) or heels (−).';
       if (switched) controls(true);
     }
     slider.value = Math.round(ms);

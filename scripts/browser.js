@@ -194,6 +194,10 @@ try {
   assert.match(await page.locator('#pushes text:visible').textContent(),/^R/);
   await stage.screenshot({path:'.playwright/catch.png'});
   await click('Heelflip');
+  await click('Top');
+  await page.fill('#time','0');
+  await stage.screenshot({path:'.playwright/heel-setup.png'});
+  await click('3D');
   await phase('Strike');
   await stage.screenshot({path:'.playwright/heel.png'});
   const flickTime=Number(await page.inputValue('#time'));
@@ -298,7 +302,9 @@ try {
   await click('Top');
   await click('FS pop shove-it');
   await phase('Pop');
-  assert.equal(await arrows.count(),0,'no sideways push during the loaded pop');
+  // Top is 0.001 rad off vertical. The downward load can contribute
+  // up to .001/.025 of the shortest visible arrow's projected length.
+  assert.ok((await vertical()).every(y=>Math.abs(y)<.04),'no sideways push during the loaded pop');
   await phase('Shove');
   const [fsGuide,fsRear]=await vertical();
   await stage.screenshot({path:'.playwright/scoop.png'});

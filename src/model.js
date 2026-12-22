@@ -16,11 +16,12 @@ export const modes = ['Normal', 'Switch', 'Fakie', 'Nollie'];
 export const surfaces = ['Smooth', 'Rough'];
 const weight = 65*9.81;
 
-// In a straight approach the rider bears on the midsole under the deck
-// centerline, not always on the ball marker (especially on heelflips).
+// Ball markers and centers of pressure are distinct. On a heelflip the
+// rear ball sits heel-side and the guide toes hang over the opposite rail.
 const ballOffset=[.035,.035,-.005,.070,.033,.033];
+const obstacleSpeed=[2.70,2.96,2.90,2.80,2.80,2.80];
 
-// Ball-of-foot pressure locations in deck coordinates. Angles are measured
+// Ball-of-foot locations in deck coordinates. Angles are measured
 // from across the deck toward the end closest to the shoe. Not universal fits.
 export function preset(trick, mode, stance = 0) {
   const end = mode === 1 || mode === 3 ? 1 : -1;
@@ -28,7 +29,7 @@ export function preset(trick, mode, stance = 0) {
   const feet = [hand,-hand].map((sign,i) => {
     const pop = trick !== 0 && sign === end;
     const x = pop ? (sign > 0 ? .365 : .34) : [.18,.12,.105,.125,.16,.16][trick];
-    const z = pop ? 0 : ballOffset[trick];
+    const z = pop ? (trick===3 ? -.04 : 0) : ballOffset[trick];
     const angle = pop ? 5 : [9,16,35,10,12,12][trick];
     return {side:i ? 'right' : 'left', pop, x:sign*x,z:hand*z,angle};
   });
@@ -53,8 +54,8 @@ function trackHips(out,aim,f,share) {
 function gripPoint(settings,i,hand,f,shove) {
   const foot=stancePoint(settings.landing[i],i,hand);
   // At grip share the displacement equally, as for the ollie's brake.
-  // Catch a shove across the intended line on the rotating deck: a
-  // sideways miss here would apply an unintended roll impulse.
+  // Keep the shove's shoe on its landing line. The catch can shift
+  // pressure under that sole without repositioning the foot.
   const line=foot.z;
   trackHips(foot,foot,f,.5);
   if (shove) foot.z=line;
@@ -80,15 +81,16 @@ function experiment(trick,mode,surface,settings) {
   }
   // The classic ollie has no airborne brake and needs a longer jump.
   const classic=trick===1 && !boned;
-  const speed=settings.high ? (classic ? 3.85 : boned ? 3.09 : 3.18) : Math.sqrt(2*9.81*1.70*.15);
+  const speed=settings.high ? (classic ? 3.72 : obstacleSpeed[trick]) : Math.sqrt(2*9.81*1.70*.15);
   const jumpImpulse=65*speed;
   const force=pop<0 ? 0 : commands.snapForce*popScale;
-  // Concentrate the longer classic jump late enough to keep the popping
-  // knee flexed through the strike, without changing its total impulse.
-  const loads=takeoff(weight,jumpImpulse,share,pop,force,trick>=4,settings.high && !classic);
+  const loads=takeoff(weight,jumpImpulse,share,pop,force,trick>=4,settings.high,classic);
   for (const [foot,curve] of loads.entries()) {
     const {x,z,pop}=feet[foot];
-    const center=pop ? z : Math.max(-.09,Math.min(.09,z-hand*ballOffset[trick]));
+    // On the heel setup, load the back toes opposite the guide midsole.
+    // Equal drive then balances about the centerline; edits still move it.
+    const offset=trick===3 ? (pop ? .03 : -.06) : pop ? 0 : -ballOffset[trick];
+    const center=Math.max(-.09,Math.min(.09,z+hand*offset));
     pulses.push({foot,start:0,width:curve.length/2,point:[x,.024+profile(x,center),center],force:[0,-1,0],curve});
   }
   // Transfer momentum while the shoe is still loaded, never during free
@@ -105,11 +107,12 @@ function experiment(trick,mode,surface,settings) {
   if (pop>=0) {
     const guide=feet[1-pop];
     const width=boned ? 44 : 24;
+    // The scoop includes a downward stroke. Shift its share of rebound
+    // pressure between the feet without adding a second jump.
+    const transfer=commands.scoop ? commands.rear*(1-spinScale) : 0;
     if (commands.scoop) {
-      // Let the wheels unload. Both shoes turn the rising board during
-      // the rebound: opposite transverse pushes, same sense of yaw torque.
       const rear=feet[pop];
-      airbornePush(pulses,pop,0,width,rear.x,rear.z,commands.rear,0,commands.scoop*spinScale);
+      airbornePush(pulses,pop,0,width,rear.x,rear.z,commands.rear*spinScale,0,commands.scoop*spinScale);
     }
     const slide = [.0,.18,.19,.17,.14,.14][trick];
     const x = -end*Math.min(.342,Math.abs(guide.x)+slide);
@@ -119,7 +122,7 @@ function experiment(trick,mode,surface,settings) {
     const reach = trick>=2 ? spinScale : 1;
     const z = Math.min(limit,Math.max(-limit,guide.z+hand*(commands.edge*reach-ballOffset[trick])));
     const down=commands.guide*guideScale;
-    airbornePush(pulses,1-pop,0,width,x,z,down,commands.forward*down,commands.side*spinScale*guideScale,drag);
+    airbornePush(pulses,1-pop,0,width,x,z,down+transfer*guideScale,commands.forward*down,commands.side*spinScale*guideScale,drag);
     // When the guide truck leads, let it rise first. Press through the
     // kick later to accelerate the deck ahead and lift the trailing truck.
     if (commands.press) {
@@ -128,10 +131,10 @@ function experiment(trick,mode,surface,settings) {
     }
     if (commands.scoop && catchScale>0) {
       const {x,z}=stancePoint(settings.landing[1-pop],1-pop,-hand);
-      airbornePush(returns,1-pop,null,24,x,z,commands.front*catchScale,0,0);
-      // Effective friction arm of the loaded forefoot. The guide starts
-      // checking yaw before the other foot comes down.
-      returns[0].brakeRadius=.021;
+      // Spread pressure along the planted sole, not just the ball. The
+      // offset sets the roll moment; the friction couple is load-limited.
+      airbornePush(returns,1-pop,null,settings.high ? 74 : 56,x,z+commands.pressure,commands.front*catchScale,0,0);
+      returns[0].brakeRadius=.29*settings.shoe;
     } else if (boned && catchScale>0) {
       // Pull back along the rising kick. Its downward and backward loads
       // reverse pitch; delayed guide pressure brakes the return to level.
@@ -219,8 +222,7 @@ function meetShoe(push,p,time,strike,settings,shove) {
   const grip=gripPoint(settings,foot,hand,p,shove);
   if (Math.abs(grip.z)>=halfWidth(grip.x)) return false;
   point[0]=grip.x;
-  if (shove) point[2]=grip.z;
-  else {
+  if (!shove) {
     // Limit the lever to the part of the rail under this toe or heel.
     const span=settings.shoe*Math.cos(grip.angle*Math.PI/180);
     const reach=(point[2]-grip.z)*hand;
@@ -259,11 +261,10 @@ function flipEntry(result,rear,guide) {
   return null;
 }
 
-// Intercept the incoming truck when it sweeps under the forefoot. One
-// half sole-width of transverse error at the bolts is reachable. Waiting
-// for exact alignment would leave no time to check the spin.
+// Meet the incoming truck within the central part of the sole. The
+// rebound sets the apex; a mistimed half-turn can miss it entirely.
 function shoveEntry(result,guide,shoe) {
-  const entry=Math.PI-Math.asin(.19*shoe/.18);
+  const entry=Math.PI-Math.asin(.09*shoe/.18);
   const duration=guide.width/1000;
   const dv=-guide.force[1]*guide.width/(500*Math.PI*2.25);
   const f=result.at(0);
@@ -274,7 +275,9 @@ function shoveEntry(result,guide,shoe) {
     const yaw=Math.abs(f.yaw), rate=(yaw-previous)*1000;
     previous=yaw;
     if (yaw<entry || rate<=0 || f.yaw*f.ly<=0 || upright(f)<Math.cos(catchTilt)) continue;
-    if ((Math.PI-yaw)/rate<duration) return null;
+    // Require the free-flight apex within half a pressure stroke of touch.
+    if (f.vy>9.81*duration/2) continue;
+    if (f.vy< -9.81*duration/2) return null;
     // The guide must complete the braking impulse in the air. Its
     // half-sine load acts, on average, halfway through that stroke.
     const height=f.y+(f.vy-dv/2)*duration-4.905*duration*duration;

@@ -43,7 +43,7 @@ export function bodyFrame() {
 // Solve in shoe coordinates. The knee lies on the intersection circle of
 // two spheres about hip and ankle. Choose the forward, slightly splayed
 // solution, then enforce flexion and side bend relative to the shin.
-export function legSolver({settings,trick,snap,end}) {
+export function legSolver({settings,trick,snap,end,catchTime}) {
   const {hand,shoe,high,boned}=settings;
   // Stance-independent posture controls, fitted against the knee and
   // ankle envelope. The high jump hikes the leading hip while the rear
@@ -209,6 +209,14 @@ export function legSolver({settings,trick,snap,end}) {
       const extension=(end ? follow : 1)*ease((height-.70)/.18);
       const back=.09+.25*height;
       body.pelvis.z+=extension*(body.center.z-hand*back-body.pelvis.z);
+    }
+    if (trick>=4 && catchTime!==null) {
+      // As the turning truck arrives, a raised toe rail uses up ankle
+      // bend. Hinge back over the heels rather than rolling the shoe off
+      // its pressure point. Unwind as the deck levels and the legs reach.
+      const catchLoad=ease((time-catchTime+130)/135);
+      const tuck=1-ease((f.riderY-soleHeight-.48)/.37);
+      body.pelvis.z-=hand*.14*catchLoad*tuck*ease((.1+hand*f.roll)/.28);
     }
     body.upper.copy(body.center);
     for (let i=0;i<2;i++) {

@@ -45,6 +45,15 @@ function execute(trick,mode,surface,p) {
   assert.ok(run.landing && run.finish===run.land+900 && !run.balanceLost && run.trucks.bite===null,id);
   if (trick>=2) checkCatch(run,id);
   if (trick===2) checkKick(run,id);
+  if (trick===3) {
+    const pop=p.feet.findIndex(foot=>foot.pop);
+    const frame=run.at(run.driveTime);
+    const shoe=i=>p.feet[i].z*p.hand;
+    const pressure=i=>run.pulses[i].point[2]*p.hand;
+    assert.ok(shoe(pop)<pressure(pop) && pressure(pop)<0 &&
+      shoe(1-pop)>pressure(1-pop) && pressure(1-pop)>0,`${id}: stagger the balls and counterload the heel side`);
+    near(frame.left*pressure(0)+frame.right*pressure(1),0);
+  }
   if (p.boned) checkExtension(run,id);
   return run;
 }
@@ -108,8 +117,15 @@ function checkCatch(m,id) {
 }
 function checkShoveApproach(m,id) {
   const entry=m.at(m.catchTime);
-  assert.ok(Math.abs(entry.yaw)*deg>160 && Math.abs(entry.yaw)<Math.PI && entry.vy<0,
-    `${id}: catch the descending board late in the half-turn`);
+  assert.ok(Math.abs(entry.yaw)*deg>160 && Math.abs(entry.yaw)<Math.PI &&
+    Math.abs(entry.vy)<.04 && m.height-entry.y<.001,`${id}: catch the incoming truck at the apex`);
+  const end=m.catchTime+m.returns[0].width;
+  assert.ok(end<m.land-50,`${id}: finish braking in the air`);
+  for (let t=end;t<m.land;t++) {
+    const f=m.at(t);
+    assert.ok(Math.abs(f.ly)<.06*Math.abs(entry.ly) && Math.abs(f.yaw)*deg>177,
+      `${id}: hold the half-turn after the front shoe checks spin at ${t}`);
+  }
   const shoes=m.feet.map(()=>({position:new Vector3(),quaternion:new Quaternion()}));
   const q=new Quaternion(), point=new Vector3();
   for (const [i,grip] of m.landing.feet.entries()) {
@@ -299,7 +315,7 @@ function checkMotion(m,id) {
       grip.y-=frame.y;
       grip.applyQuaternion(inverse.set(frame.qx,frame.qy,frame.qz,frame.qw).invert());
       near(grip.x,target.x);
-      near(grip.z,target.z);
+      assert.ok(Math.abs(grip.z-target.z)<.025,`${id}: braking pressure outside the forefoot`);
       assert.ok(onBoard(i).y-grip.y<.012,`${id}: guide must be on the grip while loaded`);
       const heading=inverse.set(frame.qx,frame.qy,frame.qz,frame.qw).invert().clone().multiply(shoe.quaternion);
       for (const t of [Math.ceil(m.catchTime),Math.round(m.catchTime+12),m.land-1,m.land,m.finish]) {
@@ -984,6 +1000,8 @@ const rebalanced=relocated.at(relocated.finish);
 assert.ok(rebalanced.left>settled.left+20,'shortening the moment arm should transfer weight to that foot');
 near(rebalanced.left+rebalanced.right,settled.left+settled.right);
 goofy.landing[1].x=.17;
+const shorter=simulate(4,0,0,goofy);
+near(shorter.returns[0].point[0],shorter.landing.feet[1].x);
 goofy.landing[1].z=.005;
 goofy.landing[1].angle=22;
 const edited=simulate(4,0,0,goofy);
@@ -991,8 +1009,10 @@ assert.deepEqual(edited.at(edited.catchTime-1),beforeCatch,'catch placement must
 const caught=edited.at(edited.catchTime+25);
 assert.ok(Math.hypot(caught.lx-afterCatch.lx,caught.lz-afterCatch.lz)>.02,'moving the catching shoe must change airborne momentum');
 near(edited.returns[0].point[0]-normal.returns[0].point[0],.01);
-near(edited.returns[0].point[0],edited.landing.feet[1].x);
-near(edited.returns[0].point[2],.005);
+near(edited.returns[0].point[0],edited.returns[0].grip.x);
+near(edited.returns[0].point[2]-normal.returns[0].point[2],.005);
+assert.ok(Math.abs(edited.roll)>20/deg && !edited.landing,
+  'offsetting the loaded shoe can tip the board too far for a ride-out');
 const reach=preset(1,0);
 const standard=simulate(1,0,0,reach);
 const grip=standard.at(standard.catchTime+44);
