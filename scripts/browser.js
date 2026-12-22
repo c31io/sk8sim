@@ -279,6 +279,13 @@ try {
   await stage.screenshot({path:'.playwright/scoop.png'});
   await phase('Catch');
   assert.match(await page.locator('#pushes text:visible').textContent(),/^L/);
+  assert.ok(Math.abs(parseFloat(await page.locator('#description').innerText()))>160,'shove catch near the half-turn');
+  const caughtTime=Number(await page.inputValue('#time'));
+  const caughtPixels=await pixels();
+  await page.fill('#time',String(caughtTime-35));
+  const approaching=await pixels();
+  assert.ok(Math.abs(approaching.purpleY-caughtPixels.purpleY)>10,'front shoe travels with the turning grip');
+  await phase('Catch');
   await stage.screenshot({path:'.playwright/shove-catch.png'});
   const caughtAt=async()=>Number((await page.locator('#sequence .active').innerText()).match(/([0-9]+) mm toward the tail/)[1]);
   const originalGrip=await caughtAt();

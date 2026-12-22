@@ -246,10 +246,12 @@ function flipEntry(result,rear,guide) {
   return null;
 }
 
-// Compare time left to a half-turn with the ballistic fall after the
-// guide push. Its downward impulse acts at the midpoint of the stroke.
-// This predicts when to reach, never the resulting yaw or wheel contact.
-function shoveEntry(result,guide) {
+// Intercept the incoming truck when it sweeps under the forefoot. One
+// half sole-width of transverse error at the bolts is reachable. Waiting
+// for exact alignment would leave no time to check the spin.
+function shoveEntry(result,guide,shoe) {
+  const entry=Math.PI-Math.asin(.19*shoe/.18);
+  const duration=guide.width/1000;
   const dv=-guide.force[1]*guide.width/(500*Math.PI*2.25);
   const f=result.at(0);
   const rollingHeight=f.y;
@@ -258,10 +260,11 @@ function shoveEntry(result,guide) {
     result.at(t,f);
     const yaw=Math.abs(f.yaw), rate=(yaw-previous)*1000;
     previous=yaw;
-    if (yaw<2*Math.PI/3 || rate<=0 || f.yaw*f.ly<=0 || upright(f)<Math.cos(catchTilt)) continue;
-    const dt=(Math.PI-yaw)/rate;
-    if (dt<guide.width/1000) return null;
-    const height=f.y+f.vy*dt-4.905*dt*dt-dv*(dt-guide.width/2000);
+    if (yaw<entry || rate<=0 || f.yaw*f.ly<=0 || upright(f)<Math.cos(catchTilt)) continue;
+    if ((Math.PI-yaw)/rate<duration) return null;
+    // The guide must complete the braking impulse in the air. Its
+    // half-sine load acts, on average, halfway through that stroke.
+    const height=f.y+(f.vy-dv/2)*duration-4.905*duration*duration;
     if (height>=rollingHeight) return t;
   }
   return null;
@@ -282,7 +285,7 @@ function intercept(run,result,config,settings) {
     run.integrate([...config.pulses,first,second],run.duration);
     return time;
   }
-  const time=second ? flipEntry(result,first,second) : shoveEntry(result,first);
+  const time=second ? flipEntry(result,first,second) : shoveEntry(result,first,settings.shoe);
   if (time===null) return null;
   const f=run.at(time);
   if (f.gap<.035 || !meetShoe(first,f,time,strike,settings,!second)) return null;

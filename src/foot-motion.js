@@ -254,7 +254,10 @@ export function footMotion(model) {
     // Track the hips in free flight, then match the moving grip before
     // contact. Keep the sole clear until the deck has finished flipping.
     const descending=target && !intercept && meet===land;
-    const alignFrom=descending ? .5 : flip ? 1-48/(meet-off) : .60;
+    const turning=shove && model.catchTime!==null && target && !descending;
+    const flight=meet-off;
+    const alignFrom=descending ? .5 : flip ? 1-48/flight : turning ? 1-Math.min(246/flight,.58) : .60;
+    const alignUntil=descending ? .82 : turning ? 1-Math.min(58/flight,.25) : 1;
     const grip=target ? pose() : null;
     if (grip) {
       board.set(touchdown.qx,touchdown.qy,touchdown.qz,touchdown.qw).invert();
@@ -269,7 +272,7 @@ export function footMotion(model) {
     const startX=release.x-release.riderX, startZ=release.z-release.riderZ;
     const endX=touchdown.x-touchdown.riderX, endZ=touchdown.z-touchdown.riderZ;
     // A higher drive leaves less leg extension for the follow-through.
-    const sideReach = (trick===3 ? .076 : .075)*flick+.035*scoop;
+    const sideReach = (trick===3 ? .076 : .075)*flick+(turning && !foot.pop ? -.046 : .035)*scoop;
     const alongReach = (settings.high ? -.06 : trick===3 ? -.07 : -.105)*end*Math.abs(flick);
     const ankleFlick = (settings.high ? -.36 : trick===2 ? -.30 : -.26)*hand*flick+.025*scoop;
     return (out,frame,time)=>{
@@ -280,7 +283,7 @@ export function footMotion(model) {
       } else {
         // Interpolate from each shoe's release relative to the moving hips.
         // This leaves a missed board free to depart underneath the skater.
-        const u=Math.min(1,(time-off)/(meet-off));
+        const u=Math.min(1,(time-off)/flight);
         anchor.copy(releaseAnchor).lerp(anklePivot,smooth(u/.2)).multiplyScalar(1-smooth((u-.5)/.35));
         const reach=smooth(u/.24)*(1-smooth((u-.24)/.56));
         const drift=smooth(u);
@@ -297,12 +300,24 @@ export function footMotion(model) {
           gap+=.37*(4*phase*(1-phase))**2;
         }
         out.position.y=mix(from.position.y,to.position.y,u)+gap;
+        if (turning) {
+          // Pull the guide up and in off the rising kick. The scooping
+          // shoe follows through, then folds later over the passing rail.
+          if (foot.pop) {
+            out.position.y+=.117*smooth(u/.32)*(1-smooth((u-.51)/.33));
+          } else {
+            const lift=1-Math.max(0,1-u/(settings.high ? .207 : .255))**2;
+            const pull=lift*(1-smooth((u-.34)/.45));
+            out.position.y+=(settings.high ? .20 : .18)*pull;
+            out.position.x+=end*.064*pull;
+          }
+        }
         out.quaternion.copy(from.quaternion).slerp(airborne,smooth(u/.41));
         out.quaternion.multiply(ankle.setFromAxisAngle(lateral,reach*ankleFlick));
         out.quaternion.multiply(ankle.setFromAxisAngle(longitudinal,reach*twist));
         out.quaternion.slerp(to.quaternion,smooth((u-.48)/.52));
         if (grip && u>alignFrom) {
-          const align=smooth((u-alignFrom)/((descending ? .82 : 1)-alignFrom));
+          const align=smooth((u-alignFrom)/(alignUntil-alignFrom));
           board.set(frame.qx,frame.qy,frame.qz,frame.qw);
           shift.copy(grip.position).applyQuaternion(board);
           shift.y+=frame.y;
@@ -311,13 +326,22 @@ export function footMotion(model) {
             // A hippie jump retains its ballistic fall to the rolling deck.
             const height=end ? gap*(1-smooth((u-.5)/.5)) : gap;
             shift.addScaledVector(normal.copy(up).applyQuaternion(board),height);
+          } else if (turning) {
+            // Track the moving grip horizontally before seating the
+            // sole. The vertical gap closes with nonzero speed at touch;
+            // fading it out with alignment made the shoes wait on deck.
+            const v=Math.min(1,(meet-time)/129);
+            shift.y+=.193*v*(1+v-v*v);
           } else {
             shift.y+=gap*(1-align);
           }
           out.position.lerp(shift,align);
           // A free foot aims at the interception pose, not the current
           // roll angle of the still-flipping deck underneath it.
-          if (!flip) out.quaternion.slerp(rotation.multiplyQuaternions(board,grip.quaternion),align);
+          if (!flip) {
+            const orient=turning ? smooth(1-(meet-time)/136) : align;
+            out.quaternion.slerp(rotation.multiplyQuaternions(board,grip.quaternion),orient);
+          }
         }
         if (flick) {
           // On a high jump the toe/heel drives down relative to the
@@ -330,7 +354,7 @@ export function footMotion(model) {
         }
         // Keep the other shoe clear while the first one arrests the
         // rotation. Both ends of this tuck follow solved contact times.
-        if (model.catchTime!==null && meet>model.catchTime && time>model.catchTime-80) {
+        if (flip && model.catchTime!==null && meet>model.catchTime && time>model.catchTime-80) {
           out.position.y+=.044*smooth((time-model.catchTime+80)/56)*smooth((meet-time)/40);
         }
         if (rails.length && u>.50) {

@@ -1,9 +1,10 @@
+import { shoveInputs } from './shove-loads.js';
+
 // Open-loop inputs fitted for rotation, catch and rider support, not measured
 // loads. For each group: normal, switch, fakie, nollie. Groups: regular smooth,
 // regular rough, goofy rough, goofy smooth. First column: signed impulse along
 // travel during the snap (N·s); negative means pulling the deck back.
 const popPeak=[765,650,760,650,790,650,790,630]; // N
-const shovePeak=[930,790,905,775,970,855,860,815];
 
 // Remaining columns: guide down (N·s), across (mm), lateral (N·s).
 const classic=[
@@ -85,55 +86,12 @@ const heel=[
   [2.95113,2.411189,87.163534,0.215245,2.098169,0.439353],
 ];
 
-// Guide down, pressure across (mm), opposing rear and guide impulses.
-const frontside=[
-  [0.023689,2.360716,8.486782,1.625961,1.618367],
-  [-0.079208,2.354971,1.452191,1.595327,1.602829],
-  [3.512265,2.976519,6.236879,1.681427,1.655602],
-  [3.542625,3.013484,-0.221481,1.653855,1.629718],
-  [0.604029,2.66589,11.786206,1.456354,1.548307],
-  [0.877243,2.537599,6.501679,1.458106,1.53032],
-  [4.524997,2.87277,7.780829,1.57094,1.647783],
-  [4.749522,3.426483,-0.053705,1.669091,1.549686],
-  [0.603923,2.658211,8.058258,1.49556,1.421002],
-  [0.871082,2.543939,0.475003,1.510027,1.450375],
-  [4.537493,2.895507,7.138632,1.618995,1.48162],
-  [4.739259,3.415792,-0.564649,1.628973,1.708989],
-  [0.025453,2.357345,9.226754,1.61307,1.63271],
-  [-0.079815,2.356217,1.355778,1.598214,1.598303],
-  [3.510423,2.971313,6.329056,1.680268,1.653376],
-  [3.553527,3.042358,-0.280339,1.656509,1.639759],
-];
-const backside=[
-  [0.023696,2.361525,-9.197512,1.614269,1.633889],
-  [-0.079766,2.356091,-1.359014,1.598063,1.598141],
-  [3.513548,2.979689,-6.305162,1.682672,1.655962],
-  [3.553631,3.04212,0.282357,1.655934,1.639182],
-  [0.601632,2.664519,-8.006241,1.497765,1.423178],
-  [0.8722,2.541234,-0.489734,1.509315,1.449674],
-  [4.537498,2.89554,-7.13796,1.618964,1.481591],
-  [4.738329,3.413541,0.567619,1.628689,1.708674],
-  [0.604674,2.664105,-11.800682,1.45574,1.547695],
-  [0.877262,2.537564,-6.501604,1.458106,1.53032],
-  [4.52415,2.870076,-7.793301,1.570325,1.647127],
-  [4.749591,3.426634,0.05283,1.669141,1.549741],
-  [0.023741,2.360688,-8.486779,1.625887,1.618297],
-  [-0.079573,2.356327,-1.415907,1.597404,1.604493],
-  [3.510148,2.970756,-6.257265,1.680462,1.654521],
-  [3.542544,3.013263,0.221983,1.653822,1.629681],
-];
-
 export function inputs(trick,mode,surface,hand,boned) {
   if (!trick) return {travel:surface ? .8 : .15};
+  if (trick>=4) return shoveInputs(trick,mode,surface,hand,false);
   const row=4*surface+mode;
   const fit=hand>0 ? row : (surface ? 8 : 12)+mode;
   const end=mode%2 ? 1 : -1;
-  if (trick>=4) {
-    const [travel,guide,mm,scoop,counter]=(trick===4 ? frontside : backside)[fit];
-    const sign=(trick===4 ? 1 : -1)*(mode===1 ? -1 : 1)*hand*end;
-    return {travel,snapForce:shovePeak[row],guide,edge:mm/1000,forward:.45,
-      side:sign*counter,scoop:-sign*scoop,rear:1.8,front:4.9};
-  }
   const snapForce=popPeak[row];
   if (trick===1 && boned) {
     const [travel,guide,mm,side,rear,rearSide,frontSide,rearMM,front,frontMM]=bone[fit];

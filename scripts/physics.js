@@ -57,6 +57,7 @@ function checkCatch(m,id) {
   const time=Math.floor((m.catchTime+join)/2), f=m.at(time);
   assert.ok(f[first]>0 && !f[other] && f.gap>0,`${id}: ${first} must arrest rotation alone`);
   if (!flip) {
+    checkShoveApproach(m,id);
     assert.ok(f[first+'Twist']*f.ly<0 && Math.abs(f.ly)<Math.abs(m.at(m.catchTime-1).ly),
       `${id}: front foot must check yaw, not just press down`);
   }
@@ -77,6 +78,33 @@ function checkCatch(m,id) {
     if (Math.abs(point.z)<=halfWidth(point.x)) {
       assert.ok(point.y>.006+profile(point.x,point.z),`${id}: second shoe already touching at ${time}`);
     }
+  }
+}
+function checkShoveApproach(m,id) {
+  const entry=m.at(m.catchTime);
+  assert.ok(Math.abs(entry.yaw)*deg>160 && Math.abs(entry.yaw)<Math.PI && entry.vy<0,
+    `${id}: catch the descending board late in the half-turn`);
+  const shoes=m.feet.map(()=>({position:new Vector3(),quaternion:new Quaternion()}));
+  const q=new Quaternion(), point=new Vector3();
+  for (const [i,grip] of m.landing.feet.entries()) {
+    let previous=Infinity, firstZ, firstGrip;
+    for (let t=grip.plant-30;t<=grip.plant;t++) {
+      const f=m.at(t);
+      m.moveFeet(shoes,f,t);
+      q.set(f.qx,f.qy,f.qz,f.qw);
+      point.set(grip.x,.006+profile(grip.x,grip.z),grip.z).applyQuaternion(q);
+      const shoe=shoes[i].position;
+      const clearance=shoe.y-f.y-point.y;
+      assert.ok(clearance<previous-.0005,`${id}: shoe ${i} waiting above grip at ${t}`);
+      previous=clearance;
+      if (t===grip.plant-30) {
+        firstZ=shoe.z;
+        firstGrip=point.z;
+      }
+      if (t<grip.plant) near(f[grip.side],0);
+    }
+    assert.ok(Math.abs(shoes[i].position.z-firstZ)>.01,`${id}: shoe ${i} parked before catch`);
+    near(shoes[i].position.z-firstZ,point.z-firstGrip,.002);
   }
 }
 const deg = 180/Math.PI;
@@ -742,7 +770,19 @@ for (const trick of [4,5]) {
   off.spinScale=1;
   off.guideScale=0;
   const single=simulate(trick,0,0,off);
-  assert.ok(Math.abs(single.at(single.strike+100).z-single.centerZ)>.04,'removing the guide must expose sideways drift');
+  // Losing the entire guide lets the wood re-strike before 100 ms.
+  // Check the unopposed motion before that impact, not past the miss.
+  assert.ok(!single.landing && single.catchTime===null);
+  const beforeImpact=single.at(single.land-1);
+  assert.ok(Math.abs(beforeImpact.vz)>.4 && Math.abs(beforeImpact.z-single.centerZ)>.005,
+    'the lone scoop must push the deck sideways');
+  // Remove just the counterpush to isolate its contribution to drift.
+  const paired=simulate(trick,0,0);
+  const pulses=paired.pulses.map(p=>p.strike && !paired.feet[p.foot].pop ?
+    {...p,force:[p.force[0],p.force[1],0]} : p);
+  const drifting=solve({...paired,pulses});
+  assert.ok(Math.abs(drifting.at(drifting.strike+100).z-paired.centerZ)>.04,
+    'removing the guide counterpush must expose sideways drift');
 }
 for (const stance of stances.keys()) for (const mode of modes.keys()) for (const surface of surfaces.keys()) {
   const classic=preset(1,mode,stance);
