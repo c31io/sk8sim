@@ -100,6 +100,10 @@ typedef struct {
     V position; Q q; V velocity, momentum;
     double left,right,gap,contact,normalImpulse;
     V airForce,airTorque;
+    // World-space application points relative to deck center, plus horizontal
+    // forces in N. The existing left/right channels are positive downward.
+    V leftPoint,rightPoint;
+    double leftX,leftZ,rightX,rightZ;
 } Frame;
 static Pulse pulses[16];
 static Initial initial;
@@ -110,7 +114,7 @@ EXPORT(samples) Frame *samples(void) { return frames; }
 
 // Projected Gauss-Seidel, unilateral normal impulse and separate lateral scrub
 // and rolling resistance bounds. Alternate traversal to avoid axle-order bias.
-typedef struct { double vx,vz,limit; V point; } Grip;
+typedef struct { double vx,vz,limit,impulse; V point; } Grip;
 static Grip grip;
 typedef struct { V point; double load; Constraint x,z; } Shoe;
 
@@ -188,6 +192,7 @@ static double contacts(Body *b,Axes a,double *closest,int *index,Grip *grip,Shoe
         solve(b,a,&c->along,0,-along,along);
       }
     }
+    grip->impulse=traction.value;
     double sum=0;
     for (int j=0;j<n;j++) sum+=list[j].normal.value;
     return sum;
@@ -251,7 +256,7 @@ EXPORT(simulate) double simulate(int count,int end,int resume) {
         Axes a=axes(b.q);
         V position=add(b.p,mul(a.y,deck));
         double left=0,right=0;
-        V pressure={0};
+        V pressure={0}, push[2]={0};
         Shoe shoes[2]={0};
         b.v.y-=initial.gravity*dt;
         V airForce={0},airTorque={0};
@@ -265,11 +270,11 @@ EXPORT(simulate) double simulate(int count,int end,int resume) {
             V force=mul(p.force,factor);
             V r=rotate(a,p.point);
             impulse(&b,r,mul(force,dt));
-            if (resume) {
-                Shoe *shoe=&shoes[p.foot==0 ? 0 : 1];
-                shoe->point=r;
-                shoe->load-=force.y;
-            } else {
+            int side=p.foot==0 ? 0 : 1;
+            shoes[side].point=r;
+            shoes[side].load-=force.y;
+            push[side]=add(push[side],force);
+            if (!resume) {
                 pressure=add(pressure,mul(r,-force.y));
                 if (initial.riderMass>0) grip.vz-=force.z*dt/initial.riderMass;
             }
@@ -282,7 +287,20 @@ EXPORT(simulate) double simulate(int count,int end,int resume) {
         double normal=contacts(&b,a,&gap,&index,&grip,resume ? shoes : 0);
         if (strike<0 && index>=4 && gap<=.00001 && normal>0) strike=ms;
         if (step%2==0) {
-            frames[step/2]=(Frame){position,b.q,b.v,b.L,left,right,gap,index,normal,airForce,airTorque};
+            for (int i=0;i<2;i++) {
+                if (resume) {
+                    push[i].x+=shoes[i].x.value/dt;
+                    push[i].z+=shoes[i].z.value/dt;
+                } else if (grip.limit>0) {
+                    // Split the single preload traction impulse by pressure,
+                    // preserving its net force and moment at the shared center.
+                    push[i].x+=grip.impulse/dt*shoes[i].load/(left+right);
+                }
+            }
+            V offset=mul(a.y,deck);
+            frames[step/2]=(Frame){position,b.q,b.v,b.L,left,right,gap,index,normal,airForce,airTorque,
+                sub(shoes[0].point,offset),sub(shoes[1].point,offset),
+                push[0].x,push[0].z,push[1].x,push[1].z};
         }
         drift(&b,a);
     }

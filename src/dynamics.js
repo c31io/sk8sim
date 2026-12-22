@@ -1,7 +1,9 @@
 import { panels } from './geometry.js';
 
 const fields = ['x','y','z','qx','qy','qz','qw','vx','vy','vz','lx','ly','lz',
-  'left','right','gap','contact','normalImpulse','airX','airY','airZ','torqueX','torqueY','torqueZ'];
+  'left','right','gap','contact','normalImpulse','airX','airY','airZ','torqueX','torqueY','torqueZ',
+  'leftPointX','leftPointY','leftPointZ','rightPointX','rightPointY','rightPointZ',
+  'leftForceX','leftForceZ','rightForceX','rightForceZ'];
 
 // Views expire on the next run. Units: m, s, kg, N; timeline in milliseconds.
 export async function dynamics(bytes) {

@@ -1,13 +1,13 @@
 import '@fontsource-variable/inter';
 import './style.css';
 import { createIcons, UserRound, Info, Footprints, Maximize, Orbit, Play, Pause, RotateCcw,
-  ChevronDown, SlidersHorizontal, Activity, ListOrdered, X, Box } from 'lucide';
+  ArrowDownToLine, ChevronDown, SlidersHorizontal, Activity, ListOrdered, X, Box } from 'lucide';
 import { loadModel, preset, tricks, stances, surfaces } from './model.js';
 import { createView } from './view.js';
 
 const $ = selector => document.querySelector(selector);
 const icons = {UserRound, Info, Footprints, Maximize, Orbit, Play, Pause, RotateCcw,
-  ChevronDown, SlidersHorizontal, Activity, ListOrdered, X, Box};
+  ArrowDownToLine, ChevronDown, SlidersHorizontal, Activity, ListOrdered, X, Box};
 const colors = ['#6b4af3','#f57632'];
 const descriptions = ['Jump clear while the board keeps rolling', 'Pop and level the board in the air',
   '360° flip toward the heel side', '360° flip toward the toe side',
@@ -79,12 +79,12 @@ function breakdown(m, seek) {
   const guide = m.feet.find(f=>!f.pop);
   const phases = [[0,'Load',`Peak pressure at ${m.feet[0].time} ms. ${Math.round(m.settings.share*100)}% left, ${Math.round((1-m.settings.share)*100)}% right.`]];
   if (pop) {
-    phases.push([m.snap,'Pop',`${pop.side} foot · ${Math.round(pop.snap)} N peak over 40 ms on the ${m.end>0?'nose':'tail'}.`]);
+    phases.push([m.snap,'Pop',`${pop.side} foot · ${Math.round(pop.snap)} N peak over 40 ms on the ${m.end>0?'nose':'tail'}.`,m.snap+20]);
     if (m.strike >= 0) {
       const pulse = m.pulses.at(-1);
       const lateral = pulse.force[2]*m.settings.hand;
       const impulse = (-pulse.force[1]*.024*2/Math.PI).toFixed(2);
-      phases.push([Math.round(m.strike),'Strike',`${guide.side} foot · ${impulse} N·s down${Math.abs(lateral)>1?`, ${Math.round(Math.abs(lateral))} N peak ${lateral>0?'toe':'heel'} side`:''}.`]);
+      phases.push([Math.round(m.strike),'Strike',`${guide.side} foot · ${impulse} N·s down${Math.abs(lateral)>1?`, ${Math.round(Math.abs(lateral))} N peak ${lateral>0?'toe':'heel'} side`:''}.`,Math.round(m.strike+pulse.width/2)]);
     } else phases.push([m.snap+40,'Release','No wood strike. No guide impulse applied.']);
   } else {
     phases.push([m.release, 'Lift off', 'Release both feet together. The wheels stay on the ground.']);
@@ -103,7 +103,11 @@ function breakdown(m, seek) {
   const metrics = [['First contact',label],['Roll',angle(m.roll)],['Pitch',angle(m.pitch)],['Yaw',angle(m.yaw)],['Peak deck center',`${Math.round(m.height*100)} cm`],['Peak air force',`${m.airPeak.toFixed(2)} N`]];
   $('#response').innerHTML = metrics.map(([name,value])=>`<div>${name}<strong>${value}</strong></div>`).join('');
   $('#sequence').innerHTML = phases.map(([t,label,detail]) => `<button><span>${label}</span><time>${t} ms</time><p>${detail}</p></button>`).join('');
-  Array.from($('#sequence').children).forEach((b,i) => { b.onclick = () => seek(phases[i][0]); });
+  Array.from($('#sequence').children).forEach((b,i) => {
+    const [start,,,peak] = phases[i];
+    if (peak !== undefined) b.title = `Inspect peak push at ${peak} ms`;
+    b.onclick = () => seek(peak ?? start);
+  });
   $('#marks').innerHTML = phases.filter(([t])=>t>0 && t<m.finish).map(([t]) => `<b style="left:${100*t/m.finish}%"></b>`).join('');
   const last = m.at(m.land);
   $('#run-info').textContent = `${tricks[m.trick]} · ${stances[m.stance]} · ${surfaces[m.surface]}. ${m.direction === 1 ? 'Nose' : 'Tail'} first, ${Math.abs(last.x).toFixed(2)} m along track, ${Math.hypot(last.vx,last.vz).toFixed(2)} m/s horizontal speed at ${m.land} ms. Preparatory impulse above baseline: ${m.jumpImpulse.toFixed(1)} N·s.`;
@@ -239,11 +243,13 @@ async function init() {
   };
   $('#reset').onclick = () => skip(0);
   slider.oninput = () => skip(Number(slider.value));
-  $('#feet').onclick = e => {
-    const value = e.currentTarget.getAttribute('aria-pressed') !== 'true';
-    e.currentTarget.setAttribute('aria-pressed',value);
-    view.showFeet(value);
-  };
+  for (const [id,show] of [['#feet',view.showFeet],['#vectors',view.showPushes]]) {
+    $(id).onclick = e => {
+      const value = e.currentTarget.getAttribute('aria-pressed') !== 'true';
+      e.currentTarget.setAttribute('aria-pressed',value);
+      show(value);
+    };
+  }
   $('#expand').onclick = () => document.fullscreenElement ? document.exitFullscreen() : $('.player').requestFullscreen();
   controls();
   setup();

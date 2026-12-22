@@ -28,6 +28,14 @@ for (const sign of [-1,1]) {
   const f=solve({...free,gravity:0,pulses:[pulse]}).at(200);
   near(f.vy,-.1); near(f.lz,-sign*.045); near(f.lx,0);
 }
+// Rotate the application point with the deck, not the world-space push.
+const half=Math.SQRT1_2;
+const applied=solve({...free,gravity:0,orientation:[0,half,0,half],pulses:[
+  {foot:1,point:[.18,.024,.03],force:[-20,-300,80],start:0,width:10,flat:true},
+]}).at(0);
+near(applied.rightPointX,.03); near(applied.rightPointY,.006); near(applied.rightPointZ,-.18);
+near(applied.rightForceX,-20); near(applied.right,300); near(applied.rightForceZ,80);
+near(applied.leftForceX,0); near(applied.left,0); near(applied.leftForceZ,0);
 const flow = {...free,density:1.225,gravity:0};
 assert.ok(solve(flow).at(250).vx<3, 'still air should oppose travel');
 assert.ok(solve({...flow,wind:[6,0,0]}).at(250).vx>3, 'following wind should accelerate');
@@ -73,6 +81,19 @@ for (const [trick,name] of tricks.entries()) for (const [stance,label] of stance
     assert.ok((exit.x-f.x)*m.direction>1 && exit.vx*m.direction>0,`${id}: no forward roll-away (${exit.x-f.x} m, ${exit.vx} m/s)`);
     assert.ok(exit.contact<4 && Math.abs(exit.gap)<.004 && 1-2*(exit.qx**2+exit.qz**2)>.98,`${id}: unstable roll-away (${exit.gap} m gap)`);
     near(exit.left+exit.right,65*9.81);
+    if (trick) {
+      const pop=m.at(m.snap+20), guide=m.at(Math.round(m.strike+12));
+      const side=m.end===1?'left':'right', other=side==='left'?'right':'left';
+      assert.ok(pop[side]>0 && pop[other]===0 && guide[side]===0 && guide[other]>0,id);
+      near(pop[`${side}ForceZ`]/pop[side],m.pulses[4].force[2]/-m.pulses[4].force[1]);
+      near(guide[`${other}ForceZ`]/guide[other],m.pulses[5].force[2]/-m.pulses[5].force[1]);
+    }
+    const clear=m.at(m.land-10);
+    for (const side of ['left','right']) {
+      near(Math.hypot(clear[side],clear[`${side}ForceX`],clear[`${side}ForceZ`]),0);
+      const impactFrame=m.at(m.land+80);
+      assert.ok(Math.hypot(impactFrame[`${side}ForceX`],impactFrame[`${side}ForceZ`])<=.8*impactFrame[side]+1e-6,`${id}: shoe friction`);
+    }
     for (const [i,foot] of landing.feet.entries()) {
       const sign=(i?-1:1)*(trick>=4?-1:1);
       assert.equal(Math.sign(foot.x),sign,`${id}: foot must stay on rider's side after yaw`);

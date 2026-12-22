@@ -32,6 +32,13 @@ header { background:white; border-bottom:1px solid var(--line); }
 .stage { flex:1; min-height:390px; position:relative; isolation:isolate; background:radial-gradient(ellipse at 53% 45%,#f4f6ff 0%,#e9edf7 79%,#e6eaf4 100%); }
 canvas { width:100%; height:100%; position:absolute; inset:0; cursor:grab; touch-action:none; }
 canvas:active { cursor:grabbing; }
+#pushes { position:absolute; inset:0; width:100%; height:100%; pointer-events:none; }
+#pushes>g { color:#6544ed; fill:currentColor; stroke:white; stroke-width:2; stroke-linejoin:round; filter:drop-shadow(0 1px 2px #18153440); }
+#pushes>g+g { color:#ef6b23; }
+#pushes .axial path { stroke-width:2.5; stroke-linecap:round; }
+#pushes .axial circle:last-child { fill:white; stroke:none; }
+#pushes .magnitude rect { fill:white; stroke:currentColor; stroke-width:1.5; }
+#pushes text { fill:#202138; stroke:none; font-size:12px; font-weight:680; font-variant-numeric:tabular-nums; text-anchor:middle; }
 .title { position:absolute; top:28px; left:30px; pointer-events:none; }
 h1 { font-size:clamp(30px,2.5vw,38px); line-height:1.15; letter-spacing:-1.5px; font-weight:720; }
 p, .drag, .time, footer, .estimate>span, .legend { color:var(--muted); font-size:13px; line-height:1.55; }
@@ -157,6 +164,7 @@ dialog p { font-size:14px; margin-top:12px; }
   .stage { min-height:350px; }
   .title { top:17px; left:16px; }
   h1 { font-size:23px; letter-spacing:-.8px; }
+  .title { max-width:calc(100% - 146px); }
   .title p { font-size:12px; max-width:205px; }
   .tools { right:13px; top:14px; gap:5px; }
   .tools button { width:33px; height:33px; }

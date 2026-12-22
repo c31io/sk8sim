@@ -1,5 +1,6 @@
 import * as T from 'three/webgpu';
 import { makeBoard, texture } from './board.js';
+import { pushOverlay } from './pushes.js';
 
 function grid(ctx, w) {
   ctx.strokeStyle = '#838da84f';
@@ -29,6 +30,8 @@ export async function createView(canvas, selectCamera) {
   const scene = new T.Scene();
   const camera = new T.OrthographicCamera(-1,1,1,-1,.01,10);
   const { board, soles, place } = makeBoard();
+  const pushes = document.querySelector('#pushes');
+  const drawPushes = pushOverlay(pushes);
   const sun = new T.DirectionalLight(0xfff7ed, 2.1);
   sun.position.set(-2,4,3);
   const edge = new T.DirectionalLight(0xeaeaff, 1.5);
@@ -89,6 +92,7 @@ export async function createView(canvas, selectCamera) {
       sole.material.opacity = landed ? .93 : .93 * T.MathUtils.clamp((off-time)/26,0,1);
     });
     renderer.render(scene,camera);
+    drawPushes(camera,width,height,frame);
     canvas.dataset.backend = 'webgpu';
   }
   function setView(name) {
@@ -122,6 +126,7 @@ export async function createView(canvas, selectCamera) {
       current = result;
     },
     showFeet(value) { feet = value; draw(); },
+    showPushes(value) { pushes.toggleAttribute('hidden',!value); draw(); },
     seek(ms) { time = ms; draw(); },
   };
 }
