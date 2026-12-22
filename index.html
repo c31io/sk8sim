@@ -49,12 +49,13 @@
           <div class="group" id="panes" role="group" aria-label="Analysis panel"></div>
           <div id="loads">
             <h2><i data-lucide="activity"></i>Foot forces <small>Modeled</small></h2>
-            <p>Peak push-down during preload</p>
+            <p id="load-label"></p>
             <div id="estimates"></div>
             <div id="chart"></div>
-            <div class="legend">Downward force (N) <span>Time (ms)</span></div>
+            <div class="legend">Downward force (N) <span id="chart-time"></span></div>
           </div>
           <div id="placement" hidden>
+            <div class="group" id="poses" role="group" aria-label="Foot placement phase"></div>
             <p>Dots mark ball pressure. Measure from deck center, then toward toes (+) or heels (−).</p>
             <label class="check"><input type="checkbox" id="goofy"> Goofy rider · right foot forward</label>
             <div id="positions"></div>
@@ -83,6 +84,9 @@
     <h3>Forces and rotation</h3>
     <p>These are example inputs, not measurements. A 280 ms preload estimates the impulse for a jump of 15% of rider height. A 40 ms pop and a 24 ms guide or flick following a wood strike are prescribed contact loads. Their amplitudes were fitted for the reference setups. Changing placement, force or wind does not retune them. The solver does not model shoe slip, body motion or the catch.</p>
     <p>The 2.25 kg board starts at 3.6 m/s. The solver integrates linear and angular momentum at 2 kHz. Wheel and wood contacts apply impact, friction and rolling resistance against the local slope. The deck and trucks are one rigid body. The wheels are rounded contact points, not independent spinning bodies. Roughness is a fixed corrugated surface. The grid is a distance reference.</p>
+    <h3>Landing and roll-away</h3>
+    <p>For a wheels-down return within 20° of upright and 30° of the travel axis, both feet load the deck at first contact. For a hippie jump they return at the estimated end of the jump. The default landing dots sit over the trucks, 25 mm toward the toes. Edit them separately in Foot setup → Landing. After a half-turn, the opposite end is under each foot.</p>
+    <p>The rider’s return impulse is estimated from jump time and split equally over 160 ms, followed by steady body weight. Shoe friction acts at each dot. The board keeps its momentum and orientation; the solver continues for 900 ms after contact. This assumes the rider reaches the board, not a simulated catch or balance correction.</p>
     <h3>Air</h3>
     <p>64 deck panels see the local flow from translation, spin and wind. Normal pressure, skin drag and truck drag apply both force and torque. Estimated coefficients: 1.17 normal, 0.012 tangential and 0.0038 m² effective drag area per axle. This is a quasi-steady approximation, not a wind-tunnel measurement. Positive wind blows with travel or toward the toes.</p>
     <h3>Current run</h3><p id="run-info"></p>

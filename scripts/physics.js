@@ -67,27 +67,54 @@ for (const [trick,name] of tricks.entries()) for (const [stance,label] of stance
       assert.ok(foot.peak>0 && foot.time>0 && foot.time<m.snap,id);
       assert.ok(Math.abs(foot.z)<halfWidth(foot.x),`${id}: off-deck contact`);
     }
-    let impulse=0;
+    const landing=m.landing;
+    assert.ok(landing && m.land<landing.rolling && landing.rolling<m.finish,`${id}: missing roll-away`);
+    const exit=m.at(m.finish);
+    assert.ok((exit.x-f.x)*m.direction>1 && exit.vx*m.direction>0,`${id}: no forward roll-away (${exit.x-f.x} m, ${exit.vx} m/s)`);
+    assert.ok(exit.contact<4 && Math.abs(exit.gap)<.004 && 1-2*(exit.qx**2+exit.qz**2)>.98,`${id}: unstable roll-away (${exit.gap} m gap)`);
+    near(exit.left+exit.right,65*9.81);
+    for (const [i,foot] of landing.feet.entries()) {
+      const sign=(i?-1:1)*(trick>=4?-1:1);
+      assert.equal(Math.sign(foot.x),sign,`${id}: foot must stay on rider's side after yaw`);
+      assert.ok(Math.abs(foot.z)<halfWidth(foot.x) && Math.abs(Math.abs(foot.x)-.18)<.025,`${id}: not over bolts`);
+      assert.ok(m.at(foot.time)[foot.side]>exit[foot.side],`${id}: no impact load`);
+    }
+    let impulse=0,impact=0;
     const sample={};
-    for (let t=0;t<=m.land;t++) {
+    for (let t=0;t<=m.finish;t++) {
       m.at(t,sample);
       assert.ok(Object.values(sample).every(Number.isFinite),`${id}: nonfinite at ${t}`);
       if (t<m.snap) impulse+=(sample.left+sample.right-65*9.81)*.001;
+      if (t>m.land && t<=landing.rolling) impact+=(sample.left+sample.right-65*9.81)*.001;
       near(Math.hypot(sample.qx,sample.qy,sample.qz,sample.qw),1);
     }
     near(impulse,m.jumpImpulse,.01);
+    near(impact,65*9.81*(m.land-m.snap)/2000,.05);
     count++;
   }
 }
 assert.equal(count,48);
 assert.deepEqual(failures,[]);
-console.log(`${count}/48 reference landings wheels-down. Worst rotation error: ${worst.toFixed(2)}°.`);
+console.log(`${count}/48 reference landings and loaded roll-aways. Worst rotation error: ${worst.toFixed(2)}°.`);
 
 const custom=preset(2,0);
 custom.spinScale=0;
 assert.ok(Math.abs(simulate(2,0,0,custom).roll)<Math.PI, 'no automatic flip without a flick');
 custom.popScale=0;
-assert.equal(simulate(2,0,0,custom).airborne,false,'no launch from a missing pop');
+const missed=simulate(2,0,0,custom);
+assert.equal(missed.airborne,false,'no launch from a missing pop');
+assert.equal(missed.landing,null,'a missed pop must not invent a catch');
+assert.equal(missed.finish,missed.land);
+const goofy=preset(4,0,true);
+const normal=simulate(4,0,0,goofy);
+assert.ok(normal.landing.feet[0].x>0 && normal.landing.feet[1].x<0,'goofy shove swaps deck ends');
+const touchdown=normal.at(normal.land);
+const settled=normal.at(normal.finish);
+goofy.landing[0].x=.125;
+goofy.landing[0].z=-.045;
+const relocated=simulate(4,0,0,goofy);
+assert.deepEqual(relocated.at(relocated.land),touchdown,'landing edits must not change flight');
+assert.ok(Math.abs(relocated.at(relocated.finish).x-settled.x)>1e-5,'landing position must affect physical contact');
 const adjusted=preset(1,0);
 const baseline=simulate(1,0,0,adjusted);
 adjusted.feet[1].x=-.26;

@@ -103,15 +103,40 @@ typedef struct {
 } Frame;
 static Pulse pulses[16];
 static Initial initial;
-static Frame frames[1601];
+static Frame frames[2001];
 EXPORT(inputs) Pulse *inputs(void) { return pulses; }
 EXPORT(state) Initial *state(void) { return &initial; }
 EXPORT(samples) Frame *samples(void) { return frames; }
 
 // Projected Gauss-Seidel, unilateral normal impulse and separate lateral scrub
 // and rolling resistance bounds. Alternate traversal to avoid axle-order bias.
-typedef struct { double vx,limit; V point; } Grip;
-static double contacts(Body *b,Axes a,double *closest,int *index,Grip *grip) {
+typedef struct { double vx,vz,limit; V point; } Grip;
+static Grip grip;
+typedef struct { V point; double load; Constraint x,z; } Shoe;
+
+static Constraint coupled(Axes a,V r,V axis) {
+    Constraint c=constraint(a,r,axis);
+    c.effective=1/(1/c.effective+1/initial.riderMass);
+    return c;
+}
+
+// The returning feet share one rider velocity. Sliding and stopping a spinning
+// deck consume the same friction budget at each foot, not a yaw correction.
+static void gripShoe(Body *b,Axes a,Grip *rider,Shoe *shoe) {
+    Constraint *x=&shoe->x,*z=&shoe->z;
+    double jx=x->value+x->effective*(rider->vx-speed(b,a,x));
+    double jz=z->value+z->effective*(rider->vz-speed(b,a,z));
+    double limit=.8*shoe->load*dt;
+    double norm=sqrt(jx*jx+jz*jz);
+    if (norm>limit) { jx*=limit/norm; jz*=limit/norm; }
+    V change={jx-x->value,0,jz-z->value};
+    impulse(b,shoe->point,change);
+    rider->vx-=change.x/initial.riderMass;
+    rider->vz-=change.z/initial.riderMass;
+    x->value=jx;
+    z->value=jz;
+}
+static double contacts(Body *b,Axes a,double *closest,int *index,Grip *grip,Shoe *shoes) {
     Contact list[COUNT];
     int n=0;
     *closest=10;
@@ -141,8 +166,15 @@ static double contacts(Body *b,Axes a,double *closest,int *index,Grip *grip) {
     // on the rider, bounded by shoe/grip friction under the actual normal load.
     Constraint traction=constraint(a,grip->point,(V){1,0,0});
     if (grip->limit>0) traction.effective=1/(1/traction.effective+1/initial.riderMass);
+    if (shoes) for (int i=0;i<2;i++) {
+        shoes[i].x=coupled(a,shoes[i].point,(V){1,0,0});
+        shoes[i].z=coupled(a,shoes[i].point,(V){0,0,1});
+    }
     for (int k=0;k<10;k++) {
-      if (grip->limit>0) {
+      if (shoes) {
+        gripShoe(b,a,grip,&shoes[k%2]);
+        gripShoe(b,a,grip,&shoes[1-k%2]);
+      } else if (grip->limit>0) {
         double previous=traction.value;
         solve(b,a,&traction,grip->vx,-grip->limit,grip->limit);
         grip->vx-=(traction.value-previous)/initial.riderMass;
@@ -196,18 +228,31 @@ static void air(Body *b,Axes a,V *force,V *torque) {
     b->L=add(b->L,mul(*torque,dt));
 }
 
-// One exported sample per ms. Force pulses end by time, never by orientation.
-EXPORT(simulate) double simulate(int count,int end) {
-    if (count<0 || count>16 || end<0 || end>1600) return -2;
+static void drift(Body *b,Axes a) {
+    b->p=add(b->p,mul(b->v,dt));
+    Q mid=advance(b->q,invI(a,b->L),dt/2);
+    b->q=advance(b->q,invI(axes(mid),b->L),dt);
+}
+
+// A frame stores pose before drift and momenta after the contact solve. Resume
+// there, without applying the touchdown reaction twice or flattening the board.
+EXPORT(simulate) double simulate(int count,int end,int resume) {
+    if (count<0 || count>16 || end<resume || end>2000 || resume<0) return -2;
     Body b={initial.p,initial.v,initial.L,initial.q};
     double strike=-1;
-    Grip grip={.vx=initial.v.x};
-    for (int step=0;step<=end*2;step++) {
+    if (resume) {
+        Frame f=frames[resume];
+        Axes a=axes(f.q);
+        b=(Body){sub(f.position,mul(a.y,deck)),f.velocity,f.momentum,f.q};
+        drift(&b,a);
+    } else grip=(Grip){.vx=initial.v.x,.vz=initial.v.z};
+    for (int step=resume ? resume*2+1 : 0;step<=end*2;step++) {
         double ms=step*.5;
         Axes a=axes(b.q);
         V position=add(b.p,mul(a.y,deck));
         double left=0,right=0;
         V pressure={0};
+        Shoe shoes[2]={0};
         b.v.y-=initial.gravity*dt;
         V airForce={0},airTorque={0};
         air(&b,a,&airForce,&airTorque);
@@ -220,21 +265,26 @@ EXPORT(simulate) double simulate(int count,int end) {
             V force=mul(p.force,factor);
             V r=rotate(a,p.point);
             impulse(&b,r,mul(force,dt));
-            pressure=add(pressure,mul(r,-force.y));
+            if (resume) {
+                Shoe *shoe=&shoes[p.foot==0 ? 0 : 1];
+                shoe->point=r;
+                shoe->load-=force.y;
+            } else {
+                pressure=add(pressure,mul(r,-force.y));
+                if (initial.riderMass>0) grip.vz-=force.z*dt/initial.riderMass;
+            }
             if (p.foot==0) left-=force.y; else right-=force.y;
         }
         double gap;
         int index=0;
         grip.limit=initial.riderMass>0 && ms<initial.gripUntil ? .8*(left+right)*dt : 0;
         if (grip.limit>0) grip.point=mul(pressure,1/(left+right));
-        double normal=contacts(&b,a,&gap,&index,&grip);
+        double normal=contacts(&b,a,&gap,&index,&grip,resume ? shoes : 0);
         if (strike<0 && index>=4 && gap<=.00001 && normal>0) strike=ms;
         if (step%2==0) {
             frames[step/2]=(Frame){position,b.q,b.v,b.L,left,right,gap,index,normal,airForce,airTorque};
         }
-        b.p=add(b.p,mul(b.v,dt));
-        Q mid=advance(b.q,invI(a,b.L),dt/2);
-        b.q=advance(b.q,invI(axes(mid),b.L),dt);
+        drift(&b,a);
     }
     return strike;
 }

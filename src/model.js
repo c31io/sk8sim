@@ -20,7 +20,10 @@ export function preset(trick, stance, goofy = false) {
     const angle = pop ? 5 : [9,16,35,10,12,12][trick];
     return {side:i ? 'right' : 'left', pop, x:sign*x,z:hand*z,angle};
   });
-  return {feet,hand,shoe:.27,share:.5,popScale:1,spinScale:1,guideScale:1,air:true,wind:0,crosswind:0};
+  // Landing inputs are in rider space. A shove can put the other end of the
+  // board under each shoe; convert only after observing the contact pose.
+  const landing = feet.map(({side}) => ({side,x:.18,z:.025,angle:9}));
+  return {feet,landing,hand,shoe:.27,share:.5,popScale:1,spinScale:1,guideScale:1,air:true,wind:0,crosswind:0};
 }
 
 function experiment(trick,stance,surface,settings) {
@@ -86,11 +89,43 @@ function analyze(run,config) {
     inFlight:airborne && f.gap>.00001};
 }
 
+function rideAway(run,result,settings) {
+  const {land,wheels,inFlight}=result;
+  const contact=run.at(land);
+  const up=1-2*(contact.qx**2+contact.qz**2);
+  const nose=1-2*(contact.qy**2+contact.qz**2);
+  // A sideways or edge-first impact is not a rideable landing. Do not snap
+  // orientation to the nearest trick or reattach feet on a failed launch.
+  if (!wheels || inFlight || up<Math.cos(Math.PI/9) || Math.abs(nose)<Math.cos(Math.PI/6)) return null;
+
+  const hand=settings.hand*Math.sign(nose);
+  const absorb=160, duration=900;
+  // Estimate incoming vertical momentum for a jump returning to the same
+  // height. Spread the stopping impulse over both feet, then carry body weight.
+  const impact=weight*(land-snap)/2000;
+  const peak=impact*Math.PI*500/absorb;
+  const pulses=[];
+  const feet=settings.landing.map((foot,i)=>{
+    const x=foot.x*hand*(i ? -1 : 1), z=foot.z*hand;
+    const point=[x,.024+profile(x,z),z];
+    pulses.push({foot:i,point,start:land,width:duration+1,force:[0,-weight/2,0],flat:true},
+      {foot:i,point,start:land,width:absorb,force:[0,-peak/2,0]});
+    return {...foot,x,z,peak:(weight+peak)/2,time:land+absorb/2};
+  });
+  const finish=land+duration;
+  run.integrate(pulses,finish,land);
+  const last=run.at(finish);
+  return {hand,feet,finish,rolling:land+absorb,distance:Math.hypot(last.x-contact.x,last.z-contact.z),
+    speed:Math.hypot(last.vx,last.vz)};
+}
+
 export async function loadModel(bytes) {
   const solve = await dynamics(bytes);
   return (trick,stance,surface,settings=preset(trick,stance)) => {
     const config=experiment(trick,stance,surface,settings);
-    const result=analyze(solve(config),config);
+    const run=solve(config);
+    const result=analyze(run,config);
+    const landing=rideAway(run,result,settings);
     const sample={};
     const feet=settings.feet.map(foot => {
       let peak=0,time=0,snapPeak=0;
@@ -101,6 +136,6 @@ export async function loadModel(bytes) {
       }
       return {...foot,peak,time,snap:snapPeak};
     });
-    return {...result,...config,trick,stance,surface,feet,settings};
+    return {...result,...config,trick,stance,surface,feet,settings,landing,finish:landing?.finish ?? result.land};
   };
 }

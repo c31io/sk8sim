@@ -94,7 +94,7 @@ small { margin-left:auto; font-size:11px; font-weight:550; letter-spacing:0; col
 #chart svg { width:100%; max-height:153px; display:block; font-size:11px; fill:var(--muted); }
 .legend { justify-content:space-between; font-size:11px; }
 .timeline { margin-top:20px; padding:22px 25px; }
-#sequence { display:grid; grid-template-columns:repeat(4,1fr); margin:16px -11px -8px; gap:8px; }
+#sequence { display:grid; grid-auto-flow:column; grid-auto-columns:1fr; margin:16px -11px -8px; gap:8px; }
 #sequence button { display:block; text-align:left; padding:11px 12px; font-size:15px; font-weight:620; }
 #sequence button.active { background:#f5f3ff; color:var(--accent); }
 #sequence time { margin-left:9px; color:var(--muted); font-size:12px; font-weight:500; }
@@ -142,7 +142,7 @@ dialog p { font-size:14px; margin-top:12px; }
   .stage { min-height:clamp(390px,63vw,550px); }
   aside { display:grid; grid-template-columns:1fr 1fr; }
   .forces { border-top:none; border-left:1px solid var(--line); }
-  #sequence { grid-template-columns:1fr 1fr; }
+  #sequence { grid-auto-flow:row; grid-template-columns:1fr 1fr; }
   .subtitle,.divider { display:none; }
 }
 @media (max-width:680px) {

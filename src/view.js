@@ -50,7 +50,7 @@ export async function createView(canvas, selectCamera) {
     spot.position.set(x,.001,z); spot.renderOrder = 2;
     contacts.push(spot);
   }
-  let azimuth, elevation, width, height, current, time, feet = true;
+  let azimuth, elevation, width, height, current, time, placements, feet = true;
   const frame = {};
   function draw() {
     if (!current || !width || !height) return;
@@ -77,10 +77,16 @@ export async function createView(canvas, selectCamera) {
       const lift = airborne + spot.position.x*Math.sin(pitch);
       spot.material.opacity = .61 * Math.max(0,1-Math.max(0,lift)*28);
     });
+    const landed = current.landing && time >= current.land;
+    const pose = landed ? current.landing : current;
+    if (placements !== pose) {
+      place(pose.feet,landed ? pose.hand : current.settings.hand,current.settings.shoe);
+      placements = pose;
+    }
     soles.forEach((sole,i) => {
       const off = current.feet[i].pop ? current.snap + 40 : current.snap;
-      sole.visible = feet && time < off;
-      sole.material.opacity = .93 * Math.min(1,(off-time)/26);
+      sole.visible = feet && (landed || time < off);
+      sole.material.opacity = landed ? .93 : .93 * T.MathUtils.clamp((off-time)/26,0,1);
     });
     renderer.render(scene,camera);
     canvas.dataset.backend = 'webgpu';
@@ -114,7 +120,6 @@ export async function createView(canvas, selectCamera) {
     setup(result) {
       if (current && current.settings.hand !== result.settings.hand) azimuth += Math.PI;
       current = result;
-      place(result);
     },
     showFeet(value) { feet = value; draw(); },
     seek(ms) { time = ms; draw(); },

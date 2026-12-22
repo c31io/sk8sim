@@ -143,7 +143,7 @@ export function makeBoard() {
     mesh.renderOrder = 3;
     return mesh;
   });
-  function place({feet,settings:{hand,shoe}}) {
+  function place(feet,hand,shoe) {
     soles.forEach(({geometry},i) => {
       const { x, z } = feet[i];
       const { position, uv } = geometry.attributes;
