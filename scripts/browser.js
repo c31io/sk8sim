@@ -97,6 +97,22 @@ try {
     assert.match(await joints.innerText(),/Knee flexion.*°/);
     assert.equal(await page.locator('.skeleton .knee:visible').count(),2);
     if (name==='Ollie' || name==='Hippie jump') await stage.screenshot({path:`.playwright/crossing-${kind[0]}.png`});
+    if (name==='Ollie') {
+      await page.fill('#time','650');
+      assert.match(await page.locator('#description').innerText(),/^Bone .* -1\d° nose/);
+      await stage.screenshot({path:'.playwright/high-ollie-side.png'});
+      await page.locator('#sequence').getByText('Bone',{exact:true}).click();
+      const centers=selector=>page.locator(`.skeleton .${selector}`).evaluateAll(nodes=>
+        nodes.map(node=>node.getBoundingClientRect().y));
+      const [front,rear]=await centers('ankle');
+      assert.ok(front>rear+8,'raised rear ankle through the nose dip');
+      await stage.screenshot({path:'.playwright/high-bone-side.png'});
+      await click('Top');
+      const [left,right]=await centers('hip');
+      assert.ok(Math.abs(left-right)>5,'pelvis opens toward the guide foot');
+      await stage.screenshot({path:'.playwright/high-bone-top.png'});
+      await click('Side');
+    }
   }
   await page.click('#feet');
   await page.fill('#time','600');

@@ -539,6 +539,19 @@ function checkBody(m,t) {
   return b;
 }
 
+// Change only the forefoot stagger and then only the toe angle. Neither
+// the board heading nor a memorized regular/goofy pose can pass both.
+function setupHeading(z,angle) {
+  const s=preset(1,0);
+  Object.assign(s.feet[0],{z,angle});
+  const m=simulate(1,0,0,s);
+  const [left,right]=m.moveFeet(joints,m.at(0),0).legs;
+  return Math.atan2(right.hip.z-left.hip.z,left.hip.x-right.hip.x);
+}
+const neutralHeading=setupHeading(0,5);
+assert.ok(setupHeading(.05,5)<neutralHeading-.02 && setupHeading(0,25)>neutralHeading+.1,
+  'pelvis should follow the stance line and the toe bisector');
+
 const highMargins=[];
 for (const [k,name] of [...tricks,'Classic ollie'].entries()) {
   const trick=k===6 ? 1 : k;
@@ -560,17 +573,27 @@ for (const [k,name] of [...tricks,'Classic ollie'].entries()) {
     if (p.boned) {
       const t=Math.round(m.catchTime+24), f=m.at(t);
       const i=m.feet.findIndex(foot=>!foot.pop);
-      checkBody(m,t);
+      const body=checkBody(m,t), lead=body.legs[i], trail=body.legs[1-i];
+      const opening=Math.atan2((trail.hip.z-lead.hip.z)*p.hand,(lead.hip.x-trail.hip.x)*-m.end);
+      assert.ok(opening>15/deg && opening<40/deg,`${id}: open hips toward the extended shoe`);
+      assert.ok(trail.knee.y>trail.hip.y+.04 && (trail.knee.x-trail.ankle.x)*m.end>.07 &&
+        (lead.knee.x-body.center.x)*-m.end>.2,`${id}: fold the rear knee up and keep the guide knee forward`);
+      // Measure the bank relative to the pitched deck, not a horizontal
+      // deck. The leading sole still points forward in world space.
+      const inverse=new Quaternion(f.qx,f.qy,f.qz,f.qw).invert();
       const sole=new Vector3(0,-1,0).applyQuaternion(joints[i].quaternion);
       const front=joints[i].position.clone();
       front.y-=f.y;
-      front.applyQuaternion(new Quaternion(f.qx,f.qy,f.qz,f.qw).invert());
-      assert.ok(m.level<m.catchTime && f.pitch*m.end>4/deg && front.x*-m.end>.30 && sole.x*-m.end>.85,
-        `${id}: extend and turn the sole forward through the nose dip`);
+      front.applyQuaternion(inverse);
+      assert.ok(m.level<m.catchTime && f.pitch*m.end>15/deg && front.x*-m.end>.33 &&
+        sole.x*-m.end>.7 && sole.applyQuaternion(inverse).x*-m.end>.85 &&
+        joints[1-i].position.y-joints[i].position.y>.09,`${id}: kick forward with the tail lifted`);
       const rear=m.feet[1-i].side;
       assert.ok(f[rear]>0 && f[rear+'ForceX']*m.end>0 && m.at(t+24).lz*m.end<0,
         `${id}: pop foot must pull the board back to level`);
       assert.ok(Math.abs(m.at(m.land-3).pitch)<1/deg,id);
+      assert.ok([m.landing.noseTouch,m.landing.tailTouch].every(time=>time>=m.land && time<=m.land+1),
+        `${id}: bring the high kick back to both trucks`);
     }
     if (!trick) {
       assert.ok(o.rod && m.height<.1);

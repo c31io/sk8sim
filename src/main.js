@@ -236,8 +236,15 @@ function breakdown(m, seek) {
         if (m.settings.boned) {
           const [rear]=m.returns;
           const peak=t+rear.width/2;
-          if (m.level!==null && m.level<t) phases.push([m.level,'Level',`${guide.side} foot slides up the kick. The deck passes through level.`]);
-          phases.push([t,'Bone',`${guide.side} sole faces forward. ${relativeOffset(m.at(peak))}.`,peak]);
+          let bone=t;
+          if (m.level!==null && m.level<t) {
+            phases.push([m.level,'Level',`${guide.side} foot slides up the kick. The deck passes through level.`]);
+            // The kick tips the nose down before rear pressure begins.
+            // Leave Level as soon as the displayed pitch is no longer 0°.
+            bone=m.level+1;
+            while (bone<t && m.at(bone).pitch*m.end<Math.PI/360) bone++;
+          }
+          phases.push([bone,'Bone',`${guide.side} sole faces forward. ${relativeOffset(m.at(peak))}.`,peak]);
           if (peak+1<m.land) phases.push([peak+1,'Back drag',`${pop.side} foot pulls back. ${guide.side} foot checks the rotation as the board comes under the skater.`,Math.min(t+rear.width*.75,m.land)]);
         } else if (m.trick>=4) {
           const x=m.returns[0].point[0];

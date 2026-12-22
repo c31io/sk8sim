@@ -132,7 +132,10 @@ function experiment(trick,mode,surface,settings) {
       const rear=settings.landing[pop], front=settings.landing[1-pop];
       airbornePush(returns,pop,commands.delay,48,end*(rear.x+.032),commands.rearZ+hand*(rear.z-.025),
         commands.rear*catchScale,-(commands.pull??1.25)*catchScale,commands.rearSide*catchScale,end*.08);
-      airbornePush(returns,1-pop,commands.delay+46,36,-end*(front.x+.036),commands.frontZ+hand*(front.z-.025),
+      // The high kick needs a longer return arc between the pull
+      // and the guide's check. The impulses, not a pose, set the dip.
+      const check=commands.delay+(settings.high ? 125 : 46);
+      airbornePush(returns,1-pop,check,36,-end*(front.x+.036),commands.frontZ+hand*(front.z-.025),
         commands.front*catchScale,0,commands.frontSide*catchScale,end*.054);
     } else if ((trick===2 || trick===3) && catchScale>0) {
       airbornePush(returns,pop,null,24,end*.18,commands.rearZ,
@@ -342,25 +345,31 @@ function ollieReturn(config,settings,result,pull) {
   const {end,returns:[rear,brake],pulses}=config;
   const guide=pulses.at(-1);
   const braking=result.strike+brake.start;
-  // Static grip takes over after the braking stroke, or earlier if the
-  // wheels hit first. Never shorten the leg swing to meet that deadline.
-  const plant=Math.min(result.land,Math.round(braking+brake.width));
+  // Hold the high kick through the start of the pull. Allow the guide
+  // to finish retracting after the brake before locking both shoes.
+  const guideStart=Math.max(result.level,settings.high ? pull : pull-10);
+  const swing=settings.high ? 198 : 114;
+  const settle=settings.high ? guideStart+swing : braking+brake.width;
+  const plant=Math.min(result.land,Math.round(settle));
   const frame=result.at(plant);
   return settings.landing.map((foot,i)=>{
     const aim=stancePoint(foot,i,settings.hand);
     const back=i===rear.foot;
-    // Stay extended through the level crossing on slower rotations.
-    const start=back ? pull : Math.max(result.level,pull-10);
-    const duration=back ? rear.width : 114;
+    const start=back ? pull : guideStart;
+    const duration=back ? rear.width : swing;
     const x0=back ? rear.point[0]-rear.slide/2 : guide.point[0]+guide.slide/2-end*.031;
     const z0=back ? rear.point[2] : guide.point[2]-settings.hand*.012;
     function at(time,f,out) {
       const u=Math.min(1,Math.max(0,(time-start)/duration));
       const s=u*u*(3-2*u);
-      // During the half-sine brake transfer from following the hips to
-      // sharing the displacement equally between legs and deck.
-      const phase=Math.min(1,Math.max(0,(time-braking)/brake.width));
-      trackHips(out,aim,f,.75+.25*Math.cos(Math.PI*phase));
+      // Share the long reach from the outset, so the guide is still
+      // over its pressure point when it checks the high return.
+      let share=.5;
+      if (!settings.high && time<braking+brake.width) {
+        const phase=Math.max(0,(time-braking)/brake.width);
+        share=.75+.25*Math.cos(Math.PI*phase);
+      }
+      trackHips(out,aim,f,share);
       out.x=x0+(out.x-x0)*s;
       out.z=z0+(out.z-z0)*s;
     }

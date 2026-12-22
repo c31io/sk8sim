@@ -1,6 +1,6 @@
 import { Quaternion, Vector3 } from 'three/webgpu';
 import { halfWidth, profile } from './geometry.js';
-import { outside, toe, heel, rim } from './sole.js';
+import { outside, forefoot, toe, heel, rim } from './sole.js';
 import { bodyFrame, legSolver, momentumSolver } from './legs.js';
 
 const up = new Vector3(0,1,0);
@@ -17,6 +17,7 @@ export function footMotion(model) {
   const {hand,spinScale,shoe} = settings;
   const board = new Quaternion(), rotation = new Quaternion(), normal = new Vector3();
   const flip = trick===2 || trick===3;
+  const highBone=settings.high && !!model.paths;
   const guide = model.pulses.find(p=>p.strike && !model.feet[p.foot].pop);
   const rear = model.pulses.find(p=>p.strike && model.feet[p.foot].pop);
 
@@ -25,7 +26,9 @@ export function footMotion(model) {
     out.position.set(x,profile(x,z)+.008,z).applyQuaternion(board);
     out.position.y+=frame.y;
     // Align the sole with the local slope of the kick and concave.
-    const d=.0005;
+    // A loaded high-ollie shoe spans the kick transition. Use the
+    // slope across its contact patch, not a tangent at a single dot.
+    const d=highBone ? .10*shoe : .0005;
     normal.set(profile(x-d,z)-profile(x+d,z),2*d,profile(x,z-d)-profile(x,z+d)).normalize();
     out.quaternion.copy(board).multiply(rotation.setFromUnitVectors(up,normal));
     out.quaternion.multiply(rotation.setFromAxisAngle(up,heading));
@@ -52,7 +55,8 @@ export function footMotion(model) {
     const scoop = shove ? push.force[2]*push.width*2/(1000*Math.PI) : 0;
     const flick = sliding && flip ? (trick===2 ? -1 : 1)*hand*spinScale : 0;
     const twist = shove ? .10*Math.sign(foot.x)*scoop : end*flick*(trick===2 ? .23 : .54);
-    const edge = trick===2 ? toe : trick===3 ? heel : outside;
+    const bearing=highBone ? forefoot : outside;
+    const edge = trick===2 ? toe : trick===3 ? heel : bearing;
     const tip = new Vector3(sign*edge.x*shoe,0,edge.z*shoe);
     const axis = new Vector3();
     // Move the pressure across the sole as it banks, lifting the ball
@@ -68,11 +72,11 @@ export function footMotion(model) {
     // Roll onto the anatomical outside edge, then around the corner of
     // the sole for a flick. The ball marker rises away from the grip.
     function drag(out,roll,corner) {
-      const a=edge.a*corner;
+      const a=mix(bearing.a,edge.a,corner);
       axis.set(Math.sin(a),0,-sign*Math.cos(a));
       const angle=roll*mix(path ? 1.02 : .86,.53,corner);
       rotation.setFromAxisAngle(axis,angle);
-      bank(out,mix(outside.x,edge.x,corner),mix(outside.z,edge.z,corner),roll);
+      bank(out,mix(bearing.x,edge.x,corner),mix(bearing.z,edge.z,corner),roll);
     }
     const intercept = model.catchTime===null ? null : model.returns.find(p=>p.foot===i);
     const target=landing?.feet[i] ?? intercept?.grip;
@@ -173,6 +177,7 @@ export function footMotion(model) {
       const startX=shift.x, startZ=shift.z;
       const moving={x:0,z:0};
       const dip=model.catchTime+model.returns[0].width/2;
+      const unwind=highBone ? 98 : 50;
       return (out,frame,time)=>{
         if (time<=off) return pushOff(out,frame,time);
         if (time>=path.plant) {
@@ -192,11 +197,11 @@ export function footMotion(model) {
           // extended, unwind in deck axes, not on the rapidly changing
           // kick tangent under the shoe as the rear leg pulls back.
           const unbank=smooth((time-dip)/(path.plant-dip));
-          const roll=mix(-1.02,1.295,reach)*(1-unbank);
-          if (time>dip-50) {
+          const roll=mix(-1.02,highBone ? 1.135 : 1.295,reach)*(1-unbank);
+          if (time>dip-unwind) {
             ankle.copy(out.quaternion);
             out.quaternion.copy(board).multiply(rotation.setFromAxisAngle(up,heading))
-              .slerp(ankle,1-smooth((time-dip+50)/50));
+              .slerp(ankle,1-smooth((time-dip+unwind)/unwind));
           }
           out.quaternion.multiply(rotation.setFromAxisAngle(longitudinal,sign*roll));
         }
@@ -221,7 +226,9 @@ export function footMotion(model) {
         for (const p of rim) {
           shift.set(sign*p.x*shoe,0,p.z*shoe).applyQuaternion(rotation).add(normal);
           if (Math.abs(shift.z)<=halfWidth(shift.x)) {
-            lift=Math.max(lift,.006+profile(shift.x,shift.z)-shift.y);
+            // Retain the planted sole's 2 mm allowance through the
+            // deeper bank, including the ankle correction that follows.
+            lift=Math.max(lift,(highBone ? .008 : .006)+profile(shift.x,shift.z)-shift.y);
           }
         }
         if (locked) plantedLift=lift;

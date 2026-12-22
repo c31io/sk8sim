@@ -54,12 +54,17 @@ export function legSolver({settings,trick,snap,end}) {
   const ankleOffset=new Vector3(0,.075,-.35*shoe);
   const axis=vec(),pole=vec(),tibia=vec(),limited=vec(),delta=vec();
   const arm=vec(),pivotToHip=vec(),target=vec(),inverse=new Quaternion(),turn=new Quaternion();
-  const pivot=vec();
-  function solve(leg,foot,i,anchor,hipX,hipY) {
+  const pivot=vec(), hipAxis=vec(), facing=vec();
+  // The shoe angles are outward from across the board, so the toe
+  // bisector uses their difference. A stagger turns the hip line too.
+  const [left,right]=settings.feet;
+  const stance=(left.angle-right.angle)*rad/2-
+    .4*Math.atan2(hand*(left.z-right.z),Math.abs(left.x-right.x));
+  const highBone=boned && high;
+  function solve(leg,foot,i,anchor,fold) {
     const {position,quaternion:q}=foot;
     const sign=i ? -1 : 1;
-    leg.hip.x+=sign*hipX;
-    leg.hip.y+=sign*hipY;
+    leg.hip.addScaledVector(hipAxis,sign);
     inverse.copy(q).invert();
     axis.subVectors(leg.hip,position).applyQuaternion(inverse).sub(ankleOffset);
     const distance=axis.length();
@@ -70,8 +75,11 @@ export function legSolver({settings,trick,snap,end}) {
     // Blend the foot's bend plane with the pelvis heading, so the knee
     // does not whip around with a rolling, flicking or swivelling shoe.
     const tuck=clamp((.86-leg.hip.y+position.y)/.5,0,1);
-    const splay=sign*hand*(.35*tuck-.16);
-    pole.set(sign*.21,1,.47).addScaledVector(delta.set(splay,0,hand).applyQuaternion(inverse),1.55);
+    // As the tail rises, fold the rear thigh out and let the guide
+    // shin stay upright rather than steering the knee with the bank.
+    const splay=sign*(.35*tuck-.16+(sign*hand===end ? .55 : -.11)*fold);
+    delta.set(facing.x+splay*facing.z,.35*fold,facing.z-splay*facing.x);
+    pole.set(sign*.21,1-.65*fold,.47).addScaledVector(delta.applyQuaternion(inverse),1.55);
     pole.addScaledVector(axis,-pole.dot(axis)).normalize();
     tibia.copy(axis).multiplyScalar(along).addScaledVector(pole,Math.sqrt(shin*shin-along*along)).divideScalar(shin);
     const bend=Math.atan2(tibia.z,tibia.y), bank=Math.asin(clamp(tibia.x,-1,1));
@@ -120,8 +128,18 @@ export function legSolver({settings,trick,snap,end}) {
   return (body,feet,anchors,f,time)=>{
     body.center.set(f.riderX-f.x,f.riderY,f.riderZ-f.z);
     pelvis(body.pelvis,f,hand,(feet[0].position.y+feet[1].position.y)/2);
-    let hipX=hand*halfPelvis, hipY=0;
     const t=time-snap;
+    const l=feet[0].position, r=feet[1].position;
+    // Unwind for the snap. Once the shoes have left their setup,
+    // face the midpoint of their reach relative to the rider, biased
+    // by the line between the balls. Do not follow a spinning deck.
+    const follow=ease((t-64)/135);
+    const ahead=hand*((l.x+r.x)/2-body.center.x);
+    const stagger=Math.atan2(hand*(l.z-r.z),Math.max(2*halfPelvis,hand*(l.x-r.x)));
+    const yaw=stance*(1-ease((t+120)/110))+
+      follow*((highBone ? .88 : .24)*Math.atan(ahead/.32)-.14*stagger);
+    facing.set(hand*Math.sin(yaw),0,hand*Math.cos(yaw));
+    let tilt=0;
     if (end && t>-115 && t<265) {
       const drive=ease((t+115)/105)*(1-ease((t-90)/175));
       const reach=Math.exp(-(((t-66)/39)**2));
@@ -130,16 +148,22 @@ export function legSolver({settings,trick,snap,end}) {
       if (high) {
         // Rotate the rigid pelvis about its center; never lengthen a leg
         // or translate the integrated rider COM to close a reach error.
-        const tilt=-end*hand*.59*Math.exp(-(((t-58)/36)**2));
-        hipX*=Math.cos(tilt);
-        hipY=halfPelvis*Math.sin(tilt);
+        tilt=-end*hand*.59*Math.exp(-(((t-58)/36)**2));
       }
     }
+    const width=halfPelvis*Math.cos(tilt);
+    hipAxis.set(facing.z*width,halfPelvis*Math.sin(tilt),-facing.x*width);
+    // The deep tuck needs both a forward kick and a lifted rear foot.
+    // A low landing squat alone is not a bone.
+    const rear=end*hand>0 ? l : r;
+    const fold=highBone ? follow*ease(-end*hand*ahead/.08)*ease((.79-body.center.y+rear.y)/.20) : 0;
+    body.pelvis.y-=.10*fold;
+    body.pelvis.z+=hand*.03*fold;
     body.upper.copy(body.center);
     for (let i=0;i<2;i++) {
       const l=body.legs[i];
       l.hip.copy(body.pelvis);
-      solve(l,feet[i],i,anchors[i],hipX,hipY);
+      solve(l,feet[i],i,anchors[i],fold);
       // Uniform links. Solve the upper mass position so articulation
       // cannot move the rider COM, including when only one knee tucks.
       body.upper.addScaledVector(l.hip,-thighShare/2).addScaledVector(l.knee,-(thighShare+shinShare)/2)
