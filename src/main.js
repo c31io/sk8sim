@@ -68,52 +68,71 @@ function drawForces(model) {
     peak=Math.max(peak,a+b);
   }
 
-  // Only the plot changes scale. Keep a continuous, invertible interval
-  // for the cursor even through long stretches of zero or steady load.
-  const quiet=[];
+  // Budget plot width in equivalent milliseconds. Keep the transfer,
+  // pop and airborne pushes at full scale, without retiming playback.
+  const compressed=[];
   let span=model.finish;
-  for (let i=3;i<count;i+=3) {
-    const start=values[i-3], end=values[i], duration=end-start;
-    if (duration<=100) continue;
-    const saved=duration-60;
-    quiet.push({start,end,saved});
+  function compress(start,end,width) {
+    const saved=end-start-width;
+    if (saved<=0) return;
+    compressed.push({start,end,saved});
     span-=saved;
+  }
+  compress(0,model.snap,48);
+  for (let i=3;i<count;i+=3) {
+    const start=Math.max(model.snap,values[i-3]), end=Math.min(model.land,values[i]);
+    if (end-start>40) compress(start,end,18);
+  }
+  if (model.landing) {
+    compress(model.land,model.landing.rolling,54);
+    compress(model.landing.rolling,model.finish,16);
   }
   function x(t) {
     let visual=t;
-    for (const {start,end,saved} of quiet) {
+    for (const {start,end,saved} of compressed) {
       if (t<=start) break;
       visual-=saved*Math.min(1,(t-start)/(end-start));
     }
     return 37+285*visual/span;
   }
-  $('#compressed').hidden=!quiet.length;
   const limit=Math.ceil(peak/200)*200;
   const y = n => 111 - n*100/limit;
   let svg = model.end ? `<rect x="${x(model.snap)}" y="6" width="${x(model.snap+model.overlap)-x(model.snap)}" height="105" fill="#e7e1ff"/>` : '';
-  for (const {start,end} of quiet) {
-    const mid=(x(start)+x(end))/2;
-    svg+=`<rect x="${x(start)}" y="6" width="${x(end)-x(start)}" height="105" fill="#eef1f6"/><path d="M${mid-5} 12l4 4-4 4m10-8-4 4 4 4" fill="none" stroke="#858ba2" stroke-width="1.5"/>`;
+  for (const {start,end} of compressed) {
+    svg+=`<rect x="${x(start)}" y="6" width="${x(end)-x(start)}" height="105" fill="#eef1f6"/>`;
   }
+  const label=(t,name)=>`<text x="${x(t)}" y="0" text-anchor="middle">${name}</text>`;
+  svg+=label(model.snap/2,'Jump');
+  if (model.end) svg+=label(model.snap+model.overlap,'Pop');
   if (model.landing) {
-    const at=x(model.land);
-    svg+=`<text x="${at}" y="0" text-anchor="middle">Landing</text><path d="M${at} 5V111" stroke="#858ba2" stroke-dasharray="2 3"/>`;
+    svg+=label((model.land+model.landing.rolling)/2,'Landing');
+    svg+=`<path d="M${x(model.land)} 5V111" stroke="#858ba2" stroke-dasharray="2 3"/>`;
   }
-  if (model.end && (!model.landing || x(model.land)-x(model.snap+model.overlap)>52)) {
-    svg+=`<text x="${x(model.snap+model.overlap/2)}" y="0" text-anchor="middle">Pop</text>`;
+  const flick=model.pulses.at(-1);
+  let annotation='';
+  if ((model.trick===2 || model.trick===3) && model.strike>=0 && flick.force[1]<0) {
+    const t=model.strike+flick.width/2, load=-flick.force[1];
+    svg+=label(t,'Flick');
+    const at=x(t);
+    annotation=`<text x="${at}" y="${y(load)-24}" text-anchor="middle" stroke="white" stroke-width="3" paint-order="stroke">
+      ${Math.round(load)} N<tspan x="${at}" dy="14">${Math.round(t)} ms</tspan></text>`;
   }
   for (let i = 0; i <= 2; i++) {
     const n = limit*i/2;
     svg += `<path d="M37 ${y(n)}H322" stroke="#e2e4ee" stroke-dasharray="${i?'3 3':'none'}"/><text x="29" y="${y(n)+4}" text-anchor="end">${n}</text>`;
   }
-  let lastTick=-Infinity;
-  for (let t=0;t<model.finish;t+=100) {
+  const tick=t=>`<text x="${x(t)}" y="130" text-anchor="middle">${t}</text>`;
+  svg+=tick(0);
+  let lastTick=x(0);
+  const lastEvent=model.landing ? model.land : model.finish;
+  for (let t=model.snap;t<lastEvent;t+=10) {
     const at=x(t);
-    if (at-lastTick<33 || 322-at<36 || quiet.some(q=>t>q.start && t<q.end)) continue;
-    svg+=`<text x="${at}" y="130" text-anchor="middle">${t}</text>`;
+    if (at-lastTick<28 || x(lastEvent)-at<31 || compressed.some(q=>t>q.start && t<q.end)) continue;
+    svg+=tick(t);
     lastTick=at;
   }
-  svg+=`<text x="322" y="130" text-anchor="middle">${model.finish}</text>`;
+  if (model.landing) svg+=tick(model.land);
+  svg+=tick(model.finish);
   const paths=['','',''];
   for (let j=0;j<count;j+=3) {
     const px=x(values[j]).toFixed(2), a=values[j+1], b=values[j+2];
@@ -127,7 +146,7 @@ function drawForces(model) {
       svg+=`<circle cx="${x(time)}" cy="${y(peak)}" r="3.2" fill="${colors[i]}" stroke="white" stroke-width="1.2"/>`;
     });
   }
-  $('#chart').innerHTML = `<svg role="img" aria-label="Foot forces in newtons over elapsed milliseconds" viewBox="0 -13 340 149">${svg}<path id="cursor" d="M0 5V111" stroke="#55546a" stroke-dasharray="3 2"/></svg>`;
+  $('#chart').innerHTML = `<svg role="img" aria-label="Foot forces in newtons over elapsed milliseconds" viewBox="0 -13 340 149">${svg}<path id="cursor" d="M0 5V111" stroke="#55546a" stroke-dasharray="3 2"/>${annotation}</svg>`;
   const cursor = $('#cursor');
   return t => cursor.setAttribute('transform', `translate(${x(t)},0)`);
 }

@@ -56,6 +56,13 @@ try {
   const click = name => page.getByRole('button', {name, exact:true}).click();
   const arrows=page.locator('#pushes .shaft:visible');
   const phase=name=>page.locator('#sequence').getByText(name,{exact:true}).click();
+  const cursor=()=>page.locator('#cursor').evaluate(path=>path.getCTM().e);
+  async function plottedWidth(start,duration) {
+    await page.fill('#time',String(start));
+    const left=await cursor();
+    await page.fill('#time',String(start+duration));
+    return await cursor()-left;
+  }
   const vertical=()=>arrows.evaluateAll(paths=>paths.map(path=>path.getScreenCTM().b));
   const down=await vertical();
   assert.ok(down.length===2 && down.every(y=>y>.95),'3D preload should push down at both feet');
@@ -89,6 +96,15 @@ try {
   await click('Heelflip');
   await phase('Strike');
   await stage.screenshot({path:'.playwright/heel.png'});
+  const flickTime=Number(await page.inputValue('#time'));
+  await page.locator('#loads').screenshot({path:'.playwright/flick-forces.png'});
+  const flickWidth=await plottedWidth(flickTime-10,20);
+  const popWidth=await plottedWidth(280,20);
+  const jumpWidth=await plottedWidth(50,20);
+  await phase('Landing');
+  const landingWidth=await plottedWidth(Number(await page.inputValue('#time')),20);
+  assert.ok(flickWidth>2*landingWidth && popWidth>2*jumpWidth && Math.abs(flickWidth-popWidth)<.1,
+    'pop and flick share a finer time scale than jump and landing');
   await phase('Catch');
   assert.match(await page.locator('#pushes text:visible').textContent(),/^R/);
   await click('Inputs & air');
@@ -100,7 +116,6 @@ try {
   await phase('Jump');
   const drive=await driveLabels();
   assert.ok(drive.length===2 && drive.every(label=>parseInt(label.slice(1))>500));
-  const cursor=()=>page.locator('#cursor').evaluate(path=>path.getCTM().e);
   const peaks=()=>page.locator('#chart circle').evaluateAll(dots=>dots.map(dot=>dot.getCTM().a*dot.cx.baseVal.value+dot.getCTM().e));
   const points=await peaks();
   assert.equal(points.length,4,'show takeoff and landing peaks together');
@@ -129,7 +144,10 @@ try {
   }
   const rollingWidth=await scrub(finish)-await scrub(finish-100);
   const driveWidth=await scrub(150)-await scrub(50);
+  const transferWidth=await scrub(300)-await scrub(280);
+  const absorptionWidth=await scrub(impactTime+100)-impactX;
   assert.ok(rollingWidth>0 && rollingWidth<driveWidth/2,'steady pressure compresses only on the plot');
+  assert.ok(transferWidth>driveWidth && transferWidth>absorptionWidth,'20 ms transfer stays wider than 100 ms of buildup or absorption');
   assert.equal(await scrub(290),transferX,'reverse seek restores the transfer cursor');
   await click('Top');
   await phase('Bone');
@@ -194,7 +212,7 @@ try {
   const clearX=await cursor();
   await phase('Landing');
   const clearWidth=await cursor()-clearX;
-  assert.ok(clearWidth>0 && clearWidth<driveWidth,'compress the unloaded part of the jump');
+  assert.ok(clearWidth>0 && clearWidth<await plottedWidth(280,20),'compress the unloaded part of the jump');
   assert.equal(await page.locator('#handoff').isVisible(),false);
   await click('BS pop shove-it'); await click('Nollie'); await click('Rough');
   assert.match(await page.locator('#run-info').textContent(), /BS pop shove-it · Nollie · Rough/);
