@@ -44,28 +44,10 @@ static void impulse(Body *b,V r,V j) {
 }
 
 typedef struct { V center; double radius; } Probe;
-// Wheel spheres and a rounded contact envelope on both faces of the wood.
-static const Probe probes[]={
-    {{ .18,-.037, .076},.027},{{ .18,-.037,-.076},.027},
-    {{-.18,-.037, .076},.027},{{-.18,-.037,-.076},.027},
-    {{.415,.070,0},.006},{{-.390,.057,0},.006},
-    {{.21,.024,.103},.006},{{.21,.024,-.103},.006},
-    {{-.21,.024,.103},.006},{{-.21,.024,-.103},.006},
-    {{.33,.047,.093},.006},{{.33,.047,-.093},.006},
-    {{-.30,.034,.10},.006},{{-.30,.034,-.10},.006},
-    {{.392,.062,.055},.006},{{.392,.062,-.055},.006},
-    {{-.367,.052,.055},.006},{{-.367,.052,-.055},.006}
-};
+// Filled once by contactHull, alongside the aerodynamic panels.
+static Probe probes[18];
+EXPORT(probes) Probe *contact_probes(void) { return probes; }
 #define COUNT (sizeof(probes)/sizeof(Probe))
-// Wheel-scale surface with analytic normals. World fixed; the tracks encounter
-// different slopes. Amplitude is continuous, not a stance-dependent multiplier.
-static double surface(V p,double amplitude,V *normal) {
-    if (amplitude==0) { *normal=(V){0,1,0}; return 0; }
-    double a=27*p.x+8*p.z, b=43*p.x-11*p.z, c=16*p.x;
-    double dx=27*cos(a)+21.5*cos(b)-4*sin(c), dz=8*cos(a)-5.5*cos(b);
-    *normal=unit((V){-amplitude*dx,1,-amplitude*dz});
-    return amplitude*(sin(a)+.5*sin(b)+.25*cos(c));
-}
 
 // Reduced hanger coordinate: axle roll relative to the deck. The pivot
 // geometry links it to opposite yaw at the two ends. The board carries the
@@ -110,7 +92,7 @@ typedef struct {
 } Pulse;
 typedef struct {
     V p,v,L; Q q;
-    double amplitude, rolling, restitution, gravity;
+    double rolling, restitution, gravity;
     V wind;
     double density;
     double riderMass, gripUntil;
@@ -176,7 +158,9 @@ static Hinge hinge(Axes a,Axle *axle,double end) {
     double inv=1/(initial.inertia+dt*(initial.damping+dt*k*(1+3*u)));
     axle->rate=(initial.inertia*axle->rate-dt*k*q*(1+u))*inv;
     double steer=end*initial.steering, yaw=steer*q, s=sin(yaw), c=cos(yaw);
-    return (Hinge){axle,inv,0,rotate(a,(V){end*.18,-.037,0}),
+    V center=probes[end>0 ? 0 : 2].center;
+    center.z=0;
+    return (Hinge){axle,inv,0,rotate(a,center),
         rotate(a,(V){c,steer,-s}),rotate(a,(V){s*cos(q),-sin(q),c*cos(q)})};
 }
 static void moveTrucks(Trucks *t) {
@@ -190,13 +174,11 @@ static double contacts(Body *b,Axes a,double *closest,int *index,Grip *grip,Shoe
     for (unsigned i=0;i<COUNT;i++) {
         Hinge *truck=i<4 ? &hng[i/2] : 0;
         V r=truck ? add(truck->center,mul(truck->spindle,probes[i].center.z)) : rotate(a,probes[i].center);
-        V p=add(b->p,r), normal;
-        if (p.y > .06 && *closest < p.y-.04) continue;
-        double h=surface(p,initial.amplitude,&normal);
-        double gap=(p.y-h)*normal.y-probes[i].radius;
+        double gap=b->p.y+r.y-probes[i].radius;
         if (gap<*closest) { *closest=gap; *index=i; }
         if (gap>.00001) continue;
-        r=sub(r,mul(normal,probes[i].radius));
+        V normal={0,1,0};
+        r.y-=probes[i].radius;
         V lateral=truck ? sub(truck->spindle,mul(normal,dot(truck->spindle,normal))) : cross(a.x,normal);
         if (dot(lateral,lateral)<1e-10) lateral=cross(a.z,normal);
         lateral=unit(lateral);
@@ -294,8 +276,7 @@ static void air(Body *b,Axes a,V *force,V *torque) {
     }
     // Lumped exposed wheel/truck area per axle, Cd*A ≈ 0.0038 m².
     for (int i=-1;i<=1;i+=2) {
-        V r=mul(a.x,.18*i);
-        r=sub(r,mul(a.y,.037));
+        V r=add(mul(a.x,probes[0].center.x*i),mul(a.y,probes[0].center.y));
         V flow=sub(wind,cross(w,r));
         V f=mul(flow,halfRho*.0038*sqrt(dot(flow,flow)));
         *force=add(*force,f);

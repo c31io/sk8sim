@@ -18,4 +18,10 @@ function support(a) {
   const point=rim.reduce((p,q)=>q.x*x+q.z*z>p.x*x+p.z*z ? q : p);
   return {...point,a};
 }
-export const outside=support(0), forefoot=support(.18), toe=support(1.06), heel=support(-.84);
+export const outside=support(0), forefoot=support(.18), toe=support(.85), heel=support(-.84);
+
+// Projection of the farthest outboard point, measured from the ball.
+export function leadingEdge(angle) {
+  const a=angle*Math.PI/180, p=support(a);
+  return p.x*Math.cos(a)+p.z*Math.sin(a);
+}

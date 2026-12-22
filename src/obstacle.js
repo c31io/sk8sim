@@ -1,19 +1,19 @@
 import * as T from 'three/webgpu';
-import { halfWidth, profile } from './geometry.js';
+import { axleX, boltOffset, halfWidth, innerBolt, outerBolt, profile, railWidth as half } from './geometry.js';
 import { rim } from './sole.js';
 import { steering } from './trucks.js';
 
 // Upright blanks: straight rails and elliptical ends, just like halfWidth().
-const rail=.285, tip=.1175, half=.103, ply=.006, radius=.011;
+const rail=.285, tip=.1175, ply=.006, radius=.011;
 
 function blank() {
   const shape=new T.Shape();
   shape.absellipse(rail,0,tip,half,-Math.PI/2,Math.PI/2);
   shape.absellipse(-rail,0,tip,half,Math.PI/2,3*Math.PI/2);
   shape.closePath();
-  for (const x of [-.206,-.154,.154,.206]) for (const y of [-.021,.021]) {
+  for (const x of [-outerBolt,-innerBolt,innerBolt,outerBolt]) for (const y of [-boltOffset,boltOffset]) {
     const hole=new T.Path();
-    hole.absarc(x,y,.0045,0,2*Math.PI,true);
+    hole.absarc(x-.0125,y,.0027,0,2*Math.PI,true);
     shape.holes.push(hole);
   }
   const wood=new T.ExtrudeGeometry(shape,{depth:2*ply,curveSegments:10,bevelEnabled:false});
@@ -182,7 +182,7 @@ export function obstacleClearance(model) {
     sweep(skins,board,f.x,f.y,f.z);
     for (let sign=-1;sign<=1;sign+=2) {
       const lean=sign<0 ? f.tailLean : f.noseLean;
-      pivot.set(sign*.18,-.055,0).applyQuaternion(board);
+      pivot.set(sign*axleX,-.055,0).applyQuaternion(board);
       hanger.setFromEuler(rotation.set(lean,sign*steering*lean,0,'YXZ')).premultiply(board);
       sweep(tires,hanger,f.x+pivot.x,f.y+pivot.y,f.z+pivot.z);
     }

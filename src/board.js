@@ -1,5 +1,5 @@
 import * as T from 'three/webgpu';
-import { halfWidth, profile } from './geometry.js';
+import { axleX, boltOffset, halfWidth, innerBolt, mount, outerBolt, profile, railWidth } from './geometry.js';
 import { outlinePoints, rim } from './sole.js';
 
 export function texture(width, height, paint) {
@@ -133,11 +133,11 @@ export function makeBoard() {
   ].map(p => new T.Vector2(...p)),48);
   wheel.rotateX(Math.PI/2);
   const bearing = new T.CylinderGeometry(.011,.011,.027,24);
-  const nut = new T.CylinderGeometry(.006,.006,.032,6);
+  const nut = new T.CylinderGeometry(.006,.006,.0106,6);
   const wheelRim = new T.TorusGeometry(.021,.00085,6,48);
   function truck(end) {
-    const x = end*.18;
-    add(base,metal,x,-.010);
+    const x = end*axleX;
+    add(base,metal,end*mount,-.010);
     add(socket,metal,x+end*.023,-.025);
     const pin = new T.Group();
     pin.position.set(x-end*.024,-.042,0);
@@ -157,13 +157,13 @@ export function makeBoard() {
     add(seat,metal,-end*.024,.013,0,hanger).rotation.z = pin.rotation.z;
     add(axle,metal,0,0,0,hanger).rotation.x = Math.PI/2;
     const wheels = [-1,1].map(sign => {
-      for (const dx of [-.026,.026]) add(bolt,metal,x+dx,.0065,sign*.021);
+      for (const row of [innerBolt,outerBolt]) add(bolt,metal,end*row,.0065,sign*boltOffset);
       const z = sign*.076;
       const tire = add(wheel,urethane,0,0,z,hanger);
       tire.rotation.y = sign < 0 ? Math.PI : 0;
       add(wheelRim,rubber,0,0,z+sign*.015,hanger);
       add(bearing,rubber,0,0,z,hanger).rotation.x = Math.PI/2;
-      add(nut,metal,0,0,z,hanger).rotation.x = Math.PI/2;
+      add(nut,metal,0,0,sign*(railWidth-.0053),hanger).rotation.x = Math.PI/2;
       return tire;
     });
     return { end, hanger, wheels };

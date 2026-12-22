@@ -51,6 +51,7 @@ export async function createView(canvas, selectCamera) {
     return mesh;
   }
   const ground = plane(2.88,2.88,texture(2048,2048,grid));
+  ground.material.opacity = .68;
   const centerline = plane(2.88,.0025,texture(1024,4,(ctx,w)=>{
     ctx.fillStyle='#7467b485';
     for (let i=0;i<w;i+=18) ctx.fillRect(i,0,10,4);
@@ -125,7 +126,6 @@ export async function createView(canvas, selectCamera) {
     camera.lookAt(dx/2,center,centerZ);
     ground.position.x = -x % .12;
     ground.position.z = -z % .12;
-    ground.material.opacity = current.surface ? .99 : .68;
     shade.rotation.set(-Math.PI/2,yaw,0,'YXZ');
     shade.scale.set(1,1+airborne*3,1);
     shade.material.opacity = .41/(1+airborne*9);

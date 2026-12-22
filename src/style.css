@@ -23,7 +23,7 @@ header { background:white; border-bottom:1px solid var(--line); }
 #notes { border:1px solid var(--line); padding:9px 13px; box-shadow:0 1px 3px #28345005; }
 #tricks { display:grid; grid-template-columns:repeat(6,1fr); gap:10px; margin:26px 0 20px; }
 #tricks button { min-height:64px; color:#51576a; background:white; border:1px solid var(--line); gap:12px; border-radius:13px; font-weight:600; font-size:clamp(13px,1.1vw,16px); letter-spacing:-.25px; white-space:nowrap; }
-#tricks button:hover, #surface button:hover { border-color:#a99cf5; }
+#tricks button:hover { border-color:#a99cf5; }
 #tricks .pic { width:38px; flex:none; }
 #tricks [aria-pressed=true] { color:var(--accent); background:#f1efff; border-color:#8168fe; box-shadow:inset 0 0 0 .5px #8168fe; }
 .workspace { display:grid; grid-template-columns:minmax(0,1fr) clamp(352px,30%,408px); gap:20px; }
@@ -151,7 +151,8 @@ h2 { font-size:18px; gap:10px; letter-spacing:-.56px; font-weight:680; }
 h2 .lucide { color:var(--accent); width:20px; height:20px; stroke-width:2.1; }
 h3 { font-size:13px; font-weight:580; margin:19px 0 9px; }
 #surface { display:flex; gap:10px; }
-#surface button { flex:1; border:1px solid var(--line); height:44px; font-size:13px; color:#525769; gap:10px; }
+#surface button { flex:1; border:1px solid var(--line); height:44px; font-size:13px; color:#525769; gap:8px; cursor:default; }
+#surface button:last-child { color:#686e80; background:#f5f6fa; cursor:not-allowed; }
 #surface [aria-pressed=true] { background:#f6f4ff; color:var(--accent); border-color:#8c77ee; }
 #surface span { width:25px; height:18px; transform:skew(-19deg); border-radius:4px; background:linear-gradient(145deg,#dcdde6,#acb1c1); border-bottom:3px solid #898ea2; }
 #surface [aria-pressed=true] span { background:linear-gradient(145deg,#c3b6ff,#9986f6); border-color:#7257ed; }
