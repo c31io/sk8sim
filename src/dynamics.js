@@ -5,6 +5,8 @@ const fields = ['x','y','z','qx','qy','qz','qw','vx','vy','vz','lx','ly','lz',
   'leftPointX','leftPointY','leftPointZ','rightPointX','rightPointY','rightPointZ',
   'leftForceX','leftForceZ','rightForceX','rightForceZ'];
 
+const loads = fields.indexOf('left');
+const shear = fields.indexOf('leftForceX');
 // Views expire on the next run. Units: m, s, kg, N; timeline in milliseconds.
 export async function dynamics(bytes) {
   const { instance } = await WebAssembly.instantiate(bytes,{math:Math});
@@ -23,6 +25,32 @@ export async function dynamics(bytes) {
     out.yaw = Math.atan2(2*(w*y-x*z),1-2*(y*y+z*z));
     return out;
   }
+  // Direction of the net shoe impulse in the requested contact window.
+  // Read only the six force channels, leaving the solver's samples intact.
+  function gripDirection(t,first,last,weights,out) {
+    const radius=weights.length-1;
+    const stop=Math.min(last,t+radius);
+    let lx=0,ly=0,lz=0,rx=0,ry=0,rz=0;
+    for (let i=Math.max(first,t-radius);i<=stop;i++) {
+      const w=weights[Math.abs(i-t)];
+      const base=i*fields.length;
+      ly+=raw[base+loads]*w;
+      ry+=raw[base+loads+1]*w;
+      lx+=raw[base+shear]*w;
+      lz+=raw[base+shear+1]*w;
+      rx+=raw[base+shear+2]*w;
+      rz+=raw[base+shear+3]*w;
+    }
+    // Retain the instantaneous downward load and its application point.
+    if (ly>0) {
+      out.leftForceX=out.left*lx/ly;
+      out.leftForceZ=out.left*lz/ly;
+    }
+    if (ry>0) {
+      out.rightForceX=out.right*rx/ry;
+      out.rightForceZ=out.right*rz/ry;
+    }
+  }
   function integrate(pulses,duration,resume=0) {
     pulses.forEach(({start,width,point,force,foot=0,strike=false,flat=false},i) => {
       commands.set([start,width,...point,...force,foot,+strike,+flat],i*11);
@@ -35,6 +63,6 @@ export async function dynamics(bytes) {
     amplitude=0, rolling=.014, restitution=.46, gravity=9.81, wind=[0,0,0], density=1.225, pulses=[], duration=1100,
     riderMass=0,gripUntil=0}) {
     initial.set([...position,...velocity,...momentum,...orientation,amplitude,rolling,restitution,gravity,...wind,density,riderMass,gripUntil]);
-    return {strike:integrate(pulses,duration),at,raw,duration,integrate};
+    return {strike:integrate(pulses,duration),at,raw,duration,integrate,gripDirection};
   };
 }

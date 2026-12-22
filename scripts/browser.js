@@ -124,7 +124,14 @@ try {
   await click('Forces');
   await click('BS pop shove-it'); await click('Nollie'); await click('Rough');
   assert.match(await page.locator('#run-info').textContent(), /BS pop shove-it · Nollie · Rough/);
-  await click('Top'); await click('Side'); await click('3D');
+  await click('Top');
+  for (const t of [0,80,140,200,260,140]) {
+    await page.fill('#time',String(t));
+    assert.equal(await arrows.count(),0,'near-vertical preload should not flicker into a sideways arrow');
+    assert.equal(await page.locator('#pushes .axial path:visible').count(),2);
+  }
+  await click('Side'); await click('3D');
+  await click('Restart');
   await page.selectOption('#speed','1'); await click('Play');
   await page.waitForFunction(() => document.querySelector('#time').value === document.querySelector('#time').max);
   assert.match(await page.locator('#sequence .active').innerText(),/Roll away/);
@@ -134,6 +141,18 @@ try {
   const riding=await pixels();
   assert.ok(riding.purple>800 && riding.orange>800,'both soles remain on the rolling deck');
   await page.screenshot({path:'.playwright/roll-away.png',fullPage:true});
+  const readAngles=async t=>{
+    await page.fill('#time',String(t));
+    return arrows.evaluateAll(paths=>paths.map(path=>{
+      const {a,b}=path.getScreenCTM();
+      return Math.atan2(b,a)*180/Math.PI;
+    }));
+  };
+  const end=Number(await page.inputValue('#time'));
+  const first=await readAngles(end-320);
+  const next=await readAngles(end-316);
+  assert.ok(first.length===2 && first.every((angle,i)=>Math.abs(next[i]-angle)<3),'rough roll-away arrows should stay steady');
+  assert.deepEqual(await readAngles(end-320),first,'seeking back should restore the same directions');
   await page.locator('#sequence').getByText('Landing',{exact:true}).click();
   assert.match(await page.locator('#sequence .active').innerText(),/Landing/);
   await page.locator('#time').press('ArrowLeft');

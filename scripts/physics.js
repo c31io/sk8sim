@@ -5,6 +5,7 @@ import { dynamics } from '../src/dynamics.js';
 import { halfWidth } from '../src/geometry.js';
 import { Quaternion, Vector3 } from 'three/webgpu';
 import { footMotion } from '../src/foot-motion.js';
+import { steadyGrip } from '../src/pushes.js';
 
 const bytes = await readFile('public/physics.wasm');
 const solve = await dynamics(bytes);
@@ -178,6 +179,33 @@ assert.equal(count,48);
 assert.deepEqual(failures,[]);
 console.log(`${count}/48 reference landings and loaded roll-aways. Worst rotation error: ${worst.toFixed(2)}°.`);
 
+// At 1/4 speed, successive 60 Hz frames are roughly 4 ms apart. Rough
+// ground should affect the direction, but not make a loaded shoe chatter.
+const roughRide=simulate(5,3,1);
+const shown=t=>{
+  const frame=roughRide.at(t);
+  steadyGrip(roughRide,t,frame);
+  return frame;
+};
+let maxStep=0;
+for (const side of ['left','right']) {
+  for (const [start,end] of [[0,roughRide.snap],[roughRide.land+1,roughRide.finish]]) {
+    let previous;
+    for (let t=start;t<end;t+=4) {
+      const frame=shown(t);
+      const force=new Vector3(frame[`${side}ForceX`],-frame[side],frame[`${side}ForceZ`]);
+      if (previous) maxStep=Math.max(maxStep,previous.angleTo(force)*deg);
+      previous=force;
+    }
+  }
+}
+assert.ok(maxStep<2,`unstable displayed grip: ${maxStep}° in 4 ms`);
+const initialGrip=shown(roughRide.land+100);
+for (const t of [roughRide.snap,roughRide.snap+20,Math.round(roughRide.strike+12),roughRide.land-1,roughRide.land]) {
+  assert.deepEqual(shown(t),roughRide.at(t),'display filtering must not cross contact boundaries');
+}
+assert.deepEqual(shown(roughRide.land+100),initialGrip,'grip depends on seek order');
+console.log(`Rough nollie BS shove-it: largest displayed grip change ${maxStep.toFixed(2)}° per 4 ms.`);
 const custom=preset(2,0);
 custom.spinScale=0;
 assert.ok(Math.abs(simulate(2,0,0,custom).roll)<Math.PI, 'no automatic flip without a flick');

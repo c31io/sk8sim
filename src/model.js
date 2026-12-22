@@ -136,6 +136,7 @@ export async function loadModel(bytes) {
       }
       return {...foot,peak,time,snap:snapPeak};
     });
-    return {...result,...config,trick,stance,surface,feet,settings,landing,finish:landing?.finish ?? result.land};
+    return {...result,...config,trick,stance,surface,feet,settings,landing,finish:landing?.finish ?? result.land,
+      gripDirection:run.gripDirection};
   };
 }

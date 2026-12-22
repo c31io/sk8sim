@@ -92,7 +92,7 @@ export async function createView(canvas, selectCamera) {
       spot.material.opacity = .61 * Math.max(0,1-Math.max(0,lift)*28);
     });
     renderer.render(scene,camera);
-    drawPushes(camera,width,height,frame);
+    drawPushes(camera,width,height,frame,current,time);
     canvas.dataset.backend = 'webgpu';
   }
   function setView(name) {
