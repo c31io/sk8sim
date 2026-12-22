@@ -47,6 +47,27 @@ const spin=solve({...flow,velocity:[0,0,0],momentum:[.24,0,0]}).at(0);
 assert.ok(spin.torqueX<0, 'air must resist a pure roll even with no translation');
 const broadside=solve({...flow,velocity:[0,-5,0]}).at(0);
 assert.ok(broadside.airY>1 && broadside.airY<5, 'broadside pressure scale');
+// One off-center 0.5 ms shoe impulse with no external force. Opposite
+// linear impulses, but different moment arms about the two moving COMs.
+const pair=solve({...free,gravity:0,riderMass:65,riderOffset:[.1,.75,.01],pulses:[
+  {point:[.28,.024,.07],force:[40,-200,120],start:0,width:.5,flat:true},
+]});
+for (const t of [0,250]) {
+  const f=pair.at(t);
+  near(65*(f.riderVx-3),-.02); near(65*f.riderVy,.1); near(65*f.riderVz,-.06);
+  near(f.riderLx,.03756); near(f.riderLy,.0096); near(f.riderLz,.00348);
+  near(f.riderX,.1+f.riderVx*t/1000);
+  near(f.riderY,2.75+f.riderVy*t/1000);
+  near(f.riderZ,.01+f.riderVz*t/1000);
+  near(65*f.riderVz+2.25*f.vz,0);
+}
+const passenger=solve({...free,riderMass:65}).at(250);
+near(passenger.riderVy,-9.81*.2505);
+near(passenger.riderY,2.568-9.81*.25**2/2,.001);
+const riderWind=solve({...flow,riderMass:65,wind:[3,0,8]}).at(250);
+near(riderWind.riderVx,3);
+assert.ok(riderWind.riderVz>0 && riderWind.riderVz<8,'drag accelerates the rider with a crosswind');
+near(Math.hypot(riderWind.riderLx,riderWind.riderLy,riderWind.riderLz),0);
 const rest=solve({velocity:[0,0,0],duration:200}).at(200);
 near(rest.y,.082,.0002); near(rest.vy,0,.001);
 console.log('Free fall, linear/angular impulse, angular momentum, rest contact and relative wind passed.');
@@ -279,7 +300,13 @@ for (const [trick,name] of tricks.entries()) for (const [stance,label] of stance
     }
     near(impulse-.00025*65*9.81,65*Math.sqrt(2*9.81*1.70*.15),.01);
     if (m.settings.boned) impact-=.00075*65*9.81;
-    near(impact,65*9.81*(m.land-(trick ? m.snap : m.release))/2000,.05);
+    assert.ok(f.riderVy<0 && f.riderY>m.at(0).riderY,`${id}: rider should be descending into contact`);
+    near(impact,-65*f.riderVy,.05);
+    near(exit.riderVy,0,.01);
+    const next=m.at(m.land+1);
+    near(next.riderX,f.riderX+.001*f.riderVx,.00002);
+    near(next.riderY,f.riderY+.001*f.riderVy,.00002);
+    near(next.riderZ,f.riderZ+.001*f.riderVz,.00002);
     count++;
   }
 }

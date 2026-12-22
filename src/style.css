@@ -32,7 +32,35 @@ header { background:white; border-bottom:1px solid var(--line); }
 .stage { flex:1; min-height:390px; position:relative; isolation:isolate; background:radial-gradient(ellipse at 53% 45%,#f4f6ff 0%,#e9edf7 79%,#e6eaf4 100%); }
 canvas { width:100%; height:100%; position:absolute; inset:0; cursor:grab; touch-action:none; }
 canvas:active { cursor:grabbing; }
-#pushes { position:absolute; inset:0; width:100%; height:100%; pointer-events:none; }
+#pushes, #rider-overlay { position:absolute; inset:0; width:100%; height:100%; pointer-events:none; }
+.player { --rider:#007c72; --board:#be335f; --velocity:#2366ce; }
+#rider-overlay { fill:none; stroke:var(--rider); stroke-linecap:round; stroke-linejoin:round; stroke-width:2.5; }
+.trajectory { stroke-dasharray:1 6; opacity:.64; }
+.plumb { stroke-width:1.4; stroke-dasharray:4 5; }
+.ground-dot { stroke-width:1.5; }
+.rider-dot, .board-dot { fill:var(--rider); stroke:white; }
+.board-dot { fill:var(--board); }
+.board-l { stroke:var(--board); }
+.horizontal, .vertical { stroke:var(--velocity); }
+#rider { width:auto; padding:0 11px; font-size:13px; gap:5px; }
+#rider-panel { border-top:1px solid var(--line); padding:14px 23px; font-size:12px; font-variant-numeric:tabular-nums; }
+.kinematics, .momentum-title, .plots>div>div, .axes { display:flex; align-items:center; flex-wrap:wrap; justify-content:space-between; gap:5px 12px; }
+.kinematics { color:var(--muted); }
+.kinematics b, #rider-plot strong { color:var(--rider); margin-right:5px; }
+.kinematics span+span b { color:var(--velocity); }
+#support { color:#9d4406; background:#fff2dc; border-radius:4px; padding:2px 4px; white-space:nowrap; }
+.momentum-title { margin:14px 0 10px; font-size:14px; }
+.momentum-title small { color:var(--muted); font-weight:500; }
+.axes { font-size:11px; }
+.axes b { font-weight:600; }
+.plots { display:grid; grid-template-columns:1fr 1fr; gap:18px; }
+.plots svg { display:block; width:100%; max-height:142px; margin-top:5px; fill:var(--muted); font-size:11px; }
+#board-plot strong { color:var(--board); }
+.traces { stroke-width:1.6; fill:none; stroke-linejoin:round; }
+.traces path:first-child, .axes b:first-child { color:#6042e7; }
+.traces path:nth-child(2), .axes b:nth-child(2) { color:#b75500; }
+.traces path:last-child, .axes b:last-child { color:#15718d; }
+.traces path { stroke:currentColor; }
 #pushes>g { color:#6544ed; fill:currentColor; stroke:white; stroke-width:2; stroke-linejoin:round; filter:drop-shadow(0 1px 2px #18153440); }
 #pushes>g+g { color:#ef6b23; }
 #pushes .axial path { stroke-width:2.5; stroke-linecap:round; }
@@ -143,6 +171,10 @@ dialog p { font-size:14px; margin-top:12px; }
   .result strong { font-size:14px; }
 }
 @media (max-width:1150px) {
+  #rider-panel { padding:14px; }
+  .plots { grid-template-columns:repeat(auto-fit,minmax(min(255px,100%),1fr)); }
+  #rider span { display:none; }
+  #rider { width:39px; padding:0; }
   .wrap { width:95%; }
   #tricks button { gap:6px; }
   #tricks .pic { width:29px; }
@@ -172,7 +204,8 @@ dialog p { font-size:14px; margin-top:12px; }
   .stage { min-height:350px; }
   .title { top:17px; left:16px; }
   h1 { font-size:23px; letter-spacing:-.8px; }
-  .title { max-width:calc(100% - 146px); }
+  .title { max-width:calc(100% - 186px); }
+  #rider { width:33px; }
   .title p { font-size:12px; max-width:205px; }
   .tools { right:13px; top:14px; gap:5px; }
   .tools button { width:33px; height:33px; }

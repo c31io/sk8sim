@@ -76,7 +76,10 @@ function experiment(trick,stance,surface,settings) {
     }
   }
   return {pulses,returns,direction,end,jumpImpulse,snap,overlap,popWidth:pop<0 ? overlap : popWidth,duration:snap+820,
-    riderMass:65,gripUntil:snap,velocity:[direction*3.6,0,0],
+    // At the start of extension, assume a low COM 55 cm above the deck,
+    // midway between the shoes. Its subsequent path is not constrained.
+    riderMass:65,riderOffset:[(feet[0].x+feet[1].x)/2,.018+.55,(feet[0].z+feet[1].z)/2],
+    gripUntil:snap,velocity:[direction*3.6,0,0],
     position:[0,surface ? .066 : .064,0], amplitude:surface ? .0014 : 0, rolling:surface ? .042 : .014,
     restitution:surface ? .36 : .46,wind:[direction*wind,0,hand*crosswind],density:air ? 1.225 : 0};
 }
@@ -132,7 +135,7 @@ function intercept(run,result,config) {
   return time;
 }
 function rideAway(run,result,settings) {
-  const {land,wheels,inFlight,snap}=result;
+  const {land,wheels,inFlight}=result;
   const contact=run.at(land);
   const up=1-2*(contact.qx**2+contact.qz**2);
   const nose=1-2*(contact.qy**2+contact.qz**2);
@@ -142,9 +145,9 @@ function rideAway(run,result,settings) {
 
   const hand=settings.hand*Math.sign(nose);
   const absorb=settings.boned ? recovery : 160, duration=900;
-  // Estimate incoming vertical momentum for a jump returning to the same
-  // height. Spread the stopping impulse over both feet, then carry body weight.
-  const impact=weight*(land-(settings.feet.some(f=>f.pop) ? snap : result.release))/2000;
+  // Absorb incoming vertical momentum, then support weight. The reaction
+  // changes the rider's velocity; neither COM is reset at wheel contact.
+  const impact=65*Math.max(0,-contact.riderVy);
   const peak=impact*Math.PI*500/absorb;
   const curves=settings.boned ? landingLoads(weight,impact,settings.feet.findIndex(f=>f.pop)) : null;
   const pulses=[];

@@ -3,7 +3,8 @@ import { panels } from './geometry.js';
 const fields = ['x','y','z','qx','qy','qz','qw','vx','vy','vz','lx','ly','lz',
   'left','right','gap','contact','normalImpulse','airX','airY','airZ','torqueX','torqueY','torqueZ',
   'leftPointX','leftPointY','leftPointZ','rightPointX','rightPointY','rightPointZ',
-  'leftForceX','leftForceZ','rightForceX','rightForceZ'];
+  'leftForceX','leftForceZ','rightForceX','rightForceZ',
+  'riderX','riderY','riderZ','riderVx','riderVy','riderVz','riderLx','riderLy','riderLz'];
 
 const loads = fields.indexOf('left');
 const shear = fields.indexOf('leftForceX');
@@ -14,7 +15,7 @@ export async function dynamics(bytes) {
   const view = (address,length) => new Float64Array(wasm.memory.buffer,address,length);
   const raw = view(wasm.samples(),3201*fields.length);
   const curves=[0,1].map(i=>view(wasm.curve(i),3200));
-  const initial = view(wasm.state(),23);
+  const initial = view(wasm.state(),26);
   const commands = view(wasm.inputs(),16*11);
   panels(view(wasm.airfoil(),64*7));
   function at(ms, out = {}) {
@@ -66,8 +67,8 @@ export async function dynamics(bytes) {
   }
   return function run({position=[0,.064,0], velocity=[3.6,0,0], momentum=[0,0,0], orientation=[0,0,0,1],
     amplitude=0, rolling=.014, restitution=.46, gravity=9.81, wind=[0,0,0], density=1.225, pulses=[], duration=1100,
-    riderMass=0,gripUntil=0}) {
-    initial.set([...position,...velocity,...momentum,...orientation,amplitude,rolling,restitution,gravity,...wind,density,riderMass,gripUntil]);
+    riderMass=0,gripUntil=0,riderOffset=[0,.568,0]}) {
+    initial.set([...position,...velocity,...momentum,...orientation,amplitude,rolling,restitution,gravity,...wind,density,riderMass,gripUntil,...riderOffset]);
     return {strike:integrate(pulses,duration),at,raw,duration,integrate,gripDirection};
   };
 }

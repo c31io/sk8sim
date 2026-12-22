@@ -20,8 +20,18 @@
         <div class="stage">
           <canvas aria-label="3D skateboard. Drag to orbit."></canvas>
           <svg id="pushes" role="img" aria-label="Forces applied to the board by the left and right feet"></svg>
+          <svg id="rider-overlay" role="img" aria-label="Skater and board centers of mass, velocity and angular momentum directions" hidden>
+            <clipPath id="trail-area"><rect y="75" width="100%" height="100%"/></clipPath>
+            <polyline class="trajectory" clip-path="url(#trail-area)"/>
+            <path class="plumb"/>
+            <ellipse class="ground-dot" rx="9" ry="4"/>
+            <path class="horizontal"/><path class="vertical"/>
+            <circle class="board-dot" r="5"/><circle class="rider-dot" r="7"/>
+            <path class="rider-l"/><path class="board-l"/>
+          </svg>
           <div class="title"><h1></h1><p id="description"></p></div>
           <div class="tools">
+            <button id="rider" title="Skater dynamics" aria-label="Skater dynamics" aria-pressed="false"><i data-lucide="user-round"></i><span>Skater</span></button>
             <button id="vectors" title="Show or hide foot push directions" aria-label="Foot push directions" aria-pressed="true"><i data-lucide="arrow-down-to-line"></i></button>
             <button id="feet" title="Show or hide foot motion" aria-label="Foot placement" aria-pressed="true"><i data-lucide="footprints"></i></button>
             <button id="expand" title="Fullscreen" aria-label="Fullscreen"><i data-lucide="maximize"></i></button>
@@ -39,6 +49,20 @@
           <span class="time"><strong id="elapsed">0.00</strong> / <span id="duration"></span> s</span>
           <label class="speed"><select id="speed" aria-label="Playback speed"><option value="0.1">0.1×</option><option value="0.25" selected>0.25×</option><option value="0.5">0.5×</option><option value="1">1×</option></select><i data-lucide="chevron-down"></i></label>
         </div>
+        <section id="rider-panel" aria-label="Skater dynamics" hidden>
+          <div class="kinematics">
+            <span><b>Skater COM</b> <span id="com-position"></span> <strong id="support" hidden>Outside wheelbase</strong></span>
+            <span><b>Velocity</b> <span id="com-velocity"></span></span>
+          </div>
+          <div class="momentum-title">
+            <strong>Angular momentum <small>kg·m²/s</small></strong>
+            <span class="axes"><b>X · nose</b><b>Y · up</b><b>Z · across</b></span>
+          </div>
+          <div class="plots">
+            <div id="rider-plot"></div>
+            <div id="board-plot"></div>
+          </div>
+        </section>
       </section>
       <aside class="panel">
         <section class="setup">
@@ -82,7 +106,11 @@
   <dialog aria-labelledby="notes-title">
     <form method="dialog"><button title="Close" aria-label="Close"><i data-lucide="x"></i></button></form>
     <h2 id="notes-title">Model notes</h2>
-    <p>These are approximate inputs for one possible trajectory, not measured technique or coaching advice. The skater is 170 cm and 65 kg, equally skilled in every stance. No body motion is simulated.</p>
+    <p>These are approximate inputs for one possible trajectory, not measured technique or coaching advice. The skater is 170 cm and 65 kg, equally skilled in every stance.</p>
+    <h3>Skater dynamics</h3>
+    <p>Skater shows the estimated center of mass (COM), its dotted path, projection onto the ground and horizontal distance from the board COM. The rider starts 55 cm above the deck, midway between the feet, moving with the board with zero initial angular momentum. The solver integrates gravity, shoe reactions and drag through the COM (estimated CdA 0.50 m²). It does not model joints, body orientation or active balance corrections.</p>
+    <p>Blue arrows show horizontal and vertical velocity. Teal and rose arrows show skater and board angular momentum directions about their own centers. Dot means toward you, cross means away. The signed plots use separate scales, the same time axis as Foot forces, and fixed world directions: X toward the initial nose, Y up, Z across the deck at the start. Angular momentum is not rotation speed. Shoe torques need not cancel about different centers.</p>
+    <p>Wheel contact describes the board, not a balanced rider landing. Outside wheelbase means the skater’s projected COM is past an axle after touchdown. The prescribed foot loads continue even if a real rider would step off, so momentum can grow rapidly. No automatic recentering is applied.</p>
     <h3>Reading the board</h3>
     <p>The longer end is the nose. The stripe marks the tail. In Top view, use Foot setup to move the L and R pressure dots. Positive angle opens the toes toward the nearest end. Shoe angle and length change the outline, not the force at a fixed dot.</p>
     <p>The soles illustrate motion between loaded contacts. Dots mark the balls of the feet. The arrow marks the actual modeled push, including at the toe or heel. Foot paths are not measured tracking.</p>
@@ -98,7 +126,7 @@
     <p>On a pop shove-it, the feet wind up as pressure comes off the wheels. The sideways pushes build together as the wood rebounds. They act in opposite directions at opposite ends, adding turning torque while largely cancelling sideways motion. Shove force scales both sideways pushes. Guide force changes just the guiding shoe’s contribution. That shoe can catch the other end as it comes around.</p>
     <h3>Landing and roll-away</h3>
     <p>For a wheels-down return within 20° of upright and 30° of the travel axis, both feet load the deck at first contact. For a hippie jump they return at the estimated end of the jump. The default landing dots sit over the trucks, 25 mm toward the toes. Edit them separately in Foot setup → Landing. After a half-turn, the opposite end is under each foot.</p>
-    <p>The stopping impulse is estimated from jump time. Boned ollies distribute it across the feet over 460 ms; other setups split it equally over 160 ms. Both settle to steady body weight. Shoe friction acts at each dot. The board keeps its momentum and orientation through 900 ms of roll-away.</p>
+    <p>The stopping impulse comes from the rider’s downward momentum at touchdown. Boned ollies distribute it across the feet over 460 ms; other setups split it equally over 160 ms. Both settle to steady body weight. Shoe friction acts at each dot. The board keeps its momentum and orientation through 900 ms of roll-away.</p>
     <h3>Air</h3>
     <p>64 deck panels see the local flow from translation, spin and wind. Normal pressure, skin drag and truck drag apply both force and torque. Estimated coefficients: 1.17 normal, 0.012 tangential and 0.0038 m² effective drag area per axle. This is a quasi-steady approximation, not a wind-tunnel measurement. Positive wind blows with travel or toward the toes.</p>
     <h3>Current run</h3><p id="run-info"></p>

@@ -95,7 +95,11 @@ typedef struct {
     V wind;
     double density;
     double riderMass, gripUntil;
+    V riderOffset;
 } Initial;
+// Whole-body state, independent of how the rider distributes mass between
+// limbs. L is about the rider's moving COM, expressed in world axes.
+typedef struct { V p,v,L; } Rider;
 typedef struct {
     V position; Q q; V velocity, momentum;
     double left,right,gap,contact,normalImpulse;
@@ -104,6 +108,7 @@ typedef struct {
     // forces in N. The existing left/right channels are positive downward.
     V leftPoint,rightPoint;
     double leftX,leftZ,rightX,rightZ;
+    Rider rider;
 } Frame;
 static Pulse pulses[16];
 static Initial initial;
@@ -117,7 +122,6 @@ EXPORT(samples) Frame *samples(void) { return frames; }
 // Projected Gauss-Seidel, unilateral normal impulse and separate lateral scrub
 // and rolling resistance bounds. Alternate traversal to avoid axle-order bias.
 typedef struct { double vx,vz,limit,impulse; V point; } Grip;
-static Grip grip;
 typedef struct { V point; double load; Constraint x,z; } Shoe;
 
 static Constraint coupled(Axes a,V r,V axis) {
@@ -235,6 +239,24 @@ static void air(Body *b,Axes a,V *force,V *torque) {
     b->L=add(b->L,mul(*torque,dt));
 }
 
+// The input impulses act ON the board. Apply their reactions at the same
+// world points, not at the board center or at the illustrated shoe centers.
+static void react(Rider *r,V point,V j) {
+    r->v=sub(r->v,mul(j,1/initial.riderMass));
+    r->L=sub(r->L,cross(sub(point,r->p),j));
+}
+
+static void riderFlight(Rider *r) {
+    // Estimated upright Cd*A of 0.50 m². Apply drag through the COM:
+    // no assumed aerodynamic moment without a body posture model.
+    if (initial.density>0) {
+        V flow=sub(initial.wind,r->v);
+        double drag=.5*initial.density*.50*sqrt(dot(flow,flow));
+        r->v=add(r->v,mul(flow,drag*dt/initial.riderMass));
+    }
+    r->v.y-=initial.gravity*dt;
+}
+
 static void drift(Body *b,Axes a) {
     b->p=add(b->p,mul(b->v,dt));
     Q mid=advance(b->q,invI(a,b->L),dt/2);
@@ -246,13 +268,17 @@ static void drift(Body *b,Axes a) {
 EXPORT(simulate) double simulate(int count,int end,int resume) {
     if (count<0 || count>16 || end<resume || end>3200 || resume<0) return -2;
     Body b={initial.p,initial.v,initial.L,initial.q};
+    Rider rider={add(initial.p,initial.riderOffset),initial.v,{0}};
+    Grip grip={.vx=initial.v.x};
     double strike=-1;
     if (resume) {
         Frame f=frames[resume];
         Axes a=axes(f.q);
         b=(Body){sub(f.position,mul(a.y,deck)),f.velocity,f.momentum,f.q};
         drift(&b,a);
-    } else grip=(Grip){.vx=initial.v.x,.vz=initial.v.z};
+        rider=f.rider;
+        rider.p=add(rider.p,mul(rider.v,dt));
+    }
     for (int step=resume ? resume*2+1 : 0;step<=end*2;step++) {
         double ms=step*.5;
         Axes a=axes(b.q);
@@ -263,6 +289,7 @@ EXPORT(simulate) double simulate(int count,int end,int resume) {
         b.v.y-=initial.gravity*dt;
         V airForce={0},airTorque={0};
         air(&b,a,&airForce,&airTorque);
+        if (initial.riderMass>0) riderFlight(&rider);
         for (int i=0;i<count;i++) {
             Pulse p=pulses[i];
             if (p.onStrike && strike<0) continue;
@@ -273,21 +300,35 @@ EXPORT(simulate) double simulate(int count,int end,int resume) {
                           p.shape==1 ? 1 : sin(pi*elapsed/p.duration);
             V force=mul(p.force,factor);
             V r=rotate(a,p.point);
-            impulse(&b,r,mul(force,dt));
+            V j=mul(force,dt);
+            impulse(&b,r,j);
+            if (initial.riderMass>0) react(&rider,add(b.p,r),j);
             shoes[side].point=r;
             shoes[side].load-=force.y;
             push[side]=add(push[side],force);
-            if (!resume) {
-                pressure=add(pressure,mul(r,-force.y));
-                if (initial.riderMass>0) grip.vz-=force.z*dt/initial.riderMass;
-            }
+            if (!resume) pressure=add(pressure,mul(r,-force.y));
             if (p.foot==0) left-=force.y; else right-=force.y;
         }
         double gap;
         int index=0;
         grip.limit=initial.riderMass>0 && ms<initial.gripUntil ? .8*(left+right)*dt : 0;
         if (grip.limit>0) grip.point=mul(pressure,1/(left+right));
+        // During drive the planted shoes follow the deck longitudinally.
+        // At landing seed their shared friction solve with the incoming COM
+        // velocity, including flight drag, flick and catch reactions.
+        if (resume) {
+            grip.vx=rider.v.x;
+            grip.vz=rider.v.z;
+        }
         double normal=contacts(&b,a,&gap,&index,&grip,resume ? shoes : 0);
+        if (resume) {
+            for (int i=0;i<2;i++) {
+                V j={shoes[i].x.value,0,shoes[i].z.value};
+                react(&rider,add(b.p,shoes[i].point),j);
+            }
+        } else if (grip.limit>0) {
+            react(&rider,add(b.p,grip.point),(V){grip.impulse,0,0});
+        }
         if (strike<0 && index>=4 && gap<=.00001 && normal>0) strike=ms;
         if (step%2==0) {
             for (int i=0;i<2;i++) {
@@ -303,8 +344,9 @@ EXPORT(simulate) double simulate(int count,int end,int resume) {
             V offset=mul(a.y,deck);
             frames[step/2]=(Frame){position,b.q,b.v,b.L,left,right,gap,index,normal,airForce,airTorque,
                 sub(shoes[0].point,offset),sub(shoes[1].point,offset),
-                push[0].x,push[0].z,push[1].x,push[1].z};
+                push[0].x,push[0].z,push[1].x,push[1].z,rider};
         }
+        if (initial.riderMass>0) rider.p=add(rider.p,mul(rider.v,dt));
         drift(&b,a);
     }
     return strike;

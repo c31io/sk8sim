@@ -2,6 +2,7 @@ import * as T from 'three/webgpu';
 import { makeBoard, texture } from './board.js';
 import { pushOverlay } from './pushes.js';
 import { footMotion } from './foot-motion.js';
+import { riderOverlay } from './rider.js';
 
 function grid(ctx, w) {
   ctx.strokeStyle = '#838da84f';
@@ -34,6 +35,8 @@ export async function createView(canvas, selectCamera) {
   scene.add(...soles);
   const pushes = document.querySelector('#pushes');
   const drawPushes = pushOverlay(pushes);
+  const rider=document.querySelector('#rider-overlay');
+  const drawRider=riderOverlay(rider);
   const sun = new T.DirectionalLight(0xfff7ed, 2.1);
   sun.position.set(-2,4,3);
   const edge = new T.DirectionalLight(0xeaeaff, 1.5);
@@ -78,11 +81,16 @@ export async function createView(canvas, selectCamera) {
     const side = Math.cos(elevation);
     const zoom = 1 + side*(airborne*.69 + Math.abs(pitch)*.26 + lift*.65);
     const verticalSpan = .59 + (1-side)*(current.trick>=4 ? .46 : .30);
-    const scale = Math.max(1.005/width, verticalSpan/height)*zoom/2;
+    const showRider=!rider.hasAttribute('hidden');
+    const dx=showRider ? frame.riderX-x : 0, dz=showRider ? frame.riderZ-z : 0;
+    const separation=Math.hypot(dx,dz);
+    const scale=showRider
+      ? Math.max((1.36+separation)/width,(1.35+side*Math.max(.7,frame.riderY-.42)+separation)/height)/2
+      : Math.max(1.005/width, verticalSpan/height)*zoom/2;
     camera.left = -width*scale; camera.right = -camera.left;
     camera.top = height*scale; camera.bottom = -camera.top;
     camera.updateProjectionMatrix();
-    const center = y - airborne*.19 + lift*.38;
+    const center=showRider ? frame.riderY/2 : y-airborne*.19+lift*.38;
     // Keep the takeoff line still during the bone instead of tracking away
     // the lateral motion. Ease back into board tracking on the roll-away.
     const follow=current.settings.boned ? T.MathUtils.smoothstep(time,current.land,current.land+160) : 1;
@@ -90,9 +98,9 @@ export async function createView(canvas, selectCamera) {
     centerline.visible=follow<1;
     centerline.position.z=lineZ;
     centerline.material.opacity=1-follow;
-    const centerZ=lineZ*(1-follow);
-    camera.position.set(2*Math.sin(azimuth)*Math.cos(elevation),center+2*Math.sin(elevation),centerZ+2*Math.cos(azimuth)*Math.cos(elevation));
-    camera.lookAt(0,center,centerZ);
+    const centerZ=showRider ? dz/2 : lineZ*(1-follow);
+    camera.position.set(dx/2+2*Math.sin(azimuth)*side,center+2*Math.sin(elevation),centerZ+2*Math.cos(azimuth)*side);
+    camera.lookAt(dx/2,center,centerZ);
     ground.position.x = -x % .12;
     ground.position.z = -z % .12;
     ground.material.opacity = current.surface ? .99 : .68;
@@ -104,6 +112,7 @@ export async function createView(canvas, selectCamera) {
       spot.material.opacity = .61 * Math.max(0,1-Math.max(0,lift)*28);
     });
     renderer.render(scene,camera);
+    if (showRider) drawRider(camera,width,height,current,frame,time);
     drawPushes(camera,width,height,frame,current,time);
     canvas.dataset.backend = 'webgpu';
   }
@@ -144,6 +153,7 @@ export async function createView(canvas, selectCamera) {
       draw();
     },
     showPushes(value) { pushes.toggleAttribute('hidden',!value); draw(); },
+    showRider(value) { rider.toggleAttribute('hidden',!value); draw(); },
     seek(ms) { time = ms; draw(); },
   };
 }

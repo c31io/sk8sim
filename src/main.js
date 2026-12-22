@@ -4,6 +4,7 @@ import { createIcons, UserRound, Info, Footprints, Maximize, Orbit, Play, Pause,
   ArrowDownToLine, ChevronDown, SlidersHorizontal, Activity, ListOrdered, X, Box } from 'lucide';
 import { loadModel, preset, tricks, stances, surfaces } from './model.js';
 import { createView } from './view.js';
+import { momentumPlots } from './rider.js';
 
 const $ = selector => document.querySelector(selector);
 const icons = {UserRound, Info, Footprints, Maximize, Orbit, Play, Pause, RotateCcw,
@@ -101,6 +102,7 @@ function drawForces(model) {
   for (const {start,end} of compressed) {
     svg+=`<rect x="${x(start)}" y="6" width="${x(end)-x(start)}" height="105" fill="#eef1f6"/>`;
   }
+  const bands=svg;
   const label=(t,name)=>`<text x="${x(t)}" y="0" text-anchor="middle">${name}</text>`;
   svg+=label(model.snap/2,'Jump');
   if (model.end) svg+=label(model.snap+model.overlap,'Pop');
@@ -122,17 +124,18 @@ function drawForces(model) {
     svg += `<path d="M37 ${y(n)}H322" stroke="#e2e4ee" stroke-dasharray="${i?'3 3':'none'}"/><text x="29" y="${y(n)+4}" text-anchor="end">${n}</text>`;
   }
   const tick=t=>`<text x="${x(t)}" y="130" text-anchor="middle">${t}</text>`;
-  svg+=tick(0);
+  let ticks=tick(0);
   let lastTick=x(0);
   const lastEvent=model.landing ? model.land : model.finish;
   for (let t=model.snap;t<lastEvent;t+=10) {
     const at=x(t);
     if (at-lastTick<28 || x(lastEvent)-at<31 || compressed.some(q=>t>q.start && t<q.end)) continue;
-    svg+=tick(t);
+    ticks+=tick(t);
     lastTick=at;
   }
-  if (model.landing) svg+=tick(model.land);
-  svg+=tick(model.finish);
+  if (model.landing) ticks+=tick(model.land);
+  ticks+=tick(model.finish);
+  svg+=ticks;
   const paths=['','',''];
   for (let j=0;j<count;j+=3) {
     const px=x(values[j]).toFixed(2), a=values[j+1], b=values[j+2];
@@ -148,7 +151,7 @@ function drawForces(model) {
   }
   $('#chart').innerHTML = `<svg role="img" aria-label="Foot forces in newtons over elapsed milliseconds" viewBox="0 -13 340 149">${svg}<path id="cursor" d="M0 5V111" stroke="#55546a" stroke-dasharray="3 2"/>${annotation}</svg>`;
   const cursor = $('#cursor');
-  return t => cursor.setAttribute('transform', `translate(${x(t)},0)`);
+  return {x,bands,ticks,seek:t=>cursor.setAttribute('transform',`translate(${x(t)},0)`)};
 }
 
 function breakdown(m, seek) {
@@ -261,7 +264,8 @@ async function init() {
     fetch('/physics.wasm').then(res => res.arrayBuffer()).then(loadModel),
     createView($('canvas'), name => selectCamera(views.indexOf(name))),
   ]);
-  let model, curve, phase, frame = 0, ms = 0, previous, landed=false;
+  const panel=$('#rider-panel');
+  let model, curve, phase, momenta, frame = 0, ms = 0, previous, landed=false;
   const slider = $('#time');
   function seek(value,refresh=false) {
     ms = Math.min(value, model.finish);
@@ -276,7 +280,9 @@ async function init() {
     slider.value = Math.round(ms);
     slider.style.setProperty('--progress', `${100*ms/model.finish}%`);
     $('#elapsed').textContent = (ms/1000).toFixed(2);
-    curve(ms); phase(ms); view.seek(ms);
+    curve.seek(ms);
+    if (!panel.hidden) momenta(ms);
+    phase(ms); view.seek(ms);
   }
   function tick(now) {
     seek(ms + Math.max(0,now-previous)*Number($('#speed').value));
@@ -353,6 +359,7 @@ async function init() {
     slider.max = model.finish;
     view.setup(model);
     curve = drawForces(model);
+    momenta=panel.hidden ? null : momentumPlots(model,curve);
     phase = breakdown(model,skip);
     skip(previewLanding && model.landing ? model.land : 0,true);
   }
@@ -362,7 +369,15 @@ async function init() {
   };
   $('#reset').onclick = () => skip(0);
   slider.oninput = () => skip(Number(slider.value));
-  for (const [id,show] of [['#feet',view.showFeet],['#vectors',view.showPushes]]) {
+  function showRider(value) {
+    panel.hidden=!value;
+    if (value) {
+      momenta ??= momentumPlots(model,curve);
+      momenta(ms);
+    }
+    view.showRider(value);
+  }
+  for (const [id,show] of [['#feet',view.showFeet],['#vectors',view.showPushes],['#rider',showRider]]) {
     $(id).onclick = e => {
       const value = e.currentTarget.getAttribute('aria-pressed') !== 'true';
       e.currentTarget.setAttribute('aria-pressed',value);
