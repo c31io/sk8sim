@@ -34,58 +34,102 @@ function buttons(selector, labels, onClick, prefix = () => '') {
   return select;
 }
 
-function drawForces(model,landed,wide) {
-  const {feet,hand} = landed ? model.landing : model.settings;
-  const contacts = landed ? feet : model.feet;
-  const start = landed ? model.land : 0;
+function showPeaks(model,landed) {
+  const {feet:contacts}=landed ? model.landing : model;
+  const {hand}=landed ? model.landing : model.settings;
   $('#load-label').textContent = landed ? 'Landing positions · peak impact load' : `Takeoff peaks · ${Math.round(model.drivePeak)} N combined`;
-  $('#chart-time').textContent = landed ? 'Since landing (ms)' : 'Time (ms)';
-  $('#handoff').hidden=landed || !model.end;
-  if (!$('#handoff').hidden) $('#handoff').textContent=`${model.overlap} ms transfer to the ${model.feet.find(f=>f.pop).side} foot`;
   $('#estimates').innerHTML = contacts.map((foot,i) => {
       const offset = foot.z === 0 ? 'centered' : `${Math.round(Math.abs(foot.z)*1000)} mm ${foot.z*hand < 0 ? 'heel' : 'toe'} side`;
       return `<div class="estimate" style="--color:${colors[i]}"><div class="foot-label"><b>${i?'R':'L'}</b>${i?'Right':'Left'} foot</div>
         <strong>${Math.round(foot.peak)} <span>N</span></strong>
-        <span>${Math.round(Math.abs(foot.x)*1000)/10} cm toward ${foot.x>0?'nose':'tail'} · ${offset}</span><span>at ${landed?'+':''}${foot.time-start} ms</span></div>`;
+        <span>${Math.round(Math.abs(foot.x)*1000)/10} cm toward ${foot.x>0?'nose':'tail'} · ${offset}</span><span>at ${foot.time} ms</span></div>`;
     }).join('');
+}
+
+function drawForces(model) {
+  $('#handoff').hidden=!model.end;
+  if (model.end) $('#handoff').textContent=`${model.overlap} ms transfer`;
   const labels=['Left','Right','Total'];
   $('#curve-key').innerHTML=labels.map((label,i)=>`<span style="color:${colors[i]}">${label}</span>`).join('');
-  const maxTime=landed ? model.finish-start : wide ? model.land : model.snap+model.popWidth+14;
-  const step=wide || landed ? 2 : 1;
-  const count=Math.ceil(maxTime/step)+1;
-  const values=new Float64Array(count*3);
+  // Preserve every change in either shoe's load. A run of identical
+  // samples needs just its endpoints, including at the end of roll-away.
+  const values=new Float64Array((model.finish+1)*3);
   const sample={};
-  let peak=0;
-  for (let i=0;i<count;i++) {
-    const t=Math.min(i*step,maxTime);
-    model.at(start+t,sample);
+  let peak=0, count=0, flat=false;
+  for (let t=0;t<=model.finish;t++) {
+    model.at(t,sample);
     const a=sample.left, b=sample.right;
-    values[3*i]=a; values[3*i+1]=b; values[3*i+2]=a+b;
+    const same=count>0 && a===values[count-2] && b===values[count-1];
+    if (flat && same) count-=3;
+    values[count++]=t;
+    values[count++]=a;
+    values[count++]=b;
+    flat=same;
     peak=Math.max(peak,a+b);
   }
+
+  // Only the plot changes scale. Keep a continuous, invertible interval
+  // for the cursor even through long stretches of zero or steady load.
+  const quiet=[];
+  let span=model.finish;
+  for (let i=3;i<count;i+=3) {
+    const start=values[i-3], end=values[i], duration=end-start;
+    if (duration<=100) continue;
+    const saved=duration-60;
+    quiet.push({start,end,saved});
+    span-=saved;
+  }
+  function x(t) {
+    let visual=t;
+    for (const {start,end,saved} of quiet) {
+      if (t<=start) break;
+      visual-=saved*Math.min(1,(t-start)/(end-start));
+    }
+    return 37+285*visual/span;
+  }
+  $('#compressed').hidden=!quiet.length;
   const limit=Math.ceil(peak/200)*200;
-  const x = t => 37 + 285*t/maxTime;
   const y = n => 111 - n*100/limit;
-  let svg = !landed && model.end ? `<rect x="${x(model.snap)}" y="6" width="${x(model.snap+model.overlap)-x(model.snap)}" height="105" fill="#e7e1ff"/>` : '';
+  let svg = model.end ? `<rect x="${x(model.snap)}" y="6" width="${x(model.snap+model.overlap)-x(model.snap)}" height="105" fill="#e7e1ff"/>` : '';
+  for (const {start,end} of quiet) {
+    const mid=(x(start)+x(end))/2;
+    svg+=`<rect x="${x(start)}" y="6" width="${x(end)-x(start)}" height="105" fill="#eef1f6"/><path d="M${mid-5} 12l4 4-4 4m10-8-4 4 4 4" fill="none" stroke="#858ba2" stroke-width="1.5"/>`;
+  }
+  if (model.landing) {
+    const at=x(model.land);
+    svg+=`<text x="${at}" y="0" text-anchor="middle">Landing</text><path d="M${at} 5V111" stroke="#858ba2" stroke-dasharray="2 3"/>`;
+  }
+  if (model.end && (!model.landing || x(model.land)-x(model.snap+model.overlap)>52)) {
+    svg+=`<text x="${x(model.snap+model.overlap/2)}" y="0" text-anchor="middle">Pop</text>`;
+  }
   for (let i = 0; i <= 2; i++) {
     const n = limit*i/2;
     svg += `<path d="M37 ${y(n)}H322" stroke="#e2e4ee" stroke-dasharray="${i?'3 3':'none'}"/><text x="29" y="${y(n)+4}" text-anchor="end">${n}</text>`;
   }
-  const tick=landed ? 180 : wide ? Math.ceil(maxTime/500)*100 : 50;
-  for (let t=0;t<=maxTime;t+=tick) svg+=`<text x="${x(t)}" y="130" text-anchor="middle">${t}</text>`;
-  for (let i=0;i<3;i++) {
-    let path='';
-    for (let j=0;j<count;j++) path+=`${j?'L':'M'}${x(Math.min(j*step,maxTime)).toFixed(2)} ${y(values[3*j+i]).toFixed(2)}`;
-    svg+=`<path d="${path}" fill="none" stroke="${colors[i]}" stroke-width="${i===2?1.7:2.2}" stroke-linejoin="round" stroke-dasharray="${i===1?'5 3':'none'}"/>`;
-    if (i<2) svg+=`<circle cx="${x(contacts[i].time-start)}" cy="${y(contacts[i].peak)}" r="3.7" fill="${colors[i]}" stroke="white" stroke-width="1.5"/>`;
+  let lastTick=-Infinity;
+  for (let t=0;t<model.finish;t+=100) {
+    const at=x(t);
+    if (at-lastTick<33 || 322-at<36 || quiet.some(q=>t>q.start && t<q.end)) continue;
+    svg+=`<text x="${at}" y="130" text-anchor="middle">${t}</text>`;
+    lastTick=at;
   }
-  $('#chart').innerHTML = `<svg role="img" aria-labelledby="load-label curve-key" viewBox="0 0 337 136">${svg}<path id="cursor" d="M0 5V111" stroke="#55546a" stroke-dasharray="3 2"/></svg>`;
+  svg+=`<text x="322" y="130" text-anchor="middle">${model.finish}</text>`;
+  const paths=['','',''];
+  for (let j=0;j<count;j+=3) {
+    const px=x(values[j]).toFixed(2), a=values[j+1], b=values[j+2];
+    for (let i=0;i<3;i++) paths[i]+=`${j?'L':'M'}${px} ${y(i===0?a:i===1?b:a+b).toFixed(2)}`;
+  }
+  paths.forEach((path,i)=>{
+    svg+=`<path d="${path}" fill="none" stroke="${colors[i]}" stroke-width="${i===2?1.7:2.2}" stroke-linejoin="round" stroke-dasharray="${i===1?'5 3':'none'}"/>`;
+  });
+  for (const contacts of model.landing ? [model.feet,model.landing.feet] : [model.feet]) {
+    contacts.forEach(({time,peak},i)=>{
+      svg+=`<circle cx="${x(time)}" cy="${y(peak)}" r="3.2" fill="${colors[i]}" stroke="white" stroke-width="1.2"/>`;
+    });
+  }
+  $('#chart').innerHTML = `<svg role="img" aria-label="Foot forces in newtons over elapsed milliseconds" viewBox="0 -13 340 149">${svg}<path id="cursor" d="M0 5V111" stroke="#55546a" stroke-dasharray="3 2"/></svg>`;
   const cursor = $('#cursor');
-  return t => {
-    t -= start;
-    cursor.style.display = t > maxTime ? 'none' : '';
-    cursor.setAttribute('transform', `translate(${x(t)},0)`);
-  };
+  return t => cursor.setAttribute('transform', `translate(${x(t)},0)`);
 }
 
 function breakdown(m, seek) {
@@ -198,17 +242,15 @@ async function init() {
     fetch('/physics.wasm').then(res => res.arrayBuffer()).then(loadModel),
     createView($('canvas'), name => selectCamera(views.indexOf(name))),
   ]);
-  let model, curve, phase, frame = 0, ms = 0, previous, landed=false, wide=false;
+  let model, curve, phase, frame = 0, ms = 0, previous, landed=false;
   const slider = $('#time');
-  function seek(value) {
+  function seek(value,refresh=false) {
     ms = Math.min(value, model.finish);
     const onDeck = Boolean(model.landing && ms>=model.land);
-    const showFlight=!onDeck && ms>model.snap+model.popWidth;
-    if (landed!==onDeck || wide!==showFlight || !curve) {
-      const switched = landed!==onDeck;
+    if (refresh || landed!==onDeck) {
+      const switched=landed!==onDeck;
       landed=onDeck;
-      wide=showFlight;
-      curve=drawForces(model,landed,wide);
+      showPeaks(model,landed);
       selectPose(landed ? 1 : 0);
       if (switched) controls();
     }
@@ -231,7 +273,7 @@ async function init() {
     $('#play').innerHTML = `<i data-lucide="${value?'pause':'play'}"></i>`;
     createIcons({icons:{Play,Pause},root:$('#play')});
   }
-  function skip(t) { playing(false); seek(t); }
+  function skip(t,refresh=false) { playing(false); seek(t,refresh); }
   function changePreset(reset=false) {
     const defaults = preset(trick,stance,$('#goofy').checked);
     settings = reset ? defaults : {...defaults,shoe:settings.shoe,air:settings.air,wind:settings.wind,crosswind:settings.crosswind};
@@ -291,9 +333,9 @@ async function init() {
     $('#duration').textContent = (model.finish/1000).toFixed(2);
     slider.max = model.finish;
     view.setup(model);
-    curve = null;
+    curve = drawForces(model);
     phase = breakdown(model,skip);
-    skip(previewLanding && model.landing ? model.land : 0);
+    skip(previewLanding && model.landing ? model.land : 0,true);
   }
   $('#play').onclick = () => {
     if (ms === model.finish) seek(0);
