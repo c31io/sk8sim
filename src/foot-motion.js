@@ -10,7 +10,7 @@ const pose = () => ({position:new Vector3(),quaternion:new Quaternion()});
 // of the force schedule, never another source of impulses for the board.
 export function footMotion(model) {
   const {at,settings,snap,strike,land,landing,end,trick} = model;
-  const {hand,spinScale} = settings;
+  const {hand,spinScale,boned,shoe} = settings;
   const board = new Quaternion(), rotation = new Quaternion(), normal = new Vector3();
   const flip = trick===2 || trick===3;
   const guide = model.pulses.find(p=>p.strike);
@@ -27,6 +27,16 @@ export function footMotion(model) {
     out.quaternion.multiply(rotation.setFromAxisAngle(up,heading));
   }
 
+  const lateral = new Vector3(1,0,0);
+  const longitudinal = new Vector3(0,0,1);
+  const shift = new Vector3();
+  // Move the ball marker so the active part of the sole, not its center,
+  // meets the pressure point. Positive distances run toward the toes.
+  function pivot(out,distance,bank) {
+    out.quaternion.multiply(rotation.setFromAxisAngle(lateral,bank));
+    out.position.sub(shift.set(0,0,distance).applyQuaternion(out.quaternion));
+  }
+
   const paths = model.feet.map((foot,i)=>{
     const sign = i===0 ? 1 : -1;
     const heading = (f,h) => (h<0 ? Math.PI : 0)+sign*f.angle*Math.PI/180;
@@ -35,9 +45,25 @@ export function footMotion(model) {
     const off = foot.pop ? snap+pop.width : sliding ? strike+guide.width : snap;
     const scoop = foot.pop ? pop.force[2]*pop.width*2/(1000*Math.PI) : 0;
     const flick = sliding && flip ? (trick===2 ? -1 : 1)*hand*spinScale : 0;
-    const twist = foot.pop ? -.032*end*scoop : .32*end*flick;
+    const twist = foot.pop ? -.032*end*scoop : end*flick*(trick===2 ? .23 : .54);
+    const tip = (trick===2 ? .205 : -.52)*shoe;
+    const intercept = model.catchTime===null ? null : model.returns.find(p=>p.foot===i);
+    const meet = intercept ? strike+intercept.start : land;
     const from = pose(), to = pose();
-    const release = at(off), touchdown = at(land);
+    const release = at(off), touchdown = at(meet);
+    const target = landing?.feet[i];
+    const finalHeading = target ? heading(target,landing.hand) : initial;
+    const startX=sliding ? guide.point[0] : foot.x;
+    const startZ=sliding ? guide.point[2] : foot.z;
+    // During the approach the far rail can still be higher than the catch
+    // point. Bound the grip under this shoe by its four outer corners.
+    const rails=[];
+    if (flip && intercept) {
+      for (const dx of [-.05,.05]) for (const z of [-.103,.103]) {
+        const x=intercept.point[0]+dx;
+        rails.push(new Vector3(x,.006+profile(x,z),z));
+      }
+    }
 
     function contact(out,frame,time) {
       let x=foot.x, z=foot.z, angle=initial;
@@ -52,32 +78,55 @@ export function footMotion(model) {
         angle+=twist*smooth((time-snap)/pop.width);
       }
       planted(out,frame,x,z,angle);
+      if (flick) {
+        const roll=smooth((time-snap)/(strike-snap))*Math.min(1,Math.abs(flick));
+        pivot(out,tip*roll,Math.sign(tip)*roll*.30);
+      }
     }
     contact(from,release,off);
-    const target = landing?.feet[i];
-    if (target) planted(to,touchdown,target.x,target.z,heading(target,landing.hand));
+    const tipHeight=from.position.y+shift.set(0,0,tip).applyQuaternion(from.quaternion).y;
+
+    // On a boned ollie the shoes follow the kicks with a small gap. On a
+    // flip they meet the opposite rail at separate times before settling.
+    function riding(out,frame,time) {
+      const [x,,z]=intercept.point;
+      const settle=meet+intercept.width;
+      const u=target ? smooth((time-settle)/Math.max(1,land-settle)) : 0;
+      const slide=boned ? smooth((time-off)/(meet-off)) : 1;
+      const px=mix(mix(startX,x,slide),target?.x ?? x,u);
+      const pz=mix(mix(startZ,z,slide),target?.z ?? z,u);
+      planted(out,frame,px,pz,mix(initial,finalHeading,slide));
+      if (boned) {
+        out.position.y+=(foot.pop ? .035 : .012)*4*slide*(1-slide);
+      } else {
+        const toe=z*hand>0;
+        pivot(out,(toe ? .20 : -.43)*shoe*(1-u),(toe ? .14 : -.14)*(1-u));
+      }
+    }
+    if (intercept) riding(to,touchdown,meet);
+    else if (target) planted(to,touchdown,target.x,target.z,finalHeading);
     else {
       // A missed catch clears the rails instead of sticking to the wood.
       to.position.set(sign*hand*.22,.065,-hand*.25);
       to.quaternion.setFromAxisAngle(up,initial);
     }
     const airborne = new Quaternion().setFromAxisAngle(up,initial+twist);
-    const apex = end ? model.height+.18 : from.position.y+9.81*((land-off)/1000)**2/8;
+    const apex = end ? model.height+(flip ? .15 : .18) : from.position.y+9.81*((land-off)/1000)**2/8;
     const lift = apex-(from.position.y+to.position.y)/2;
-    const sideReach = .15*flick+.016*scoop;
-    const alongReach = flick ? -.072*end*Math.abs(flick) : 0;
+    const sideReach = .075*flick+.016*scoop;
+    const alongReach = -.105*end*Math.abs(flick);
     const ankle = new Quaternion();
-    const lateral = new Vector3(1,0,0);
-    const longitudinal = new Vector3(0,0,1);
     return (out,frame,time)=>{
       if (time<=off || (end && strike<0 && !model.airborne)) {
         contact(out,frame,time);
+      } else if (intercept && (boned || time>=meet)) {
+        riding(out,frame,time);
       } else if (target && time>=land) {
-        planted(out,frame,target.x,target.z,heading(target,landing.hand));
+        planted(out,frame,target.x,target.z,finalHeading);
       } else {
         // Follow the rider's heading, not deck roll/yaw. Interpolate horizontal
         // travel in world space before subtracting the tracking camera origin.
-        const u=Math.min(1,(time-off)/(land-off));
+        const u=Math.min(1,(time-off)/(meet-off));
         const reach=smooth(u/.20)*(1-smooth((u-.20)/.60));
         const drift=smooth(u);
         out.position.lerpVectors(from.position,to.position,drift);
@@ -85,9 +134,27 @@ export function footMotion(model) {
         out.position.z+=mix(release.z,touchdown.z,u)-frame.z+sideReach*reach;
         out.position.y=mix(from.position.y,to.position.y,u)+4*lift*u*(1-u);
         out.quaternion.copy(from.quaternion).slerp(airborne,smooth(u/.28));
-        out.quaternion.multiply(ankle.setFromAxisAngle(lateral,reach*(.43*flick+.025*scoop)));
+        out.quaternion.multiply(ankle.setFromAxisAngle(lateral,reach*(-.52*hand*flick+.025*scoop)));
         out.quaternion.multiply(ankle.setFromAxisAngle(longitudinal,reach*twist));
         out.quaternion.slerp(to.quaternion,smooth((u-.48)/.52));
+        if (flick) {
+          // Aim the actual toe/heel below its release height, independent
+          // of shoe length, ankle rotation and the height of the jump.
+          const stroke=smooth(u/.20)*(1-smooth((u-.20)/.28));
+          const offset=shift.set(0,0,tip).applyQuaternion(out.quaternion).y;
+          out.position.y=mix(out.position.y,tipHeight-.05-offset,stroke*Math.min(1,Math.abs(flick)));
+        }
+        if (rails.length && u>.50) {
+          board.set(frame.qx,frame.qy,frame.qz,frame.qw);
+          normal.copy(up).applyQuaternion(out.quaternion);
+          let lift=0;
+          for (const rail of rails) {
+            shift.copy(rail).applyQuaternion(board).sub(out.position);
+            shift.y+=frame.y;
+            lift=Math.max(lift,shift.dot(normal)/normal.y);
+          }
+          out.position.y+=smooth((u-.50)/.12)*(lift+.018*smooth((meet-time)/24));
+        }
       }
     };
   });

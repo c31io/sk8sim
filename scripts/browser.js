@@ -29,17 +29,18 @@ try {
       const ctx = new OffscreenCanvas(img.width,img.height).getContext('2d');
       ctx.drawImage(img,0,0);
       const {data} = ctx.getImageData(0,img.height*.2,img.width,img.height*.6);
-      let grip = 0, purple = 0, orange = 0, purpleX = 0;
+      let grip = 0, purple = 0, orange = 0, purpleX = 0, purpleY = 0;
       for (let i = 0; i < data.length; i += 4) {
         const r = data[i], g = data[i+1], b = data[i+2];
         if (r < 75 && g < 75 && b < 95) grip++;
         if (b > 170 && b-r > 70 && b-g > 85) {
           purple++;
           purpleX+=(i/4)%img.width;
+          purpleY+=Math.floor(i/4/img.width);
         }
         if (r > 180 && r-g > 75 && r-b > 100) orange++;
       }
-      return {grip,purple,orange,purpleX:purpleX/purple};
+      return {grip,purple,orange,purpleX:purpleX/purple,purpleY:purpleY/purple};
     },png.toString('base64'));
   }
   const visible = await pixels();
@@ -71,7 +72,10 @@ try {
   assert.equal(await arrows.count(),1);
   assert.match(await page.locator('#pushes text:visible').textContent(),/^L/);
   const flick=await pixels();
-  assert.ok(flick.purpleX<sliding.purpleX-20 && flick.orange>800,'guide foot reaches the kick at strike');
+  const pin=await page.locator('#pushes .pin:visible').boundingBox();
+  const toeX=pin.x+pin.width/2-(await stage.boundingBox()).x;
+  assert.ok(toeX<sliding.purpleX-45 && toeX<flick.purpleX-40 && flick.purpleY>sliding.purpleY+35 && flick.orange>800,
+    'the toe, not the middle of the shoe, should press the heel-side pocket');
   await click('3D');
   await stage.screenshot({path:'.playwright/slide.png'});
   await page.fill('#time','440');
@@ -79,6 +83,29 @@ try {
   assert.equal(await page.locator('#pushes text:visible').count(),0);
   const clear=await pixels();
   assert.ok(clear.purple>800 && clear.orange>800,'both shoes stay visible as the deck flips');
+  await phase('Catch');
+  assert.match(await page.locator('#pushes text:visible').textContent(),/^R/);
+  await stage.screenshot({path:'.playwright/catch.png'});
+  await click('Heelflip');
+  await phase('Strike');
+  await stage.screenshot({path:'.playwright/heel.png'});
+  await phase('Catch');
+  assert.match(await page.locator('#pushes text:visible').textContent(),/^R/);
+  await click('Inputs & air');
+  await page.getByRole('slider',{name:'Catch force'}).press('Home');
+  assert.equal(await page.locator('#sequence').getByText('Catch',{exact:true}).count(),0);
+  await click('Forces');
+  await click('Ollie');
+  await click('Top');
+  await phase('Bone');
+  assert.match(await page.locator('#description').innerText(),/2[0-9] mm toe side/);
+  await stage.screenshot({path:'.playwright/bone-top.png'});
+  await click('Side');
+  await stage.screenshot({path:'.playwright/bone-side.png'});
+  await click('Classic');
+  assert.equal(await page.locator('#sequence').getByText('Bone',{exact:true}).count(),0);
+  await click('Boned');
+  await phase('Bone');
   await click('Top');
   await click('FS pop shove-it');
   await phase('Pop');

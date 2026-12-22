@@ -81,6 +81,7 @@ aside section { padding:23px 24px; }
 h2 { font-size:18px; gap:10px; letter-spacing:-.56px; font-weight:680; }
 h2 .lucide { color:var(--accent); width:20px; height:20px; stroke-width:2.1; }
 h3 { font-size:13px; font-weight:580; margin:19px 0 9px; }
+#ollie-style { margin-top:12px; }
 #surface { display:flex; gap:10px; }
 #surface button { flex:1; border:1px solid var(--line); height:44px; font-size:13px; color:#525769; gap:10px; }
 #surface [aria-pressed=true] { background:#f6f4ff; color:var(--accent); border-color:#8c77ee; }

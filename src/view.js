@@ -46,6 +46,10 @@ export async function createView(canvas, selectCamera) {
     return mesh;
   }
   const ground = plane(2.88,2.88,texture(2048,2048,grid));
+  const centerline = plane(2.88,.0025,texture(1024,4,(ctx,w)=>{
+    ctx.fillStyle='#7467b485';
+    for (let i=0;i<w;i+=18) ctx.fillRect(i,0,10,4);
+  }));
   const blur = texture(256,256,shadow);
   const shade = plane(.97,.335,blur);
   shade.renderOrder = 1;
@@ -79,8 +83,16 @@ export async function createView(canvas, selectCamera) {
     camera.top = height*scale; camera.bottom = -camera.top;
     camera.updateProjectionMatrix();
     const center = y - airborne*.19 + lift*.38;
-    camera.position.set(2*Math.sin(azimuth)*Math.cos(elevation),center+2*Math.sin(elevation),2*Math.cos(azimuth)*Math.cos(elevation));
-    camera.lookAt(0,center,0);
+    // Keep the takeoff line still during the bone instead of tracking away
+    // the lateral motion. Ease back into board tracking on the roll-away.
+    const follow=current.settings.boned ? T.MathUtils.smoothstep(time,current.land,current.land+160) : 1;
+    const lineZ=current.centerZ-z;
+    centerline.visible=follow<1;
+    centerline.position.z=lineZ;
+    centerline.material.opacity=1-follow;
+    const centerZ=lineZ*(1-follow);
+    camera.position.set(2*Math.sin(azimuth)*Math.cos(elevation),center+2*Math.sin(elevation),centerZ+2*Math.cos(azimuth)*Math.cos(elevation));
+    camera.lookAt(0,center,centerZ);
     ground.position.x = -x % .12;
     ground.position.z = -z % .12;
     ground.material.opacity = current.surface ? .99 : .68;

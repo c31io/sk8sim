@@ -10,7 +10,7 @@ const icons = {UserRound, Info, Footprints, Maximize, Orbit, Play, Pause, Rotate
   ArrowDownToLine, ChevronDown, SlidersHorizontal, Activity, ListOrdered, X, Box};
 const colors = ['#6b4af3','#f57632'];
 const descriptions = ['Jump clear while the board keeps rolling', 'Pop and level the board in the air',
-  '360° flip toward the heel side', '360° flip toward the toe side',
+  'Toe flick forward and down · heel-side roll', 'Heel flick forward and down · toe-side roll',
   '180° frontside rotation', '180° backside rotation'];
 
 function pictogram(i) {
@@ -46,9 +46,11 @@ function drawForces(model,landed) {
       <strong>${Math.round(foot.peak)} <span>N</span></strong>
       <span>${Math.round(Math.abs(foot.x)*1000)/10} cm toward ${foot.x>0?'nose':'tail'} · ${offset}</span><span>at ${landed?'+':''}${foot.time-start} ms</span></div>`;
   }).join('');
-  const peak = landed ? contacts[0].peak : Math.max(...contacts.flatMap(f => [f.peak,f.snap]), ...model.pulses.map(p=>-p.force[1]));
+  const pushes=model.catchTime===null ? model.pulses : [...model.pulses,...model.returns];
+  const peak = landed ? contacts[0].peak : Math.max(...contacts.flatMap(f => [f.peak,f.snap]), ...pushes.map(p=>-p.force[1]));
   const limit = Math.ceil(peak/200)*200;
-  const maxTime = landed ? model.finish-start : Math.ceil(Math.max(model.snap+40,model.strike+24)/50)*50;
+  const lastPush=Math.max(...pushes.map(p=>(p.strike ? model.strike : 0)+p.start+p.width));
+  const maxTime = landed ? model.finish-start : Math.min(model.land,Math.ceil(lastPush/50)*50);
   const x = t => 37 + 285*t/maxTime;
   const y = n => 111 - n*100/limit;
   const sample = {};
@@ -84,7 +86,18 @@ function breakdown(m, seek) {
       const pulse = m.pulses.at(-1);
       const lateral = pulse.force[2]*m.settings.hand;
       const impulse = (-pulse.force[1]*.024*2/Math.PI).toFixed(2);
-      phases.push([Math.round(m.strike),'Strike',`${guide.side} foot · ${impulse} N·s down${Math.abs(lateral)>1?`, ${Math.round(Math.abs(lateral))} N peak ${lateral>0?'toe':'heel'} side`:''}.`,Math.round(m.strike+pulse.width/2)]);
+      const action=m.trick===2 ? 'toe' : m.trick===3 ? 'heel' : 'foot';
+      const forward=pulse.force[0] ? `${Math.round(Math.abs(pulse.force[0]))} N peak forward, ` : '';
+      phases.push([Math.round(m.strike),'Strike',`${guide.side} ${action} · ${forward}${impulse} N·s down${Math.abs(lateral)>1?`, ${Math.round(Math.abs(lateral))} N peak ${lateral>0?'toe':'heel'} side`:''}.`,Math.round(m.strike+pulse.width/2)]);
+      if (m.catchTime!==null) {
+        const t=Math.round(m.catchTime);
+        if (m.settings.boned) {
+          const offset=Math.round((m.at(t+20).z-m.centerZ)*m.settings.hand*1000);
+          phases.push([t,'Bone',`${offset} mm toe side. Both feet push back toward the takeoff line.`,t+23]);
+        } else {
+          phases.push([t,'Catch',`${pop.side} foot brakes the roll. ${guide.side} foot follows 12 ms later.`,t+6]);
+        }
+      }
     } else phases.push([m.snap+40,'Release','No wood strike. No guide impulse applied.']);
   } else {
     phases.push([m.release, 'Lift off', 'Release both feet together. The wheels stay on the ground.']);
@@ -112,11 +125,19 @@ function breakdown(m, seek) {
   const last = m.at(m.land);
   $('#run-info').textContent = `${tricks[m.trick]} · ${stances[m.stance]} · ${surfaces[m.surface]}. ${m.direction === 1 ? 'Nose' : 'Tail'} first, ${Math.abs(last.x).toFixed(2)} m along track, ${Math.hypot(last.vx,last.vz).toFixed(2)} m/s horizontal speed at ${m.land} ms. Preparatory impulse above baseline: ${m.jumpImpulse.toFixed(1)} N·s.`;
   let previous=-1;
+  const sample={};
   return ms => {
     const active = phases.findLastIndex(([t]) => ms >= t);
+    if (m.settings.boned && ms<m.land) {
+      const f=m.at(ms,sample);
+      const offset=Math.round((f.z-m.centerZ)*m.settings.hand*1000);
+      $('#description').textContent=`Boned ollie · ${Math.abs(offset)} mm ${offset<0?'heel':'toe'} side · ${angle(-m.end*f.pitch)} lead end`;
+    }
     if (active===previous) return;
     previous=active;
-    $('#description').textContent = m.landing && ms>=m.land ? `${phases[active][1]} · ${phases[active][2]}` : descriptions[m.trick];
+    if (!m.settings.boned || ms>=m.land) {
+      $('#description').textContent = ms>=m.land || phases[active][1]==='Catch' ? `${phases[active][1]} · ${phases[active][2]}` : descriptions[m.trick];
+    }
     Array.from($('#sequence').children).forEach((b,i) => b.classList.toggle('active', i===active));
   };
 }
@@ -130,6 +151,11 @@ async function init() {
   buttons('#stance',stances,i => { stance = i; changePreset(); })(stance);
   buttons('#surface',surfaces,i => { surface = i; setup(); },() => '<span></span>')(surface);
   const selectPose = buttons('#poses',['Takeoff','Landing'],i=>skip(i ? model.land : 0));
+  const selectStyle = buttons('#ollie-style',['Boned','Classic'],i=>{
+    settings.boned=i===0;
+    controls();
+    setup();
+  });
   buttons('#panes',['Forces','Foot setup','Inputs & air'],i=>{
     ['#loads','#placement','#drives'].forEach((id,j)=>$(id).hidden=i!==j);
     $('#revert').hidden=i===0;
@@ -185,6 +211,8 @@ async function init() {
   }
   function controls() {
     $('#lock').checked=settings.fixedSurface!==undefined;
+    $('#ollie-style').hidden=trick!==1;
+    selectStyle(settings.boned ? 0 : 1);
     $('#air').checked=settings.air;
     for (const id of ['#positions','#forces','#wind']) $(id).replaceChildren();
     function slider(group,name,object,key,unit,scale,min,max,step=1) {
@@ -217,6 +245,7 @@ async function init() {
       slider('#forces','Pop force',settings,'popScale','%',100,0,140);
       slider('#forces','Guide force',settings,'guideScale','%',100,0,150);
       if(trick>1) slider('#forces',trick<4?'Flick reach':'Scoop force',settings,'spinScale','%',100,0,140);
+      if(settings.boned || trick===2 || trick===3) slider('#forces',settings.boned?'Return push':'Catch force',settings,'catchScale','%',100,0,140);
     }
     slider('#wind','Tailwind',settings,'wind',' m/s',1,-15,15,.5);
     slider('#wind','Crosswind',settings,'crosswind',' m/s',1,-15,15,.5);

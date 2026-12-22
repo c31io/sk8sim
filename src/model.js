@@ -23,18 +23,25 @@ export function preset(trick, stance, goofy = false) {
   // Landing inputs are in rider space. A shove can put the other end of the
   // board under each shoe; convert only after observing the contact pose.
   const landing = feet.map(({side}) => ({side,x:.18,z:.025,angle:9}));
-  return {feet,landing,hand,shoe:.27,share:.5,popScale:1,spinScale:1,guideScale:1,air:true,wind:0,crosswind:0};
+  return {feet,landing,hand,shoe:.27,share:.5,popScale:1,spinScale:1,guideScale:1,
+    boned:trick===1,catchScale:1,air:true,wind:0,crosswind:0};
 }
 
 function experiment(trick,stance,surface,settings) {
-  const commands = inputs(trick,stance,settings.fixedSurface ?? surface);
-  const {feet,hand,share,popScale,spinScale,guideScale,air,wind,crosswind}=settings;
+  const {feet,hand,share,popScale,spinScale,guideScale,air,wind,crosswind,boned,catchScale}=settings;
+  const commands = inputs(trick,stance,settings.fixedSurface ?? surface,hand,boned);
   const direction = stance===1 || stance===2 ? -1 : 1;
   const pop = feet.findIndex(f => f.pop);
   const end = pop<0 ? 0 : Math.sign(feet[pop].x);
   const pulses = [];
+  const returns = [];
   function apply(i,start,width,down,x=feet[i].x,z=feet[i].z,lateral=0,strike=false,flat=false) {
     pulses.push({foot:i,start,width,point:[x,.024+profile(x,z),z],force:[0,-down,lateral],strike,flat});
+  }
+  function airbornePush(list,foot,start,width,x,z,down,forward,lateral) {
+    const peak=Math.PI*500/width;
+    list.push({foot,start,width,point:[x,.024+profile(x,z),z],strike:true,
+      force:[-end*forward*peak,-down*peak,lateral*peak]});
   }
   const jumpV = Math.sqrt(2*9.81*1.70*.15);
   const popWidth = 40;
@@ -52,13 +59,20 @@ function experiment(trick,stance,surface,settings) {
     const width=24;
     const slide = [.0,.18,.19,.17,.14,.14][trick];
     const x = -end*Math.min(.342,Math.abs(guide.x)+slide);
-    const limit = Math.min(.097,halfWidth(x));
+    const limit = Math.min(.098,halfWidth(x));
     const reach = trick===2 || trick===3 ? spinScale : 1;
     const z = Math.min(limit,Math.max(-limit,guide.z+hand*(commands.edge*reach-[0,.035,-.005,.070,.033,.033][trick])));
-    const side = commands.side*hand*end*spinScale;
-    apply(1-pop,0,width,commands.guide*guideScale*Math.PI*500/width,x,z,side*Math.PI*500/width,true);
+    const down=commands.guide*guideScale;
+    airbornePush(pulses,1-pop,0,width,x,z,down,commands.forward*down,commands.side*spinScale*guideScale);
+    if (commands.delay && catchScale>0) {
+      const at=commands.delay, arm=boned ? .25 : .18;
+      airbornePush(returns,pop,at,boned ? 46 : 24,end*arm,commands.rearZ,
+        commands.rear*catchScale,0,commands.rearSide*catchScale);
+      airbornePush(returns,1-pop,at+(boned ? 0 : 12),boned ? 46 : 20,-end*arm,commands.frontZ,
+        commands.front*catchScale,0,commands.frontSide*catchScale);
+    }
   }
-  return {pulses,direction,end,jumpImpulse,riderMass:65,gripUntil:snap,velocity:[direction*3.6,0,0],
+  return {pulses,returns,direction,end,jumpImpulse,riderMass:65,gripUntil:snap,velocity:[direction*3.6,0,0],
     position:[0,surface ? .066 : .064,0], amplitude:surface ? .0014 : 0, rolling:surface ? .042 : .014,
     restitution:surface ? .36 : .46,wind:[direction*wind,0,hand*crosswind],density:air ? 1.225 : 0};
 }
@@ -89,6 +103,23 @@ function analyze(run,config) {
     inFlight:airborne && f.gap>.00001};
 }
 
+// Test the unassisted trajectory at the scheduled interception. Only load
+// an airborne, grip-up deck moving into the shoes. A missed flick or late
+// arrival gets no braking impulse. Never set a pose or an angular velocity.
+function intercept(run,result,config) {
+  const [rear]=config.returns;
+  if (!rear || !result.airborne || result.strike<0) return null;
+  const time=result.strike+rear.start;
+  if (time<=result.release || time>=result.land) return null;
+  const f=run.at(time);
+  if (f.gap<.035 || 1-2*(f.qx*f.qx+f.qz*f.qz)<Math.cos(Math.PI/6) || Math.abs(f.yaw)>.5) return null;
+  const rail=rear.point[2];
+  if (config.returns[1].start>rear.start) {
+    if (f.lx*rail>=0 || f.roll*rail<0) return null;
+  } else if (f.lz*config.end<=0) return null;
+  run.integrate([...config.pulses,...config.returns],run.duration);
+  return time;
+}
 function rideAway(run,result,settings) {
   const {land,wheels,inFlight}=result;
   const contact=run.at(land);
@@ -124,7 +155,10 @@ export async function loadModel(bytes) {
   return (trick,stance,surface,settings=preset(trick,stance)) => {
     const config=experiment(trick,stance,surface,settings);
     const run=solve(config);
-    const result=analyze(run,config);
+    let result=analyze(run,config);
+    const catchTime=intercept(run,result,config);
+    if (catchTime!==null) result=analyze(run,config);
+    const centerZ=run.at(snap).z;
     const landing=rideAway(run,result,settings);
     const sample={};
     const feet=settings.feet.map(foot => {
@@ -136,7 +170,7 @@ export async function loadModel(bytes) {
       }
       return {...foot,peak,time,snap:snapPeak};
     });
-    return {...result,...config,trick,stance,surface,feet,settings,landing,finish:landing?.finish ?? result.land,
+    return {...result,...config,trick,stance,surface,feet,settings,landing,catchTime,centerZ,finish:landing?.finish ?? result.land,
       gripDirection:run.gripDirection};
   };
 }
