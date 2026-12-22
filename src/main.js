@@ -309,6 +309,11 @@ async function init() {
   const selectCamera = buttons('#camera', views, i => view.setView(views[i]), i => i ? '' : '<i data-lucide="box"></i>');
   let trick = 2, stance = 0, mode = 0, surface = 0;
   let settings = preset(trick,mode,stance);
+  settings.high=true;
+  buttons('#height',['Flatground','Obstacle'],i=>{
+    settings.high=Boolean(i);
+    setup();
+  })(1);
   buttons('#tricks',tricks,i => { trick = i; changePreset(); },pictogram)(trick);
   buttons('#stance',stances,i => { stance = i; changePreset(); })(stance);
   buttons('#mode',modes,i => { mode = i; changePreset(); })(mode);
@@ -377,6 +382,7 @@ async function init() {
   function skip(t,refresh=false) { playing(false); seek(t,refresh); }
   function changePreset(reset=false) {
     const defaults = preset(trick,mode,stance);
+    defaults.high=settings.high;
     settings = reset ? defaults : {...defaults,shoe:settings.shoe,stiffness:settings.stiffness,carve:settings.carve,
       air:settings.air,wind:settings.wind,crosswind:settings.crosswind};
     controls();
@@ -473,6 +479,17 @@ async function init() {
     fitStatus.textContent='';
     model = simulate(trick, mode, surface, settings);
     $('h1').textContent = tricks[trick];
+    const passage=$('#passage');
+    passage.hidden=!model.obstacle;
+    if (model.obstacle) {
+      const {count,rod,height,clearance,time}=model.obstacle;
+      const mm=Math.round(Math.abs(clearance)*1000);
+      const status=clearance===null ? 'Incomplete' : clearance>0 ? `${mm} mm clear` : `${mm} mm clipped`;
+      passage.textContent=`${rod?'Rod':`${count} decks`} · ${(height*100).toFixed(1)} cm · ${status}`;
+      passage.classList.toggle('miss',!(clearance>0));
+      passage.title=`Inspect crossing at ${time} ms`;
+      passage.onclick=()=>skip(time);
+    }
     // A misplaced grip can prevent touchdown. Keep its sliders usable.
     canEditLanding=Boolean(model.landing) || model.catchTime!==null;
     $('#poses').hidden=!canEditLanding;

@@ -375,6 +375,68 @@ const escaped=simulate(2,2,1,unreachable);
 assert.equal(escaped.catchTime,null,'cannot catch a board beyond reach');
 assert.equal(escaped.landing,null);
 
+// Check the visible pose, not just the angles reported by the solver.
+const joints=[0,1].map(()=>({position:new Vector3(),quaternion:new Quaternion()}));
+function checkBody(m,t) {
+  const f=m.at(t);
+  const b=m.moveFeet(joints,f,t,true);
+  const center=b.upper.clone().multiplyScalar(.678);
+  for (const [i,l] of b.legs.entries()) {
+    const thigh=l.hip.clone().sub(l.knee), shin=l.knee.clone().sub(l.ankle);
+    near(thigh.length(),.42,1e-7); near(shin.length(),.43);
+    near(thigh.angleTo(shin),l.flex);
+    shin.normalize().applyQuaternion(joints[i].quaternion.clone().invert());
+    near(Math.atan2(shin.z,shin.y),l.bend);
+    near(Math.asin(shin.x),l.bank);
+    assert.ok(l.flex*deg>=4.999 && l.flex*deg<=150.001);
+    assert.ok(l.bend*deg>=-50.001 && l.bend*deg<=38.001 && Math.abs(l.bank)*deg<=30.001);
+    center.addScaledVector(l.hip,.05).addScaledVector(l.knee,.07325).addScaledVector(l.ankle,.02325)
+      .addScaledVector(l.heel,.00725).addScaledVector(l.toe,.00725);
+  }
+  near(center.x+f.x,f.riderX); near(center.y,f.riderY); near(center.z+f.z,f.riderZ);
+  for (const axis of ['x','y','z']) {
+    near(b.legL[axis]+b.upperL[axis],f['riderL'+axis]);
+    near(b.legP[axis]+b.upperP[axis],65*f['riderV'+axis]);
+  }
+  return b;
+}
+
+const highMargins=[];
+for (const [k,name] of [...tricks,'Classic ollie'].entries()) {
+  const trick=k===6 ? 1 : k;
+  let gap=Infinity;
+  for (const stance of stances.keys()) for (const mode of modes.keys()) for (const surface of surfaces.keys()) {
+    const p=preset(trick,mode,stance);
+    p.high=true;
+    if (k===6) p.boned=false;
+    const m=simulate(trick,mode,surface,p), o=m.obstacle;
+    const id=`${name} ${stances[stance]} ${modes[mode]} ${surfaces[surface]}`;
+    near(o.height,trick<=1 ? .824 : .618);
+    assert.ok(o.clearance>0 && o.time>m.release && o.time<m.land,`${id}: missed obstacle ${o.clearance}`);
+    gap=Math.min(gap,o.clearance);
+    assert.ok(m.landing && m.trucks.clearance>.001 && m.finish===m.land+900,`${id}: failed roll-away`);
+    if (trick===2 || trick===3) near(m.roll*deg,(trick===2?-360:360)*p.hand,8);
+    if (trick>=4) near(m.yaw*deg,(trick===4?180:-180)*p.hand*(mode===1?-1:1),8);
+    for (let t=0;t<m.finish;t+=16) checkBody(m,t);
+    for (const t of [Math.round(m.strike+12),600,o.time,m.land,m.finish]) checkBody(m,t);
+    if (!trick) {
+      assert.ok(o.rod && m.height<.1);
+      const launch=checkBody(m,m.release+120);
+      const early=launch.legL.clone(), upper=launch.upperL.clone();
+      const b=checkBody(m,o.time);
+      assert.ok(joints.every(j=>j.position.y>o.height),'both shoes tuck over the rod');
+      const exchange=b.legL.clone().sub(early);
+      assert.ok(exchange.length()>.1,'legs carry changing momentum in free flight');
+      near(b.upperL.clone().sub(upper).add(exchange).length(),0);
+    }
+  }
+  highMargins.push(Math.floor(gap*1000));
+}
+console.log(`112 obstacle passes with supported roll-aways. Minimum gaps in mm (${[...tricks,'Classic'].join(', ')}): ${highMargins.join(', ')}.`);
+const low=preset(1,0);
+low.high=true; low.popScale=0;
+assert.ok(!(simulate(1,0,0,low).obstacle.clearance>0),'removing pop must not lift the deck over the stack');
+
 let worstOffset=0, minSupport=Infinity, tightest=Infinity;
 let count=0, worst=0;
 const failures=[];
@@ -417,6 +479,7 @@ for (const [trick,name] of tricks.entries()) for (const [stance,rider] of stance
     near(m.at(m.trucks.time).clearance,m.trucks.clearance);
     tightest=Math.min(tightest,m.trucks.clearance);
     checkMotion(m,id);
+    checkBody(m,600);
     const exit=m.at(m.finish);
     assert.ok((exit.x-f.x)*m.direction>1 && exit.vx*m.direction>0,`${id}: no forward roll-away (${exit.x-f.x} m, ${exit.vx} m/s)`);
     assert.ok(exit.contact<4 && Math.abs(exit.gap)<.004 && 1-2*(exit.qx**2+exit.qz**2)>.98,`${id}: unstable roll-away (${exit.gap} m gap)`);

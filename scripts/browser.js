@@ -54,6 +54,28 @@ try {
     assert.ok(text.includes(`${side} foot`) && /\d+ N/.test(text) && /\d+ ms/.test(text) && /\d+ cm/.test(text), text);
   }
   const click = name => page.getByRole('button', {name, exact:true}).click();
+  await click('Skater dynamics');
+  const pass=page.locator('#passage');
+  await click('Side');
+  for (const [name,kind] of [['Ollie','4 decks'],['Hippie jump','Rod'],['Heelflip','3 decks'],
+    ['FS pop shove-it','3 decks'],['BS pop shove-it','3 decks'],['Kickflip','3 decks']]) {
+    await click(name);
+    assert.ok((await pass.innerText()).startsWith(kind) && (await pass.innerText()).endsWith('mm clear'),name);
+    await pass.click();
+    assert.ok(Number(await page.inputValue('#time'))>300);
+    const joints=page.locator('#joints');
+    assert.match(await joints.innerText(),/Knee flexion.*°/);
+    assert.equal(await page.locator('.skeleton .knee:visible').count(),2);
+    if (name==='Ollie' || name==='Hippie jump') await stage.screenshot({path:`.playwright/crossing-${kind[0]}.png`});
+  }
+  await page.click('#feet');
+  await page.fill('#time','600');
+  assert.ok(!(await page.locator('#joints').innerText()).includes('NaN'));
+  await page.click('#feet');
+  await click('3D');
+  await click('Skater dynamics');
+  await click('Flatground');
+  assert.ok(await pass.isHidden());
   const arrows=page.locator('#pushes .shaft:visible');
   const phase=name=>page.locator('#sequence').getByText(name,{exact:true}).click();
   const cursor=()=>page.locator('#cursor').evaluate(path=>path.getCTM().e);

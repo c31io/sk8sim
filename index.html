@@ -24,6 +24,7 @@
             <clipPath id="trail-area"><rect y="75" width="100%" height="100%"/></clipPath>
             <polyline class="trajectory" clip-path="url(#trail-area)"/>
             <path class="plumb"/>
+            <g class="skeleton"/>
             <ellipse class="ground-dot" rx="9" ry="4"/>
             <path class="horizontal"/><path class="vertical"/>
             <circle class="board-dot" r="5"/><circle class="rider-dot" r="7"/>
@@ -69,6 +70,7 @@
             <span><b>Skater COM</b> <span id="com-position"></span> <strong id="support" hidden></strong></span>
             <span><b>Velocity</b> <span id="com-velocity"></span></span>
           </div>
+          <div id="joints"></div>
           <div class="momentum-title">
             <strong>Angular momentum <small>kg·m²/s</small></strong>
             <span class="axes"><b>X · nose</b><b>Y · up</b><b>Z · across</b></span>
@@ -82,6 +84,8 @@
       <aside class="panel">
         <section class="setup">
           <h2><i data-lucide="sliders-horizontal"></i>Setup</h2>
+          <h3>Jump</h3><div class="group" id="height" role="group" aria-label="Jump setup"></div>
+          <button id="passage" hidden></button>
           <h3>Stance</h3><div class="group" id="stance" role="group" aria-label="Stance"></div>
           <h3>Riding mode</h3><div class="group" id="mode" role="group" aria-label="Riding mode"></div>
           <div class="group" id="ollie-style" role="group" aria-label="Ollie style" hidden></div>
@@ -131,7 +135,9 @@
     <h2 id="notes-title">Model notes</h2>
     <p>These are approximate inputs for one possible trajectory, not measured technique or coaching advice. The skater is 170 cm and 65 kg, equally skilled in every stance.</p>
     <h3>Skater dynamics</h3>
-    <p>Skater shows the estimated center of mass (COM), its dotted path, ground projection and horizontal distance from the board COM. The rider starts 55 cm above the deck, midway between the feet, moving with the board with zero initial angular momentum. Gravity, shoe reactions and air drag through the COM (estimated CdA 0.50 m²) determine its motion. There are no modeled joints or body orientation.</p>
+    <p>Skater shows the center of mass (COM), its path and ground projection. The rider starts in a deep crouch, COM 40 cm above the deck, moving with the board with zero angular momentum. Gravity, shoe reactions and air drag through the COM (estimated CdA 0.50 m²) determine its motion. Tucking a knee cannot change the whole rider’s flight.</p>
+    <p>The colored links connect hips, knees and ankles. Each thigh is 42 cm and each shin 43 cm. Knee flexion runs from 5° to 150°. Ankle bend is measured from the shin perpendicular to the sole: 38° toward the toes, 50° toward the heel and up to 30° sideways. These are assumed limits. The solver adjusts the requested shoe pose at a joint stop. A board outside leg reach cannot be caught or loaded on landing.</p>
+    <p>The diamond marks the remaining upper mass, including pelvis and arms. Each thigh, shin and foot carries 10%, 4.65% and 1.45% of rider mass respectively. The upper mass shifts to keep the weighted center on the computed COM. Legs and upper body share linear and angular momentum; the table shows their angular contributions about that COM. The model does not resolve individual arm, spine or muscle forces.</p>
     <p>Blue arrows show horizontal and vertical velocity. Teal and rose arrows show skater and board angular momentum directions about their own centers. Dot means toward you, cross means away. The signed plots use separate scales, the same time axis as Foot forces, and fixed world directions: X toward the initial nose, Y up, Z across the deck at the start. Angular momentum is not rotation speed. Shoe torques need not cancel about different centers.</p>
     <p>The rider is free to move relative to the airborne board. Catch points must be within an estimated 55 cm horizontally of the rider’s COM. After contact the skater adjusts pressure in response to rotation and sustained lateral wheel forces. Skater shows the distance from the projected COM to the nearest edge of the four-wheel footprint as the trucks steer. Leaving that footprint ends the run at Balance lost. This conservative check does not model recovery steps or prove stability in a turn.</p>
     <h3>Reading the board</h3>
@@ -144,9 +150,13 @@
     <p>Stance sets the rider’s natural front foot: left for Regular, right for Goofy. Either stance can ride all four modes. Normal rolls nose-first and pops the tail. Switch rolls tail-first and pops the nose. Fakie rolls tail-first and pops the tail. Nollie rolls nose-first and pops the nose. A hippie jump has no pop, so modes with the same rolling direction can give identical results.</p>
     <h3>Forces and rotation</h3>
     <p>Arrows show each foot’s push on the board in newtons. During the two-foot push and after landing, the display averages grip direction over up to 90 ms on each side of the current time. Downward loads, pop, scoop and flick are instantaneous. The chart shows only downward load. A cross in a circle points away from you, a dot points toward you. Choose Pop or Strike to inspect the peak push.</p>
+    <h3>Obstacle clearance</h3>
+    <p>Each deck stands on edge, 20.6 cm tall. Ollies cross four, flips and shove-its three. For a hippie jump the board goes under an 82.4 cm bar while the skater tucks both legs over it. Obstacle uses a stronger set of pushes; there is no prescribed board height. Select the clearance to inspect the closest pass.</p>
+    <p>For each run the simulator compares possible fixed obstacle positions near the apex and shows the best crossing. It sweeps samples of both deck faces, wheels and shoes through the obstacle. A negative gap means the attempt clips. This is a clearance measurement, not an impact simulation; the obstacle does not apply a force.</p>
+    <p>Pose references: <a href="https://commons.wikimedia.org/wiki/File:Ollie_1.ogv">ollie video</a>, <a href="https://commons.wikimedia.org/wiki/File:Hippy_Flip_on_arms.webm">hippy flip video</a> (leg tuck only), <a href="https://github.com/michaelnation26/skateboard_trick_classification/blob/master/readme_content/kickflip.gif">kickflip clip</a>, and the skatedeluxe sequences for <a href="https://www.skatedeluxe.com/en/g/skateboard-trick-tips/flat/how-to-heelflip">heelflip</a>, <a href="https://www.skatedeluxe.com/en/g/skateboard-trick-tips/flat/how-to-fs-pop-shove-it">frontside</a> and <a href="https://www.skatedeluxe.com/en/g/skateboard-trick-tips/flat/how-to-pop-shove-it">backside shove-its</a>. The poses are estimates, not motion capture.</p>
     <h3>Jump and pop</h3>
     <p>Playback starts with the upward push. Both feet build pressure together. At 280 ms the shared push fades over 20 ms while the popping foot takes over, then unloads over 26 ms. A shove-it keeps light toe pressure through the start of the rebound. A hippie jump releases both feet together. Select Transfer to inspect the overlap.</p>
-    <p>This idealized shape follows the timing pattern in <a href="https://www.thedailypush.com/content/how-to-increase-your-pop" target="_blank" rel="noopener">The Daily Push</a>, not a replay of a particular jump. The pop contributes to the same takeoff impulse as the jump, estimated for a rise of 15% of rider height. Changing pop force redistributes that effort. The boned ollie uses a 44 ms guide stroke, a 48 ms rear drag and a 36 ms braking load. Other guide strokes last 24 ms. These are fitted inputs, not measured forces or prescribed board angles.</p>
+    <p>This idealized shape follows the timing pattern in <a href="https://www.thedailypush.com/content/how-to-increase-your-pop" target="_blank" rel="noopener">The Daily Push</a>, not a replay of a particular jump. The pop contributes to the same takeoff impulse as the jump. Flatground targets a rise of 15% of rider height. Obstacle budgets 3.18 m/s of upward velocity change, or 3.85 m/s for the longer classic ollie. Changing pop force redistributes that effort. The boned ollie uses a 44 ms guide stroke, a 48 ms rear drag and a 36 ms braking load. Other guide strokes last 24 ms. These are fitted inputs, not measured forces or prescribed board angles.</p>
     <p>Along-track push scales a fitted push or pull on the deck during the loaded snap. A hippie jump shares it between the unloading feet. It changes the relative speed of the skater and board before release. It does not pull them together in flight.</p>
     <p>The 2.25 kg board starts at 3.6 m/s. The solver integrates linear and angular momentum at 2 kHz. Wheel and wood contacts apply impact, friction and rolling resistance against the local slope. The wheels are rounded ground contacts, not independent spinning bodies. Roughness is a fixed corrugated surface. The grid is a distance reference.</p>
     <p>On a pop shove-it, the feet wind up as pressure comes off the wheels. Opposing sideways pushes turn the rebounding deck while largely cancelling sideways motion. Shove force scales both pushes. Guide force changes only the guiding shoe’s contribution. The guide times its catch by comparing the time left to a half-turn with the estimated fall after its push. The popping foot settles as the low end starts coming back up.</p>
@@ -159,7 +169,7 @@
     <h3>Landing and roll-away</h3>
     <p>Foot setup → Landing sets a reach from the skater’s hips. At grip, the feet share the horizontal offset between skater and board. The actual positions carry through impact and roll-away. Changing a catching foot’s reach changes airborne torque and can cause a miss. On shove-its the guide foot catches first, the popping foot settles as the catch ends, and both keep their chosen across-deck line.</p>
     <p>For a classic ollie or hippie jump the feet line up during descent without adding a catch force. A hippie jump stays unloaded until the skater returns to the rolling board. For a wheels-down return within 20° of upright and 30° of the travel axis, both feet begin absorbing the landing at contact.</p>
-    <p>The stopping impulse comes from the rider’s downward momentum at touchdown. Absorption lasts 460 ms for boned ollies and 160 ms otherwise. Starting 80 ms after contact the skater shifts load between the feet and pressure up to 35 mm across the deck to damp body rotation. The soles stay planted. Shoe friction acts at the moving pressure points. A supported run continues for 900 ms after touchdown.</p>
+    <p>The stopping impulse comes from the rider’s downward momentum at touchdown. Absorption lasts 190 ms on obstacle runs, 460 ms for flatground boned ollies and 160 ms otherwise. The high classic ollie takes the load under the midsole. Starting 80 ms after contact the skater shifts load between the feet and pressure up to 35 mm across the deck to damp body rotation. The soles stay planted. Shoe friction acts at the moving pressure points. A supported run continues for 900 ms after touchdown.</p>
     <h3>Air</h3>
     <p>64 deck panels see the local flow from translation, spin and wind. Normal pressure, skin drag and truck drag apply both force and torque. Estimated coefficients: 1.17 normal, 0.012 tangential and 0.0038 m² effective drag area per axle. This is a quasi-steady approximation, not a wind-tunnel measurement. Positive wind blows with travel or toward the toes.</p>
     <h3>Current run</h3><p id="run-info"></p>

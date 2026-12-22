@@ -1,6 +1,7 @@
 import { Quaternion, Vector3 } from 'three/webgpu';
 import { halfWidth, profile } from './geometry.js';
 import { outside, toe, heel, rim } from './sole.js';
+import { bodyFrame, legSolver, momentumSolver } from './legs.js';
 
 const up = new Vector3(0,1,0);
 // Assumed active ankle recovery speed, radians per millisecond.
@@ -9,8 +10,8 @@ const smooth = t => t<=0 ? 0 : t>=1 ? 1 : t*t*(3-2*t);
 const mix = (a,b,t) => a+(b-a)*t;
 const pose = () => ({position:new Vector3(),quaternion:new Quaternion()});
 
-// The shoe origin is the ball pressure dot. These are kinematic illustrations
-// of the force schedule, never another source of impulses for the board.
+// The shoe origin is the ball marker. Build the intended trajectories,
+// then solve both legs together around the externally integrated COM.
 export function footMotion(model) {
   const {at,settings,snap,strike,land,landing,end,trick} = model;
   const {hand,spinScale,shoe} = settings;
@@ -34,8 +35,11 @@ export function footMotion(model) {
   const longitudinal = new Vector3(0,0,1);
   const shift = new Vector3();
 
+  const anchors=[new Vector3(),new Vector3()];
+  const anklePivot=new Vector3(0,.075,-.35*shoe);
   const paths = model.feet.map((foot,i)=>{
     const sign = i===0 ? 1 : -1;
+    const anchor=anchors[i];
     const heading = (f,h) => (h<0 ? Math.PI : 0)+sign*f.angle*Math.PI/180;
     const initial = heading(foot,hand);
     const slideStart = snap+model.overlap;
@@ -55,6 +59,7 @@ export function footMotion(model) {
       shift.set(sign*x,0,z).applyQuaternion(rotation);
       shift.x*=amount;
       shift.z*=amount;
+      anchor.copy(shift).multiplyScalar(shoe).applyQuaternion(ankle.copy(rotation).invert());
       out.position.sub(shift.multiplyScalar(shoe).applyQuaternion(out.quaternion));
       out.quaternion.multiply(rotation);
     }
@@ -99,11 +104,13 @@ export function footMotion(model) {
       if (sliding && !shove) {
         const u=(time-slideStart)/(strike-slideStart);
         const corner=flick ? smooth((u-.45)/.55)*Math.min(1,Math.abs(flick)) : 0;
-        drag(out,smooth(u/.45),corner);
+        drag(out,smooth((time-snap)/(strike-snap)),corner);
       }
     }
+    const ankle = new Quaternion();
     contact(from,release,off);
     const tipHeight=from.position.y+shift.copy(tip).applyQuaternion(from.quaternion).y;
+    const releaseAnchor=anchor.clone();
 
     // Follow the ball, not the moving center of pressure. Rolling the sole
     // now changes its clearance without swinging the foot around the grip.
@@ -196,9 +203,10 @@ export function footMotion(model) {
     const lift=apex-(from.position.y+to.position.y)/2;
     const startX=release.x-release.riderX, startZ=release.z-release.riderZ;
     const endX=touchdown.x-touchdown.riderX, endZ=touchdown.z-touchdown.riderZ;
-    const sideReach = .075*flick+.035*scoop;
-    const alongReach = -.105*end*Math.abs(flick);
-    const ankle = new Quaternion();
+    // A higher drive leaves less leg extension for the follow-through.
+    const sideReach = (settings.high ? .04 : .075)*flick+.035*scoop;
+    const alongReach = (settings.high ? -.06 : -.105)*end*Math.abs(flick);
+    const ankleFlick = (settings.high ? -.36 : -.52)*hand*flick+.025*scoop;
     return (out,frame,time)=>{
       if (time<=off || (end && strike<0 && !model.airborne)) {
         contact(out,frame,time);
@@ -208,15 +216,23 @@ export function footMotion(model) {
         // Interpolate from each shoe's release relative to the moving hips.
         // This leaves a missed board free to depart underneath the skater.
         const u=Math.min(1,(time-off)/(meet-off));
+        anchor.copy(releaseAnchor).lerp(anklePivot,smooth(u/.2)).multiplyScalar(1-smooth((u-.5)/.35));
         const reach=smooth(u/.20)*(1-smooth((u-.20)/.60));
         const drift=smooth(u);
         out.position.lerpVectors(from.position,to.position,drift);
         out.position.x+=mix(startX,endX,drift)+frame.riderX-frame.x+alongReach*reach;
         out.position.z+=mix(startZ,endZ,drift)+frame.riderZ-frame.z+sideReach*reach;
-        const gap=4*lift*u*(1-u);
+        const arc=4*u*(1-u);
+        // Lead knee folds first. The trailing leg stays tucked a little
+        // longer; both straighten again before taking the rider's weight.
+        let gap=arc*lift;
+        if (!end && settings.high) {
+          const phase=u+.045*sign*hand*model.direction*arc;
+          gap+=.37*(4*phase*(1-phase))**2;
+        }
         out.position.y=mix(from.position.y,to.position.y,u)+gap;
         out.quaternion.copy(from.quaternion).slerp(airborne,smooth(u/.28));
-        out.quaternion.multiply(ankle.setFromAxisAngle(lateral,reach*(-.52*hand*flick+.025*scoop)));
+        out.quaternion.multiply(ankle.setFromAxisAngle(lateral,reach*ankleFlick));
         out.quaternion.multiply(ankle.setFromAxisAngle(longitudinal,reach*twist));
         out.quaternion.slerp(to.quaternion,smooth((u-.48)/.52));
         if (grip && u>alignFrom) {
@@ -238,11 +254,12 @@ export function footMotion(model) {
           if (!flip) out.quaternion.slerp(rotation.multiplyQuaternions(board,grip.quaternion),align);
         }
         if (flick) {
-          // Aim the actual toe/heel below its release height, independent
-          // of shoe length, ankle rotation and the height of the jump.
+          // On a high jump the toe/heel drives down relative to the
+          // rising skater. Holding it near the floor locks the knee.
           const stroke=smooth(u/.20)*(1-smooth((u-.20)/.28));
           const offset=shift.copy(tip).applyQuaternion(out.quaternion).y;
-          out.position.y=mix(out.position.y,tipHeight-.05-offset,stroke*Math.min(1,Math.abs(flick)));
+          const rise=settings.high ? frame.riderY-release.riderY : 0;
+          out.position.y=mix(out.position.y,tipHeight-.05-offset+rise,stroke*Math.min(1,Math.abs(flick)));
         }
         if (rails.length && u>.50) {
           board.set(frame.qx,frame.qy,frame.qz,frame.qw);
@@ -258,8 +275,30 @@ export function footMotion(model) {
       }
     };
   });
-  return (feet,frame,time)=>{
-    paths[0](feet[0],frame,time);
-    paths[1](feet[1],frame,time);
+  const solve=legSolver(settings), body=bodyFrame();
+  function sample(out,feet,frame,time) {
+    for (let i=0;i<2;i++) {
+      anchors[i].set(0,0,0);
+      paths[i](feet[i],frame,time);
+    }
+    solve(out,feet,anchors,frame);
+  }
+  // Sampling either side, rather than differencing playback frames, also
+  // works on pause, backward seeks and changes of playback speed.
+  let prev,next,scratch,momentum;
+  const other={};
+  return (feet,frame,time,exchange=false)=>{
+    sample(body,feet,frame,time);
+    if (exchange) {
+      if (!momentum) {
+        prev=bodyFrame(); next=bodyFrame(); scratch=[pose(),pose()];
+        momentum=momentumSolver(model.riderMass);
+      }
+      const start=Math.max(0,time-1), stop=Math.min(model.finish,time+1);
+      sample(prev,scratch,at(start,other),start);
+      sample(next,scratch,at(stop,other),stop);
+      momentum(body,prev,next,(stop-start)/1000,frame);
+    }
+    return body;
   };
 }

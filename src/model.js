@@ -1,6 +1,10 @@
 import { halfWidth, profile } from './geometry.js';
 import { inputs } from './loads.js';
+import { elevatedInputs } from './high-loads.js';
+import { footMotion } from './foot-motion.js';
+import { obstacleClearance } from './obstacle.js';
 import { dynamics } from './dynamics.js';
+import { canPlant } from './legs.js';
 import { landingLoads, recovery } from './insole.js';
 import { takeoff, snap, popWidth, overlap } from './takeoff.js';
 import { stockStiffness, steering } from './trucks.js';
@@ -29,7 +33,7 @@ export function preset(trick, mode, stance = 0) {
   });
   const landing = feet.map(({side}) => ({side,x:.18,z:trick>=4 ? 0 : .025,angle:9}));
   return {feet,landing,hand,shoe:.27,share:.5,popScale:1,travelScale:1,spinScale:1,guideScale:1,
-    boned:trick===1,catchScale:1,air:true,wind:0,crosswind:0,stiffness:stockStiffness,carve:0};
+    boned:trick===1,high:false,catchScale:1,air:true,wind:0,crosswind:0,stiffness:stockStiffness,carve:0};
 }
 
 // Reach is specified from the hips. Project the horizontal rider/board
@@ -58,7 +62,8 @@ function gripPoint(settings,i,hand,f,shove) {
 
 function experiment(trick,mode,surface,settings) {
   const {feet,hand,share,popScale,spinScale,guideScale,air,wind,crosswind,boned,catchScale}=settings;
-  const commands = inputs(trick,mode,settings.fixedSurface ?? surface,hand,boned);
+  const drive=settings.high ? elevatedInputs : inputs;
+  const commands=drive(trick,mode,settings.fixedSurface ?? surface,hand,boned);
   const direction = mode===1 || mode===2 ? -1 : 1;
   const pop = feet.findIndex(f => f.pop);
   const end = pop<0 ? 0 : Math.sign(feet[pop].x);
@@ -72,7 +77,9 @@ function experiment(trick,mode,surface,settings) {
     list.push({foot,start,width,point:[x,.024+profile(x,z),z],strike:true,slide,rise,
       force:[-end*forward*peak,-down*peak,lateral*peak]});
   }
-  const jumpImpulse=65*Math.sqrt(2*9.81*1.70*.15);
+  // The classic ollie has no airborne brake and needs a longer jump.
+  const speed=settings.high ? (trick===1 && !boned ? 3.85 : 3.18) : Math.sqrt(2*9.81*1.70*.15);
+  const jumpImpulse=65*speed;
   const force=pop<0 ? 0 : commands.snapForce*popScale;
   const loads=takeoff(weight,jumpImpulse,share,pop,force,trick>=4);
   for (const [foot,curve] of loads.entries()) {
@@ -116,20 +123,19 @@ function experiment(trick,mode,surface,settings) {
       // reverse pitch; delayed guide pressure brakes the return to level.
       const rear=settings.landing[pop], front=settings.landing[1-pop];
       airbornePush(returns,pop,commands.delay,48,end*(rear.x+.032),commands.rearZ+hand*(rear.z-.025),
-        commands.rear*catchScale,-1.25*catchScale,commands.rearSide*catchScale,end*.08);
+        commands.rear*catchScale,-(commands.pull??1.25)*catchScale,commands.rearSide*catchScale,end*.08);
       airbornePush(returns,1-pop,commands.delay+46,36,-end*(front.x+.036),commands.frontZ+hand*(front.z-.025),
         commands.front*catchScale,0,commands.frontSide*catchScale,end*.054);
     } else if ((trick===2 || trick===3) && catchScale>0) {
       airbornePush(returns,pop,null,24,end*.18,commands.rearZ,
-        commands.rear*catchScale,0,0);
+        commands.rear*catchScale,0,(commands.rearSide??0)*catchScale);
       airbornePush(returns,1-pop,null,20,-end*.18,commands.frontZ,
-        commands.front*catchScale,0,0);
+        commands.front*catchScale,0,(commands.frontSide??0)*catchScale);
     }
   }
-  return {pulses,returns,direction,end,jumpImpulse,travel,snap,overlap,popWidth:pop<0 ? overlap : popWidth,duration:snap+820,
-    // At the start of extension, assume a low COM 55 cm above the deck,
-    // midway between the loaded soles. Its subsequent path is not constrained.
-    riderMass:65,riderOffset:[(feet[0].x+feet[1].x)/2,.018+.55,(pulses[0].point[2]+pulses[1].point[2])/2],
+  return {pulses,returns,direction,end,jumpImpulse,travel,snap,overlap,popWidth:pop<0 ? overlap : popWidth,duration:snap+(settings.high ? 1110 : 820),
+    // Start in a deep crouch so the legs can extend through touchdown.
+    riderMass:65,riderOffset:[(feet[0].x+feet[1].x)/2,.018+.40,(pulses[0].point[2]+pulses[1].point[2])/2],
     gripUntil:snap,velocity:[direction*3.6,0,0],stiffness:settings.stiffness,carve:hand*settings.carve,
     position:[0,surface ? .066 : .064,0], amplitude:surface ? .0014 : 0, rolling:surface ? .042 : .014,
     restitution:surface ? .36 : .46,wind:[direction*wind,0,hand*crosswind],density:air ? 1.225 : 0};
@@ -168,8 +174,7 @@ function analyze(run,config) {
     inFlight:airborne && f.gap>.00001};
 }
 
-// A reach envelope, not an anatomical leg model. The shoe may meet a
-// tilted deck, but it can't follow an inverted one around the roll axis.
+// Coarse horizontal reach and deck-tilt gates precede the leg solve.
 const catchTilt=Math.PI/9;
 const upright=f=>1-2*(f.qx*f.qx+f.qz*f.qz);
 function reachable(p,[a,b,c]) {
@@ -198,7 +203,7 @@ function meetShoe(push,p,time,strike,settings,shove) {
     grip.bank=Math.sign(point[2])*Math.min(spare,Math.atan(.006/.103));
   }
   point[1]=.024+profile(point[0],point[2]);
-  if (!reachable(p,point)) return false;
+  if (!reachable(p,point) || !canPlant(p,settings,grip,foot,hand)) return false;
   grip.plant=time;
   push.grip=grip;
   push.start=time-strike;
@@ -363,12 +368,12 @@ function rideAway(run,result,settings,paths,returns,catchTime) {
   trucks.clearance=contact.clearance;
   trucks.time=land;
   const hand=settings.hand*Math.sign(nose);
-  const absorb=settings.boned ? recovery : 160, duration=900;
+  const absorb=settings.high ? 190 : settings.boned ? recovery : 160, duration=900;
   // Absorb incoming vertical momentum, then support weight. The reaction
   // changes the rider's velocity; neither COM is reset at wheel contact.
   const impact=65*Math.max(0,-contact.riderVy);
   const peak=impact*Math.PI*500/absorb;
-  const curves=settings.boned ? landingLoads(weight,impact,settings.feet.findIndex(f=>f.pop)) : null;
+  const curves=settings.boned && !settings.high ? landingLoads(weight,impact,settings.feet.findIndex(f=>f.pop)) : null;
   // The saved touchdown frame already includes that substep's forces.
   // Start the full absorption curve on the next 0.5 ms step.
   const resume=land+.5;
@@ -403,8 +408,12 @@ function rideAway(run,result,settings,paths,returns,catchTime) {
     pose.time=land;
     return pose;
   });
-  if (feet.some(f=>Math.abs(f.z)>=halfWidth(f.x))) return null;
+  if (feet.some((f,i)=>Math.abs(f.z)>=halfWidth(f.x) || !canPlant(contact,settings,f,i,hand,0))) return null;
+  // For the long unbraked drop load the midsole, not the ball. A
+  // toe-biased landing with this much vertical speed can bite a wheel.
+  const midsole=settings.high && result.airborne && !returns.length ? hand*.025 : 0;
   feet.forEach(({x,z},i)=>{
+    z-=midsole;
     const point=[x,.024+profile(x,z),z];
     const start=curves ? resume+absorb : resume;
     pulses.push({foot:i,point,start,width:land+duration+1-start,force:[0,-weight/2,0],flat:true});
@@ -466,7 +475,10 @@ export async function loadModel(bytes) {
         if (value>foot.peak) {foot.peak=value;foot.time=t;}
       }
     }
-    return {...result,...config,trick,stance:settings.hand<0 ? 1 : 0,mode,surface,feet,driveTime,drivePeak,settings,landing,catchTime,centerZ,finish:landing?.finish ?? result.land,
+    const model={...result,...config,trick,stance:settings.hand<0 ? 1 : 0,mode,surface,feet,driveTime,drivePeak,settings,landing,catchTime,centerZ,finish:landing?.finish ?? result.land,
       paths,gripDirection:run.gripDirection};
+    model.moveFeet=footMotion(model);
+    if (settings.high) model.obstacle=obstacleClearance(model);
+    return model;
   };
 }

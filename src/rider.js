@@ -1,6 +1,74 @@
 import { Vector3 } from 'three/webgpu';
 import { supportMargin } from './model.js';
 
+function skeleton(svg) {
+  const group=svg.querySelector('.skeleton');
+  const leg=`<path class="links"/><path class="foot"/>
+    <circle class="hip" r="3"/><circle class="knee" r="4"/><circle class="ankle" r="3"/>`;
+  group.innerHTML=`<path class="torso"/>
+    <g class="left-leg">${leg}</g><g class="right-leg">${leg}</g>
+    <path class="upper" d="M0 -7L7 0 0 7 -7 0Z"><title>Upper body COM</title></path>`;
+  const torso=group.querySelector('.torso'), upper=group.querySelector('.upper');
+  const limbs=Array.from(group.querySelectorAll('g'),g=>({
+    links:g.querySelector('.links'), foot:g.querySelector('.foot'),
+    hip:g.querySelector('.hip'), knee:g.querySelector('.knee'), ankle:g.querySelector('.ankle')
+  }));
+  return (body,point)=>{
+    const pelvis=point(body.pelvis);
+    torso.setAttribute('d',`M${pelvis}L${point(body.upper,upper)}`);
+    for (let i=0;i<2;i++) {
+      const leg=body.legs[i], limb=limbs[i];
+      const hip=point(leg.hip,limb.hip), knee=point(leg.knee,limb.knee), ankle=point(leg.ankle,limb.ankle);
+      limb.links.setAttribute('d',`M${pelvis}L${hip} ${knee} ${ankle}`);
+      limb.foot.setAttribute('d',`M${point(leg.heel)}L${ankle} ${point(leg.toe)}`);
+    }
+  };
+}
+
+function jointReadout() {
+  const panel=document.querySelector('#joints');
+  panel.innerHTML=`<table aria-label="Leg joint angles">
+    <thead><tr><th>Joint angle</th><th class="left-leg">Left</th><th class="right-leg">Right</th></tr></thead>
+    <tbody>
+      <tr><th scope="row">Knee flexion</th><td></td><td></td></tr>
+      <tr><th scope="row">Ankle bend</th><td></td><td></td></tr>
+      <tr><th scope="row">Lateral bank</th><td></td><td></td></tr>
+    </tbody>
+  </table>
+  <table aria-label="Angular momentum about the skater COM">
+    <thead><tr><th>Angular momentum <span>about COM · kg·m²/s</span></th><th>X</th><th>Y</th><th>Z</th></tr></thead>
+    <tbody>
+      <tr><th scope="row">Legs</th><td></td><td></td><td></td></tr>
+      <tr><th scope="row" class="upper">Upper body</th><td></td><td></td><td></td></tr>
+      <tr><th scope="row" class="total">Skater</th><td></td><td></td><td></td></tr>
+    </tbody>
+  </table>`;
+  const [flex,bend,bank,legs,upper,total]=panel.querySelectorAll('tbody tr');
+  function value(cell,text) {
+    if (cell.textContent!==text) cell.textContent=text;
+  }
+  function degrees(radians) {
+    return `${(Math.round(radians*1800/Math.PI)/10).toFixed(1)}°`;
+  }
+  function momentum(row,x,y,z) {
+    value(row.cells[1],x.toFixed(2));
+    value(row.cells[2],y.toFixed(2));
+    value(row.cells[3],z.toFixed(2));
+  }
+  return (body,f)=>{
+    for (let i=0;i<2;i++) {
+      const leg=body.legs[i];
+      value(flex.cells[i+1],degrees(leg.flex));
+      value(bend.cells[i+1],degrees(leg.bend));
+      value(bank.cells[i+1],degrees(leg.bank));
+    }
+    const {legL,upperL}=body;
+    momentum(legs,legL.x,legL.y,legL.z);
+    momentum(upper,upperL.x,upperL.y,upperL.z);
+    momentum(total,f.riderLx,f.riderLy,f.riderLz);
+  };
+}
+
 // The scene follows the deck center in X/Z, but the path and both angular
 // momenta are in world axes. Project them with the same camera as the deck.
 export function riderOverlay(svg) {
@@ -38,7 +106,8 @@ export function riderOverlay(svg) {
   const trail=[];
   const position=document.querySelector('#com-position'), velocity=document.querySelector('#com-velocity');
   const warning=document.querySelector('#support');
-  return (camera,width,height,m,f,ms)=>{
+  const pose=skeleton(svg), readout=jointReadout();
+  return (camera,width,height,m,f,ms,body)=>{
     if (pathModel!==m) {
       pathModel=m;
       const sample={};
@@ -48,11 +117,23 @@ export function riderOverlay(svg) {
         trail.push(new Vector3(sample.riderX,sample.riderY,sample.riderZ));
       }
     }
-    function project(x,y,z) {
-      screen.set(x-f.x,y,z-f.z).project(camera);
+    function tracked(x,y,z) {
+      screen.set(x,y,z).project(camera);
       screen.x=(1+screen.x)*width/2;
       screen.y=(1-screen.y)*height/2;
     }
+    function project(x,y,z) {
+      tracked(x-f.x,y,z-f.z);
+    }
+    // Joint centers already follow the deck in X/Z, unlike the world trail.
+    function point(p,marker) {
+      tracked(p.x,p.y,p.z);
+      const xy=`${screen.x.toFixed(1)},${screen.y.toFixed(1)}`;
+      if (marker) marker.setAttribute('transform',`translate(${xy})`);
+      return xy;
+    }
+    pose(body,point);
+    readout(body,f);
     let points='';
     for (const p of trail) {
       project(p.x,p.y,p.z);

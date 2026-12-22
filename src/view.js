@@ -2,7 +2,7 @@ import * as T from 'three/webgpu';
 import { makeBoard, texture } from './board.js';
 import { steering } from './trucks.js';
 import { pushOverlay } from './pushes.js';
-import { footMotion } from './foot-motion.js';
+import { makeObstacle } from './obstacle.js';
 import { riderOverlay } from './rider.js';
 
 function grid(ctx, w) {
@@ -33,6 +33,7 @@ export async function createView(canvas, selectCamera) {
   const scene = new T.Scene();
   const camera = new T.OrthographicCamera(-1,1,1,-1,.01,10);
   const { board, soles, tail, nose } = makeBoard();
+  const drawObstacle=makeObstacle(scene);
   scene.add(...soles);
   const pushes = document.querySelector('#pushes');
   const drawPushes = pushOverlay(pushes);
@@ -80,7 +81,7 @@ export async function createView(canvas, selectCamera) {
     };
   }
   const poseTail = truckView(tail), poseNose = truckView(nose);
-  let azimuth, elevation, width, height, current, time, moveFeet;
+  let azimuth, elevation, width, height, current, time;
   const frame = {};
   function draw() {
     if (!current || !width || !height) return;
@@ -89,9 +90,11 @@ export async function createView(canvas, selectCamera) {
     board.position.y = y;
     board.quaternion.set(qx,qy,qz,qw);
     const airborne = Math.max(0,y-.082);
-    let lift = 0;
-    if (soles[0].visible) {
-      moveFeet(soles,frame,Math.round(time));
+    drawObstacle(current,frame);
+    const showRider=!rider.hasAttribute('hidden');
+    let lift=0,body;
+    if (soles[0].visible || showRider) {
+      body=current.moveFeet(soles,frame,Math.round(time),showRider);
       lift = Math.max(0,soles[0].position.y-y,soles[1].position.y-y);
     }
     // Height changes don't change scale in plan view. Keep the bolts a stable
@@ -99,16 +102,17 @@ export async function createView(canvas, selectCamera) {
     const side = Math.cos(elevation);
     const zoom = 1 + side*(airborne*.69 + Math.abs(pitch)*.26 + lift*.65);
     const verticalSpan = .59 + (1-side)*(current.trick>=4 ? .46 : .30);
-    const showRider=!rider.hasAttribute('hidden');
     const dx=showRider ? frame.riderX-x : 0, dz=showRider ? frame.riderZ-z : 0;
     const separation=Math.hypot(dx,dz);
-    const scale=showRider
-      ? Math.max((1.36+separation)/width,(1.35+side*Math.max(.7,frame.riderY-.42)+separation)/height)/2
-      : Math.max(1.005/width, verticalSpan/height)*zoom/2;
+    const top=showRider ? Math.max(body.upper.y,frame.riderY) : y+lift;
+    const crossing=current.obstacle ? 1-T.MathUtils.smoothstep(Math.abs(current.obstacle.x-x),.55,1.4) : 0;
+    const framing=showRider ? Math.max((1.48+separation)/width,(1.45+side*Math.max(.75,top-.38)+separation)/height)
+      : Math.max(1.005/width,verticalSpan/height)*zoom;
+    const scale=Math.max(framing,crossing*Math.max(1.64/width,(1.28+side*Math.max(.56,top-.14))/height))/2;
     camera.left = -width*scale; camera.right = -camera.left;
     camera.top = height*scale; camera.bottom = -camera.top;
     camera.updateProjectionMatrix();
-    const center=showRider ? frame.riderY/2 : y-airborne*.19+lift*.38;
+    const center=showRider ? top/2 : T.MathUtils.lerp(y-airborne*.19+lift*.38,Math.max(.82,top)/2,crossing*side);
     // Keep the original travel line fixed through the carve and jump.
     // Ease back into board tracking on the roll-away.
     const follow=current.settings.boned || current.settings.carve ? T.MathUtils.smoothstep(time,current.land,current.land+160) : 1;
@@ -128,7 +132,7 @@ export async function createView(canvas, selectCamera) {
     poseTail(frame.tailLean);
     poseNose(frame.noseLean);
     renderer.render(scene,camera);
-    if (showRider) drawRider(camera,width,height,current,frame,time);
+    if (showRider) drawRider(camera,width,height,current,frame,time,body);
     drawPushes(camera,width,height,frame,current,time);
     canvas.dataset.backend = 'webgpu';
   }
@@ -161,7 +165,6 @@ export async function createView(canvas, selectCamera) {
     setup(result) {
       if (current && current.settings.hand !== result.settings.hand) azimuth += Math.PI;
       current = result;
-      moveFeet = footMotion(current);
       for (const sole of soles) sole.scale.setScalar(current.settings.shoe);
     },
     showFeet(value) {
