@@ -71,13 +71,25 @@ function deckSurface(top, bottom = null) {
   return geometry;
 }
 
+const outline = new T.Shape();
+outline.moveTo(120,9);
+outline.bezierCurveTo(199,4,239,67,233,164);
+outline.bezierCurveTo(229,239,185,285,192,361);
+outline.bezierCurveTo(199,429,219,484,181,533);
+outline.bezierCurveTo(145,578,58,565,34,502);
+outline.bezierCurveTo(14,450,43,347,31,289);
+outline.bezierCurveTo(-7,135,3,26,120,9);
+
 function sole(ctx, w, h, left) {
+  ctx.fillStyle = 'white'; ctx.fillRect(0,0,w,h);
   if (left) { ctx.translate(w,0); ctx.scale(-1,1); }
-  const outline = new Path2D('M 120 9 C 199 4 239 67 233 164 C 229 239 185 285 192 361 C 199 429 219 484 181 533 C 145 578 58 565 34 502 C 14 450 43 347 31 289 C -7 135 3 26 120 9 Z');
+  ctx.beginPath();
+  for (const {x,y} of outline.getPoints()) ctx.lineTo(x,y);
+  ctx.closePath();
   ctx.fillStyle = left ? '#7454fc' : '#ff792e';
-  ctx.fill(outline);
-  ctx.lineWidth = 7; ctx.strokeStyle = '#ffffff'; ctx.stroke(outline);
-  ctx.save(); ctx.clip(outline);
+  ctx.fill();
+  ctx.lineWidth = 7; ctx.strokeStyle = '#ffffff'; ctx.stroke();
+  ctx.save(); ctx.clip();
   ctx.lineWidth = 4; ctx.strokeStyle = '#ffffff52';
   for (let y = 28; y < h; y += 26) {
     ctx.beginPath(); ctx.moveTo(10,y); ctx.lineTo(115,y+26); ctx.lineTo(w-10,y); ctx.stroke();
@@ -135,29 +147,18 @@ export function makeBoard() {
       add(nut,metal,x,-.055,z).rotation.x = Math.PI/2;
     }
   }
+  // Extruded soles stay readable edge-on. Their local origin is the same
+  // ball-of-foot point as the pressure marker, at every shoe length.
   const soles = [true,false].map(left => {
     const map = texture(240,576,(ctx,w,h) => sole(ctx,w,h,left));
-    const mesh = add(new T.PlaneGeometry(.107,.253,8,24), new T.MeshBasicMaterial({
-      map, transparent:true, opacity:.91, depthWrite:false, side:T.DoubleSide,
-    }));
-    mesh.renderOrder = 3;
-    return mesh;
+    const points = outline.getPoints().map(p=>p.set((left ? 1 : -1)*.39*(p.x/240-.5),p.y/576-.28));
+    const geometry = new T.ExtrudeGeometry(new T.Shape(points),{depth:.048,bevelEnabled:false});
+    const {position,uv}=geometry.attributes;
+    for (let i=0;i<position.count;i++) uv.setXY(i,.5-position.getX(i)/.39,.72-position.getY(i));
+    geometry.rotateX(-Math.PI/2);
+    const face = new T.MeshBasicMaterial({map});
+    const edge = new T.MeshStandardMaterial({color:left ? 0x927dff : 0xff924d});
+    return new T.Mesh(geometry,[face,edge]);
   });
-  function place(feet,hand,shoe) {
-    soles.forEach(({geometry},i) => {
-      const { x, z } = feet[i];
-      const { position, uv } = geometry.attributes;
-      const a = (i ? -1 : 1)*feet[i].angle*Math.PI/180;
-      for (let j = 0; j < position.count; j++) {
-        const u = (uv.getX(j)-.5)*shoe*.39, v = (uv.getY(j)-.72)*shoe;
-        const px = x + hand*(v*Math.sin(a) - u*Math.cos(a));
-        const pz = z + hand*(v*Math.cos(a) + u*Math.sin(a));
-        const y = profile(Math.max(-.39,Math.min(.415,px)), Math.max(-.103,Math.min(.103,pz)));
-        position.setXYZ(j,px,y+.010,pz);
-      }
-      position.needsUpdate = true;
-      geometry.computeBoundingSphere();
-    });
-  }
-  return { board, soles, place };
+  return { board, soles };
 }

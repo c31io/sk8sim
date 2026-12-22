@@ -3,6 +3,8 @@ import { readFile } from 'node:fs/promises';
 import { loadModel, preset, tricks, stances, surfaces } from '../src/model.js';
 import { dynamics } from '../src/dynamics.js';
 import { halfWidth } from '../src/geometry.js';
+import { Quaternion, Vector3 } from 'three/webgpu';
+import { footMotion } from '../src/foot-motion.js';
 
 const bytes = await readFile('public/physics.wasm');
 const solve = await dynamics(bytes);
@@ -48,6 +50,63 @@ const rest=solve({velocity:[0,0,0],duration:200}).at(200);
 near(rest.y,.082,.0002); near(rest.vy,0,.001);
 console.log('Free fall, linear/angular impulse, angular momentum, rest contact and relative wind passed.');
 
+function checkMotion(m,id) {
+  const move = footMotion(m);
+  const feet = [0,1].map(()=>({position:new Vector3(),quaternion:new Quaternion()}));
+  const frame = {};
+  function seek(t) {
+    m.at(t,frame);
+    move(feet,frame,t);
+  }
+  const local = new Vector3(), inverse = new Quaternion();
+  function onBoard(i) {
+    inverse.set(frame.qx,frame.qy,frame.qz,frame.qw).invert();
+    local.copy(feet[i].position);
+    local.y-=frame.y;
+    return local.applyQuaternion(inverse);
+  }
+  seek(0);
+  m.feet.forEach((f,i)=>{
+    near(onBoard(i).x,f.x); near(onBoard(i).z,f.z);
+  });
+  if (m.trick) {
+    const i=m.feet.findIndex(f=>!f.pop);
+    const side=m.feet[i].side;
+    const start=Math.abs(m.feet[i].x);
+    seek(Math.round((m.snap+m.strike)/2));
+    const halfway=Math.abs(onBoard(i).x);
+    seek(Math.round(m.strike+12));
+    assert.ok(start<halfway && halfway<Math.abs(onBoard(i).x),`${id}: guide must slide toward the raised end`);
+    const guide=feet[i].position;
+    near(guide.x,frame[`${side}PointX`],.0021);
+    near(guide.y-frame.y,frame[`${side}PointY`],.0021);
+    near(guide.z,frame[`${side}PointZ`],.0021);
+    if (m.trick===2 || m.trick===3) {
+      const off=m.strike+24;
+      seek(Math.round(off+.20*(m.land-off)));
+      const edge=(m.trick===2?-1:1)*m.settings.hand;
+      assert.ok(guide.z*edge>.103,`${id}: flick must exit the correct rail`);
+    }
+  }
+  const mid=Math.round((m.release+m.land)/2);
+  seek(mid);
+  for (const [i,f] of feet.entries()) {
+    assert.ok(f.position.y>frame.y+.10,`${id}: airborne foot ${i} must clear the rotating deck`);
+    assert.ok(f.position.x*m.settings.hand*(i?-1:1)>0,`${id}: feet should not cross during a shove`);
+    near(f.quaternion.length(),1);
+  }
+  const before=feet[0].position.clone();
+  seek(m.land-1);
+  const returning=feet[0].position.clone();
+  seek(m.land);
+  assert.ok(returning.distanceTo(feet[0].position)<.015,`${id}: jump at touchdown`);
+  m.landing.feet.forEach((f,i)=>{
+    near(onBoard(i).x,f.x); near(onBoard(i).z,f.z);
+  });
+  seek(mid);
+  near(before.distanceTo(feet[0].position),0);
+}
+
 let count=0, worst=0;
 const failures=[];
 for (const [trick,name] of tricks.entries()) for (const [stance,label] of stances.entries()) {
@@ -77,6 +136,7 @@ for (const [trick,name] of tricks.entries()) for (const [stance,label] of stance
     }
     const landing=m.landing;
     assert.ok(landing && m.land<landing.rolling && landing.rolling<m.finish,`${id}: missing roll-away`);
+    checkMotion(m,id);
     const exit=m.at(m.finish);
     assert.ok((exit.x-f.x)*m.direction>1 && exit.vx*m.direction>0,`${id}: no forward roll-away (${exit.x-f.x} m, ${exit.vx} m/s)`);
     assert.ok(exit.contact<4 && Math.abs(exit.gap)<.004 && 1-2*(exit.qx**2+exit.qz**2)>.98,`${id}: unstable roll-away (${exit.gap} m gap)`);
@@ -126,8 +186,10 @@ const missed=simulate(2,0,0,custom);
 assert.equal(missed.airborne,false,'no launch from a missing pop');
 assert.equal(missed.landing,null,'a missed pop must not invent a catch');
 assert.equal(missed.finish,missed.land);
+checkMotion(simulate(2,3,1,preset(2,3,true)),'goofy nollie kickflip');
 const goofy=preset(4,0,true);
 const normal=simulate(4,0,0,goofy);
+checkMotion(normal,'goofy frontside shove');
 assert.ok(normal.landing.feet[0].x>0 && normal.landing.feet[1].x<0,'goofy shove swaps deck ends');
 const touchdown=normal.at(normal.land);
 const settled=normal.at(normal.finish);

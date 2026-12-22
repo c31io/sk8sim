@@ -29,14 +29,17 @@ try {
       const ctx = new OffscreenCanvas(img.width,img.height).getContext('2d');
       ctx.drawImage(img,0,0);
       const {data} = ctx.getImageData(0,img.height*.2,img.width,img.height*.6);
-      let grip = 0, purple = 0, orange = 0;
+      let grip = 0, purple = 0, orange = 0, purpleX = 0;
       for (let i = 0; i < data.length; i += 4) {
         const r = data[i], g = data[i+1], b = data[i+2];
         if (r < 75 && g < 75 && b < 95) grip++;
-        if (b > 170 && b-r > 70 && b-g > 85) purple++;
+        if (b > 170 && b-r > 70 && b-g > 85) {
+          purple++;
+          purpleX+=(i/4)%img.width;
+        }
         if (r > 180 && r-g > 75 && r-b > 100) orange++;
       }
-      return {grip,purple,orange};
+      return {grip,purple,orange,purpleX:purpleX/purple};
     },png.toString('base64'));
   }
   const visible = await pixels();
@@ -60,9 +63,23 @@ try {
   await click('Foot push directions');
   await click('Top');
   assert.equal(await page.locator('#pushes .axial path:visible').count(),2,'top view must show pressure into the deck');
+  const ready=await pixels();
+  await page.fill('#time','310');
+  const sliding=await pixels();
+  assert.ok(sliding.purpleX<ready.purpleX-25 && sliding.orange>800,'front sole slides up the grip as the back foot pops');
   await phase('Strike');
   assert.equal(await arrows.count(),1);
   assert.match(await page.locator('#pushes text:visible').textContent(),/^L/);
+  const flick=await pixels();
+  assert.ok(flick.purpleX<sliding.purpleX-20 && flick.orange>800,'guide foot reaches the kick at strike');
+  await click('3D');
+  await stage.screenshot({path:'.playwright/slide.png'});
+  await page.fill('#time','440');
+  await stage.screenshot({path:'.playwright/flick.png'});
+  assert.equal(await page.locator('#pushes text:visible').count(),0);
+  const clear=await pixels();
+  assert.ok(clear.purple>800 && clear.orange>800,'both shoes stay visible as the deck flips');
+  await click('Top');
   await click('FS pop shove-it');
   await phase('Pop');
   const [front]=await vertical();
@@ -122,7 +139,7 @@ try {
   await page.locator('#time').press('ArrowLeft');
   assert.equal(await page.locator('#pushes text:visible').count(),0,'no shoe forces during flight');
   const airborne=await pixels();
-  assert.ok(airborne.purple<riding.purple/2 && airborne.orange<riding.orange/2,'scrubbing back before touchdown removes both soles');
+  assert.ok(airborne.purple>800 && airborne.orange>800,'both shoes remain visible just before touchdown');
   await click('Restart');
   assert.equal(await page.inputValue('#time'),'0');
   await page.setViewportSize({ width:390, height:844 });

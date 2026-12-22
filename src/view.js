@@ -1,6 +1,7 @@
 import * as T from 'three/webgpu';
 import { makeBoard, texture } from './board.js';
 import { pushOverlay } from './pushes.js';
+import { footMotion } from './foot-motion.js';
 
 function grid(ctx, w) {
   ctx.strokeStyle = '#838da84f';
@@ -29,7 +30,8 @@ export async function createView(canvas, selectCamera) {
   renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
   const scene = new T.Scene();
   const camera = new T.OrthographicCamera(-1,1,1,-1,.01,10);
-  const { board, soles, place } = makeBoard();
+  const { board, soles } = makeBoard();
+  scene.add(...soles);
   const pushes = document.querySelector('#pushes');
   const drawPushes = pushOverlay(pushes);
   const sun = new T.DirectionalLight(0xfff7ed, 2.1);
@@ -53,7 +55,7 @@ export async function createView(canvas, selectCamera) {
     spot.position.set(x,.001,z); spot.renderOrder = 2;
     contacts.push(spot);
   }
-  let azimuth, elevation, width, height, current, time, placements, feet = true;
+  let azimuth, elevation, width, height, current, time, moveFeet;
   const frame = {};
   function draw() {
     if (!current || !width || !height) return;
@@ -62,12 +64,21 @@ export async function createView(canvas, selectCamera) {
     board.position.y = y;
     board.quaternion.set(qx,qy,qz,qw);
     const airborne = Math.max(0,y-.082);
-    const zoom = 1 + airborne*.69 + Math.abs(pitch)*.26;
-    const scale = Math.max(1.005/width, .59/height)*zoom/2;
+    let lift = 0;
+    if (soles[0].visible) {
+      moveFeet(soles,frame,Math.round(time));
+      lift = Math.max(0,soles[0].position.y-y,soles[1].position.y-y);
+    }
+    // Height changes don't change scale in plan view. Keep the bolts a stable
+    // distance apart as the feet slide, with room for the board to turn.
+    const side = Math.cos(elevation);
+    const zoom = 1 + side*(airborne*.69 + Math.abs(pitch)*.26 + lift*.65);
+    const verticalSpan = .59 + (1-side)*(current.trick>=4 ? .46 : .30);
+    const scale = Math.max(1.005/width, verticalSpan/height)*zoom/2;
     camera.left = -width*scale; camera.right = -camera.left;
     camera.top = height*scale; camera.bottom = -camera.top;
     camera.updateProjectionMatrix();
-    const center = y - airborne*.19;
+    const center = y - airborne*.19 + lift*.38;
     camera.position.set(2*Math.sin(azimuth)*Math.cos(elevation),center+2*Math.sin(elevation),2*Math.cos(azimuth)*Math.cos(elevation));
     camera.lookAt(0,center,0);
     ground.position.x = -x % .12;
@@ -79,17 +90,6 @@ export async function createView(canvas, selectCamera) {
     contacts.forEach(spot => {
       const lift = airborne + spot.position.x*Math.sin(pitch);
       spot.material.opacity = .61 * Math.max(0,1-Math.max(0,lift)*28);
-    });
-    const landed = current.landing && time >= current.land;
-    const pose = landed ? current.landing : current;
-    if (placements !== pose) {
-      place(pose.feet,landed ? pose.hand : current.settings.hand,current.settings.shoe);
-      placements = pose;
-    }
-    soles.forEach((sole,i) => {
-      const off = current.feet[i].pop ? current.snap + 40 : current.snap;
-      sole.visible = feet && (landed || time < off);
-      sole.material.opacity = landed ? .93 : .93 * T.MathUtils.clamp((off-time)/26,0,1);
     });
     renderer.render(scene,camera);
     drawPushes(camera,width,height,frame);
@@ -124,8 +124,13 @@ export async function createView(canvas, selectCamera) {
     setup(result) {
       if (current && current.settings.hand !== result.settings.hand) azimuth += Math.PI;
       current = result;
+      moveFeet = footMotion(current);
+      for (const sole of soles) sole.scale.setScalar(current.settings.shoe);
     },
-    showFeet(value) { feet = value; draw(); },
+    showFeet(value) {
+      for (const sole of soles) sole.visible = value;
+      draw();
+    },
     showPushes(value) { pushes.toggleAttribute('hidden',!value); draw(); },
     seek(ms) { time = ms; draw(); },
   };
