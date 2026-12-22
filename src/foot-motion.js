@@ -1,6 +1,6 @@
 import { Quaternion, Vector3 } from 'three/webgpu';
 import { halfWidth, profile } from './geometry.js';
-import { outside, inside, toe, heel, rim } from './sole.js';
+import { outside, toe, heel, rim } from './sole.js';
 
 const up = new Vector3(0,1,0);
 const smooth = t => t<=0 ? 0 : t>=1 ? 1 : t*t*(3-2*t);
@@ -11,7 +11,7 @@ const pose = () => ({position:new Vector3(),quaternion:new Quaternion()});
 // of the force schedule, never another source of impulses for the board.
 export function footMotion(model) {
   const {at,settings,snap,strike,land,landing,end,trick} = model;
-  const {hand,spinScale,boned,shoe} = settings;
+  const {hand,spinScale,shoe} = settings;
   const board = new Quaternion(), rotation = new Quaternion(), normal = new Vector3();
   const flip = trick===2 || trick===3;
   const guide = model.pulses.find(p=>p.strike && !model.feet[p.foot].pop);
@@ -78,8 +78,7 @@ export function footMotion(model) {
     const target = landing?.feet[i];
     const finalHeading = shove && intercept ? heading(settings.landing[i],-hand) :
       target ? heading(target,landing.hand) : initial;
-    const startX=sliding ? guide.point[0]+guide.slide/2 : foot.x;
-    const startZ=sliding ? guide.point[2] : foot.z;
+    const path=model.paths?.[i];
     // During the approach the far rail can still be higher than the catch
     // point. Bound the grip under this shoe by its four outer corners.
     const rails=[];
@@ -112,31 +111,41 @@ export function footMotion(model) {
     contact(from,release,off);
     const tipHeight=from.position.y+shift.copy(tip).applyQuaternion(from.quaternion).y;
 
-    // After the outside-edge stroke, roll through flat onto the opposite
-    // edge. The sole faces the raised end at full extension. Unbank as the
-    // guide loads the kick again to stop the rear foot's pitch correction.
-    function extension(out,frame,time,settle) {
-      const pull=model.catchTime;
-      const reach=smooth((time-off)/(pull-off));
-      const retract=smooth((time-pull)/(meet-pull));
-      const [x,,z]=intercept.point;
-      const u=target ? smooth((time-settle)/Math.max(1,land-settle)) : 0;
-      const extended=startX-end*.014;
-      const px=mix(mix(mix(startX,extended,reach),x,retract),target?.x ?? x,u);
-      const pz=mix(mix(startZ,z,retract),target?.z ?? z,u);
-      planted(out,frame,px,pz,mix(initial,finalHeading,reach));
-      const roll=mix(-.86,1.15,reach)*(1-smooth((time-pull-24)/(settle-pull-24)));
-      const edge=roll<0 ? outside : inside;
-      rotation.setFromAxisAngle(longitudinal,sign*roll);
-      bank(out,edge.x,edge.z,smooth(Math.abs(roll)/.45));
-      out.position.y+=.009*4*reach*(1-reach);
+    // Follow the ball, not the moving center of pressure. Rolling the sole
+    // now changes its clearance without swinging the foot around the grip.
+    let plantedLift;
+    if (path) {
+      board.set(release.qx,release.qy,release.qz,release.qw).invert();
+      shift.copy(from.position);
+      shift.y-=release.y;
+      shift.applyQuaternion(board);
+      const startX=shift.x, startZ=shift.z;
+      const moving={x:0,z:0};
+      const dip=model.catchTime+model.returns[0].width/2;
+      return (out,frame,time)=>{
+        if (time<=off) return contact(out,frame,time);
+        if (time>=path.plant) {
+          planted(out,frame,path.planted.x,path.planted.z,finalHeading);
+          clearRim(out,frame,true);
+          return;
+        }
+        const reach=smooth((time-off)/(path.start-off));
+        path.at(time,frame,moving);
+        planted(out,frame,mix(startX,moving.x,reach),mix(startZ,moving.z,reach),mix(initial,finalHeading,reach));
+        if (!foot.pop) {
+          const unbank=smooth((time-dip)/(meet+intercept.width-dip));
+          const roll=mix(-.86,1.15,reach)*(1-unbank);
+          out.quaternion.multiply(rotation.setFromAxisAngle(longitudinal,sign*roll));
+        }
+        clearRim(out,frame,false);
+        out.position.y+=(foot.pop ? .032 : .009)*4*reach*(1-reach);
+      };
     }
     // A tangent at the ball cuts into the concave when the shoe flattens
     // across a kick. Support the rigid outline on the high part of the grip.
-    let plantedLift;
-    function clearRim(out,frame,time) {
+    function clearRim(out,frame,locked) {
       let lift=plantedLift;
-      if (time<land || lift===undefined) {
+      if (!locked || lift===undefined) {
         rotation.copy(board).invert();
         normal.copy(out.position);
         normal.y-=frame.y;
@@ -149,7 +158,7 @@ export function footMotion(model) {
             lift=Math.max(lift,.006+profile(shift.x,shift.z)-shift.y);
           }
         }
-        if (time>=land) plantedLift=lift;
+        if (locked) plantedLift=lift;
       }
       if (lift>0) out.position.add(shift.set(0,lift+.00001,0).applyQuaternion(board));
     }
@@ -161,16 +170,9 @@ export function footMotion(model) {
         return;
       }
       const settle=meet+intercept.width;
-      if (boned && !foot.pop) return extension(out,frame,time,settle);
       const u=target ? smooth((time-settle)/Math.max(1,land-settle)) : 0;
-      const slide=boned ? smooth((time-off)/(meet-off)) : 1;
-      const stroke=Math.max(0,Math.min(1,(time-meet+.25)/intercept.width));
-      const px=mix(mix(startX,x-intercept.slide/2,slide)+stroke*intercept.slide,target?.x ?? x,u);
-      const pz=mix(mix(startZ,z,slide),target?.z ?? z,u);
-      planted(out,frame,px,pz,mix(initial,finalHeading,slide));
-      if (boned) {
-        out.position.y+=.032*4*slide*(1-slide);
-      } else if (flip) {
+      planted(out,frame,mix(x,target?.x ?? x,u),mix(z,target?.z ?? z,u),finalHeading);
+      if (flip) {
         const toeSide=z*hand>0;
         pivot(out,(toeSide ? .20 : -.43)*shoe*(1-u),(toeSide ? .14 : -.14)*(1-u));
       }
@@ -193,9 +195,8 @@ export function footMotion(model) {
     return (out,frame,time)=>{
       if (time<=off || (end && strike<0 && !model.airborne)) {
         contact(out,frame,time);
-      } else if (intercept && (boned || time>=meet)) {
+      } else if (intercept && time>=meet) {
         riding(out,frame,time);
-        if (boned) clearRim(out,frame,time);
       } else if (target && time>=land) {
         planted(out,frame,target.x,target.z,finalHeading);
       } else {

@@ -195,6 +195,8 @@ function checkMotion(m,id) {
           assert.ok(gap>=0 && gap<.04,`${id}: ${gap} m sole clearance at ${t}`);
         }
       }
+      seek(Math.round(m.catchTime));
+      const startPull=onBoard(1-i).x;
       seek(Math.round(m.catchTime+24));
       const across=(frame.z-m.centerZ)*hand;
       assert.ok(across>.020 && across<.032,`${id}: toe-side displacement ${across}`);
@@ -203,15 +205,34 @@ function checkMotion(m,id) {
       assert.ok(sole.x*-m.end>.85 && onBoard(i).x*-m.end>.30,`${id}: extended guide sole faces forward`);
       assert.ok(frame[back]>0 && frame[`${back}ForceX`]*m.end>0 && !frame[side],`${id}: independent rear drag`);
       const rearX=onBoard(1-i).x;
+      const pressureX=frame[`${back}PointX`];
       seek(Math.round(m.catchTime+44));
-      assert.ok((onBoard(1-i).x-rearX)*m.end>.03 && frame.lz*m.end<0,`${id}: rear drag reverses pitch`);
-      near(feet[1-i].position.x,frame[`${back}PointX`],.001);
+      const endPull=onBoard(1-i).x;
+      assert.ok((endPull-startPull)*m.end>.03 && (endPull-rearX)*m.end>0 && frame.lz*m.end<0,`${id}: rear drag reverses pitch`);
+      assert.ok((frame[`${back}PointX`]-pressureX)*m.end>.03,`${id}: pressure travels back across the shoe`);
+      const underfoot=new Vector3(frame[`${back}PointX`],frame.y+frame[`${back}PointY`],frame[`${back}PointZ`])
+        .sub(feet[1-i].position).applyQuaternion(feet[1-i].quaternion.clone().invert());
+      assert.ok(Math.abs(underfoot.x)<.18*m.settings.shoe,`${id}: rear stroke leaves the sole`);
       assert.ok(frame[`${back}ForceZ`]*hand<0 && m.at(m.catchTime+64)[`${side}ForceZ`]*hand<0,`${id}: sequential lateral recovery`);
       const approach=m.at(m.land-3);
       assert.ok(Math.abs(approach.pitch)<.5/deg && Math.abs(approach.lz)<.04,`${id}: level before impact`);
       assert.ok([m.landing.noseTouch,m.landing.tailTouch].every(t=>t>=m.land && t<=m.land+1),
         `${id}: expected both trucks on impact, got ${m.landing.noseTouch}, ${m.landing.tailTouch} at ${m.land}`);
       assert.ok(Math.abs(m.at(m.land).z-m.centerZ)<.004,`${id}: return over takeoff line`);
+      // Measure in the deck frame so pitch and approach speed don't count
+      // as foot slip. Even the shortest rough-ground runs must plant early.
+      seek(m.land-40);
+      const previous=feet.map((_,j)=>onBoard(j).clone());
+      for (let t=m.land-39;t<=m.land;t++) {
+        seek(t);
+        for (const [j,prev] of previous.entries()) {
+          const ball=onBoard(j);
+          const speed=Math.hypot(ball.x-prev.x,ball.z-prev.z)*1000;
+          assert.ok(speed<2.25,`${id}: late shoe slide ${speed} m/s at ${t}`);
+          if (t>m.land-10) near(ball.distanceTo(prev),0,1e-6);
+          prev.copy(ball);
+        }
+      }
     }
   }
   const mid=Math.round((m.release+m.land)/2);
@@ -529,6 +550,19 @@ const caught=edited.at(edited.catchTime+25);
 assert.ok(Math.hypot(caught.lx-afterCatch.lx,caught.lz-afterCatch.lz)>.02,'moving the catching shoe must change airborne momentum');
 near(edited.returns[0].point[0],-.17);
 near(edited.returns[0].point[2],.005);
+const reach=preset(1,0);
+const standard=simulate(1,0,0,reach);
+const grip=standard.at(standard.catchTime+44);
+const plant=standard.landing.feet[1].x;
+reach.landing[1].x=.17;
+const narrow=simulate(1,0,0,reach);
+assert.ok(Math.abs(narrow.at(narrow.catchTime+44).lz-grip.lz)>.01,'stance adjustment must change the pull torque');
+assert.ok(narrow.landing.feet[1].x>plant+.005 && Math.abs(narrow.landing.feet[1].x+.17)>.002,
+  'actual plant responds to the stance without snapping to the slider');
+const loadedFoot=narrow.at(narrow.land+30);
+const loadArm=new Vector3(loadedFoot.rightPointX,loadedFoot.rightPointY,loadedFoot.rightPointZ)
+  .applyQuaternion(new Quaternion(loadedFoot.qx,loadedFoot.qy,loadedFoot.qz,loadedFoot.qw).invert());
+near(loadArm.x,narrow.landing.feet[1].x);
 const adjusted=preset(1,0);
 const baseline=simulate(1,0,0,adjusted);
 adjusted.feet[1].x=-.26;

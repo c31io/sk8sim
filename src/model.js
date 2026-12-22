@@ -33,9 +33,8 @@ export function preset(trick, mode, stance = 0) {
 }
 
 // Landing settings are in rider space. A half-turn swaps both deck axes.
-function landingPoint(foot,i,hand) {
-  const x=foot.x*hand*(i ? -1 : 1), z=foot.z*hand;
-  return [x,.024+profile(x,z),z];
+function stancePoint(foot,i,hand) {
+  return {...foot,x:foot.x*hand*(i ? -1 : 1),z:foot.z*hand};
 }
 
 function experiment(trick,mode,surface,settings) {
@@ -91,15 +90,16 @@ function experiment(trick,mode,surface,settings) {
     const down=commands.guide*guideScale;
     airbornePush(pulses,1-pop,0,width,x,z,down,commands.forward*down,commands.side*spinScale*guideScale,drag);
     if (commands.scoop && catchScale>0) {
-      const [cx,,cz]=landingPoint(settings.landing[1-pop],1-pop,-hand);
-      airbornePush(returns,1-pop,commands.delay,24,cx,cz,commands.front*catchScale,0,0);
+      const {x,z}=stancePoint(settings.landing[1-pop],1-pop,-hand);
+      airbornePush(returns,1-pop,commands.delay,24,x,z,commands.front*catchScale,0,0);
     } else if (boned && catchScale>0) {
       // Pull back along the rising kick. Its downward and backward loads
       // reverse pitch; delayed guide pressure brakes the return to level.
-      airbornePush(returns,pop,commands.delay,48,end*.245,commands.rearZ,
+      const rear=settings.landing[pop], front=settings.landing[1-pop];
+      airbornePush(returns,pop,commands.delay,48,end*(rear.x+.032),commands.rearZ+hand*(rear.z-.025),
         commands.rear*catchScale,-1.25*catchScale,commands.rearSide*catchScale,end*.08);
-      airbornePush(returns,1-pop,commands.delay+46,36,-end*.265,commands.frontZ,
-        commands.front*catchScale,0,commands.frontSide*catchScale);
+      airbornePush(returns,1-pop,commands.delay+46,36,-end*(front.x+.036),commands.frontZ+hand*(front.z-.025),
+        commands.front*catchScale,0,commands.frontSide*catchScale,end*.054);
     } else if (commands.delay && catchScale>0) {
       airbornePush(returns,pop,commands.delay,24,end*.18,commands.rearZ,
         commands.rear*catchScale,0,0);
@@ -209,7 +209,45 @@ export function supportMargin(f) {
     edge(nx+hx,nz+hz,tx+sx,tz+sz),edge(tx+sx,tz+sz,tx-sx,tz-sz));
 }
 
-function rideAway(run,result,settings) {
+// The ball of the shoe and the pressure center need not coincide. Start
+// retraction at the first level crossing, not a fixed time before impact.
+// The stance is a reach from the hips; project their horizontal offset
+// onto the moving deck. Playback and the landing solve sample the same path.
+function ollieReturn(config,settings,result,pull) {
+  const {end,returns:[rear,brake],pulses}=config;
+  const guide=pulses.at(-1);
+  const braking=result.strike+brake.start;
+  // Static grip takes over after the braking stroke, or earlier if the
+  // wheels hit first. Never shorten the leg swing to meet that deadline.
+  const plant=Math.min(result.land,Math.round(braking+brake.width));
+  const frame=result.at(plant);
+  return settings.landing.map((foot,i)=>{
+    const aim=stancePoint(foot,i,settings.hand);
+    const back=i===rear.foot;
+    // Stay extended through the level crossing on slower rotations.
+    const start=back ? pull : Math.max(result.level,pull-10);
+    const duration=back ? rear.width : 114;
+    const x0=back ? rear.point[0]-rear.slide/2 : guide.point[0]+guide.slide/2-end*.024;
+    const z0=back ? rear.point[2] : guide.point[2]-settings.hand*.012;
+    function at(time,f,out) {
+      const u=Math.min(1,Math.max(0,(time-start)/duration));
+      const s=u*u*(3-2*u);
+      const dx=f.riderX-f.x, dz=f.riderZ-f.z;
+      const c=Math.cos(f.yaw), b=Math.sin(f.yaw);
+      // During the half-sine brake transfer from following the hips to
+      // sharing the displacement equally between legs and deck.
+      const phase=Math.min(1,Math.max(0,(time-braking)/brake.width));
+      const follow=.75+.25*Math.cos(Math.PI*phase);
+      out.x=x0+(aim.x+follow*(c*dx-b*dz)-x0)*s;
+      out.z=z0+(aim.z+follow*(b*dx+c*dz)-z0)*s;
+    }
+    const planted={...aim};
+    at(plant,frame,planted);
+    return {start,plant,planted,at};
+  });
+}
+
+function rideAway(run,result,settings,paths) {
   const {land,wheels,inFlight,trucks}=result;
   if (trucks.bite!==null) return null;
   const contact=run.at(land);
@@ -237,8 +275,14 @@ function rideAway(run,result,settings) {
   const resume=land+.5;
   const pulses=[];
   const feet=settings.landing.map((foot,i)=>{
-    const point=landingPoint(foot,i,hand);
-    const [x,,z]=point;
+    const pose=paths ? paths[i].planted : stancePoint(foot,i,hand);
+    pose.peak=0;
+    pose.time=land;
+    return pose;
+  });
+  if (feet.some(f=>Math.abs(f.z)>=halfWidth(f.x))) return null;
+  feet.forEach(({x,z},i)=>{
+    const point=[x,.024+profile(x,z),z];
     const start=curves ? resume+absorb : resume;
     pulses.push({foot:i,point,start,width:land+duration+1-start,force:[0,-weight/2,0],flat:true});
     if (curves) {
@@ -247,7 +291,6 @@ function rideAway(run,result,settings) {
     } else {
       pulses.push({foot:i,point,start:resume,width:absorb,force:[0,-peak/2,0]});
     }
-    return {...foot,x,z,peak:0,time:land};
   });
   let finish=land+duration;
   let noseTouch=contact.noseLoad>0 ? land : null, tailTouch=contact.tailLoad>0 ? land : null;
@@ -284,7 +327,8 @@ export async function loadModel(bytes) {
     if (catchTime!==null) result=analyze(run,config);
     const {snap,popWidth}=config;
     const centerZ=run.at(snap).z;
-    const landing=rideAway(run,result,settings);
+    const paths=settings.boned && catchTime!==null ? ollieReturn(config,settings,result,catchTime) : null;
+    const landing=rideAway(run,result,settings,paths);
     const sample={};
     const feet=settings.feet.map(foot=>({...foot,peak:0,time:0}));
     let driveTime=0,drivePeak=0;
@@ -300,6 +344,6 @@ export async function loadModel(bytes) {
       }
     }
     return {...result,...config,trick,stance:settings.hand<0 ? 1 : 0,mode,surface,feet,driveTime,drivePeak,settings,landing,catchTime,centerZ,finish:landing?.finish ?? result.land,
-      gripDirection:run.gripDirection};
+      paths,gripDirection:run.gripDirection};
   };
 }

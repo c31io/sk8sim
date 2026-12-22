@@ -231,7 +231,7 @@ function breakdown(m, seek) {
           const peak=t+rear.width/2;
           if (m.level!==null && m.level<t) phases.push([m.level,'Level',`${guide.side} foot slides up the kick. The deck passes through level.`]);
           phases.push([t,'Bone',`${guide.side} sole faces forward. ${relativeOffset(m.at(peak))}.`,peak]);
-          if (peak+1<m.land) phases.push([peak+1,'Back drag',`${pop.side} foot pulls back ${Math.round(Math.abs(rear.slide)*1000)} mm. ${guide.side} foot checks the return to level.`,Math.min(t+rear.width*.75,m.land)]);
+          if (peak+1<m.land) phases.push([peak+1,'Back drag',`${pop.side} foot pulls back. ${guide.side} foot checks the rotation as the board comes under the skater.`,Math.min(t+rear.width*.75,m.land)]);
         } else if (m.trick>=4) {
           const x=m.returns[0].point[0];
           phases.push([t,'Catch',`${guide.side} foot catches at its landing spot · ${Math.round(Math.abs(x)*1000)} mm toward the ${x>0?'nose':'tail'}.`,t+12]);
@@ -343,6 +343,9 @@ async function init() {
       landed=onDeck;
       showPeaks(model,landed && model.landing);
       selectPose(landed ? 1 : 0);
+      $('#placement p').textContent=landed && settings.boned ?
+        'Set the intended stance. The dots show where the feet actually plant as the board comes back under the skater.' :
+        'Dots mark ball pressure. Measure from deck center, then toward toes (+) or heels (−).';
       if (switched) controls(true);
     }
     slider.value = Math.round(ms);
@@ -465,8 +468,8 @@ async function init() {
     fitStatus.textContent='';
     model = simulate(trick, mode, surface, settings);
     $('h1').textContent = tricks[trick];
-    // A misplaced shove catch can prevent touchdown. Keep its sliders usable.
-    canEditLanding=Boolean(model.landing) || (model.trick>=4 && model.catchTime!==null);
+    // A misplaced grip can prevent touchdown. Keep its sliders usable.
+    canEditLanding=Boolean(model.landing) || ((model.trick>=4 || settings.boned) && model.catchTime!==null);
     $('#poses').hidden=!canEditLanding;
     $('#duration').textContent = (model.finish/1000).toFixed(2);
     slider.max = model.finish;

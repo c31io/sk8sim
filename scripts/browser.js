@@ -192,6 +192,15 @@ try {
   await phase('Landing');
   assert.match(await page.locator('#description').innerText(),new RegExp(`Nose ${impactTime} ms · Tail ${impactTime} ms`));
   await stage.screenshot({path:'.playwright/ollie-touch.png'});
+  await click('Foot setup');
+  assert.match(await page.locator('#placement p').innerText(),/intended stance/);
+  const aim=page.getByRole('slider',{name:'Right · tail'});
+  await aim.press('ArrowLeft');
+  const actual=Number((await page.locator('#description').innerText()).match(/R: ([0-9]+) mm toward tail/)[1]);
+  assert.notEqual(actual,Number(await aim.inputValue()),'landing must report the planted foot, not the requested reach');
+  await aim.press('ArrowRight');
+  await click('Forces');
+  await click('Side');
   await click('Classic');
   assert.equal(await page.locator('#sequence').getByText('Bone',{exact:true}).count(),0);
   await click('Boned');
