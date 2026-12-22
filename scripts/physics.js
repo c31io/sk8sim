@@ -360,13 +360,7 @@ function checkMotion(m,id) {
         seek(t);
         for (let j=0;j<2;j++) {
           const ball=onBoard(j);
-          let gap=ball.y-.006-profile(ball.x,ball.z);
-          const q=inverse.multiply(feet[j].quaternion);
-          const p=new Vector3();
-          for (const {x,z} of rim) {
-            p.set(j?-x:x,0,z).multiplyScalar(m.settings.shoe).applyQuaternion(q).add(ball);
-            if (Math.abs(p.z)<=halfWidth(p.x)) gap=Math.min(gap,p.y-.006-profile(p.x,p.z));
-          }
+          const gap=soleGap(ball,inverse.multiply(feet[j].quaternion),j,m.settings.shoe);
           assert.ok(gap>=0 && gap<.04,`${id}: ${gap} m sole clearance at ${t}`);
         }
       }
@@ -377,7 +371,7 @@ function checkMotion(m,id) {
       assert.ok(across>.020 && across<.032,`${id}: toe-side displacement ${across}`);
       assert.ok(frame.pitch*m.end>5/deg && frame.pitch*m.end<9/deg,`${id}: slight dip at full extension`);
       const sole=new Vector3(0,-1,0).applyQuaternion(shoe.quaternion);
-      assert.ok(sole.x*-m.end>.85 && onBoard(i).x*-m.end>.30,`${id}: extended guide sole faces forward`);
+      assert.ok(sole.y<-.9 && onBoard(i).x*-m.end>.30,`${id}: guide sole lies along the kick`);
       assert.ok(frame[back]>0 && frame[`${back}ForceX`]*m.end>0 && !frame[side],`${id}: independent rear drag`);
       const rearX=onBoard(1-i).x;
       const pressureX=frame[`${back}PointX`];
@@ -532,6 +526,17 @@ const escaped=simulate(2,2,1,unreachable);
 assert.equal(escaped.catchTime,null,'cannot catch a board beyond reach');
 assert.equal(escaped.landing,null);
 
+// A rigid shoe can bear on its rim while the ball sits above the concave.
+function soleGap(ball,q,i,length) {
+  let gap=ball.y-.006-profile(ball.x,ball.z);
+  const p=new Vector3();
+  for (const {x,z} of rim) {
+    p.set(i?-x:x,0,z).multiplyScalar(length).applyQuaternion(q).add(ball);
+    if (Math.abs(p.z)<=halfWidth(p.x)) gap=Math.min(gap,p.y-.006-profile(p.x,p.z));
+  }
+  return gap;
+}
+
 // Check the visible pose, not just the angles reported by the solver.
 const joints=[0,1].map(()=>({position:new Vector3(),quaternion:new Quaternion()}));
 function checkBody(m,t) {
@@ -603,16 +608,38 @@ for (const [k,name] of [...tricks,'Classic ollie'].entries()) {
       assert.ok(opening>15/deg && opening<40/deg,`${id}: open hips toward the extended shoe`);
       assert.ok(trail.knee.y>trail.hip.y+.04 && (trail.knee.x-trail.ankle.x)*m.end>.07 &&
         (lead.knee.x-body.center.x)*-m.end>.2,`${id}: fold the rear knee up and keep the guide knee forward`);
-      // Measure the bank relative to the pitched deck, not a horizontal
-      // deck. The leading sole still points forward in world space.
+      // The shoe follows the kick, not the world vertical or the shin.
       const inverse=new Quaternion(f.qx,f.qy,f.qz,f.qw).invert();
-      const sole=new Vector3(0,-1,0).applyQuaternion(joints[i].quaternion);
       const front=joints[i].position.clone();
       front.y-=f.y;
       front.applyQuaternion(inverse);
-      assert.ok(m.level<m.catchTime && f.pitch*m.end>15/deg && front.x*-m.end>.33 &&
-        sole.x*-m.end>.7 && sole.applyQuaternion(inverse).x*-m.end>.85 &&
-        joints[1-i].position.y-joints[i].position.y>.09,`${id}: kick forward with the tail lifted`);
+      const orientation=inverse.multiply(joints[i].quaternion);
+      const sole=new Vector3(0,-1,0).applyQuaternion(orientation);
+      const gapAtKick=soleGap(front,orientation,i,p.shoe);
+      assert.ok(m.level<m.catchTime && f.pitch*m.end>20/deg && front.x*-m.end>.33 &&
+        lead.flex<45/deg && joints[1-i].position.y-joints[i].position.y>.18,
+        `${id}: extend the guide leg and tuck the pop foot`);
+      assert.ok(sole.y<-.93 && gapAtKick>=0 && gapAtKick<.004,
+        `${id}: guide sole stays against the grip`);
+      const offset=frame=>(frame.x-frame.riderX)*-m.end;
+      assert.ok(offset(f)>.18 && offset(f)>offset(m.at(m.release))+.06 &&
+        Math.abs(offset(m.at(m.land)))<.04,`${id}: send the board out and draw it back under the rider`);
+      // Crossings are in travel order, which reverses relative to the
+      // kicking foot in fakie and nollie. Use the rotated axle centers.
+      const axle=new Vector3(), rotation=new Quaternion();
+      for (const sign of [1,-1]) {
+        let pitch;
+        for (let ms=Math.ceil(m.release);ms<m.land;ms++) {
+          const q=m.at(ms);
+          rotation.set(q.qx,q.qy,q.qz,q.qw);
+          axle.set(.18*sign*m.direction,-.055,0).applyQuaternion(rotation);
+          if ((q.x+axle.x-o.x)*m.direction>=0) {
+            pitch=q.pitch*m.direction;
+            break;
+          }
+        }
+        assert.ok(pitch*sign>0,`${id}: raise the crossing truck, pitch ${pitch*deg}°`);
+      }
       const rear=m.feet[1-i].side;
       assert.ok(f[rear]>0 && f[rear+'ForceX']*m.end>0 && m.at(t+24).lz*m.end<0,
         `${id}: pop foot must pull the board back to level`);

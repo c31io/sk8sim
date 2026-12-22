@@ -76,9 +76,9 @@ export function legSolver({settings,trick,snap,end}) {
     // Blend the foot's bend plane with the pelvis heading, so the knee
     // does not whip around with a rolling, flicking or swivelling shoe.
     const tuck=clamp((.86-leg.hip.y+position.y)/.5,0,1);
-    // As the tail rises, fold the rear thigh out and let the guide
-    // shin stay upright rather than steering the knee with the bank.
-    const splay=sign*(.35*tuck-.16+(sign*hand===end ? .55 : -.11)*fold);
+    // Open the reaching knee toward the kick while folding the other
+    // thigh up and out. The ankle still has to fit the loaded shoe.
+    const splay=sign*(.35*tuck-.16+(sign*hand===end ? .55 : 1.13)*fold);
     delta.set(facing.x+splay*facing.z,.35*fold,facing.z-splay*facing.x);
     pole.set(sign*.21,1-.65*fold,.47).addScaledVector(delta.applyQuaternion(inverse),1.55);
     // In a kickflip the knee leads the toe. Open the thigh from
@@ -163,12 +163,20 @@ export function legSolver({settings,trick,snap,end}) {
         tilt=-end*hand*.59*Math.exp(-(((t-58)/36)**2));
       }
     }
+    // Hike the guide hip as the feet reach away and the rear shoe
+    // rises. A low landing squat alone must not trigger the extension.
+    let fold=0;
+    if (highBone) {
+      const rearHeight=body.center.y-(end*hand>0 ? l.y : r.y);
+      const reach=-end*hand*ahead;
+      fold=follow*ease(reach/.08)*ease((.89-rearHeight)/.30);
+      const stretch=follow*ease((reach-.045)/.13)*ease((.94-rearHeight)/.39);
+      tilt-=end*hand*.52*stretch;
+      body.pelvis.x+=end*.061*stretch;
+      body.pelvis.y+=(.052+.038*ease((.68-body.center.y+f.y)/.10))*stretch;
+    }
     const width=halfPelvis*Math.cos(tilt);
     hipAxis.set(facing.z*width,halfPelvis*Math.sin(tilt),-facing.x*width);
-    // The deep tuck needs both a forward kick and a lifted rear foot.
-    // A low landing squat alone is not a bone.
-    const rear=end*hand>0 ? l : r;
-    const fold=highBone ? follow*ease(-end*hand*ahead/.08)*ease((.79-body.center.y+rear.y)/.20) : 0;
     body.pelvis.x-=end*(high ? .14 : .126)*sweep;
     body.pelvis.y-=.10*fold+(high ? .083 : .054)*sweep;
     body.pelvis.z+=hand*.03*fold;

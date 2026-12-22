@@ -216,7 +216,7 @@ function breakdown(m, seek) {
     phases.push([m.snap,'Transfer',`${guide.side} foot unloads as the ${pop.side} foot snaps. ${m.overlap} ms of overlap.`,m.snap+m.overlap/2]);
     phases.push([m.snap+m.overlap,'Pop',`${pop.side} foot · ${Math.round(m.at(m.snap+m.overlap)[pop.side])} N on the ${m.end>0?'nose':'tail'}.`]);
     if (m.strike >= 0) {
-      const pulse = m.pulses.at(-1);
+      const pulse = m.pulses.find(p=>p.strike && !m.feet[p.foot].pop);
       if (m.trick>=4) {
         const f=m.at(m.strike+pulse.width/2);
         const push=foot=>{
@@ -244,7 +244,7 @@ function breakdown(m, seek) {
             bone=m.level+1;
             while (bone<t && m.at(bone).pitch*m.end<Math.PI/360) bone++;
           }
-          phases.push([bone,'Bone',`${guide.side} sole faces forward. ${relativeOffset(m.at(peak))}.`,peak]);
+          phases.push([bone,'Bone',`${guide.side} leg extends along the kick, sole on the grip. ${relativeOffset(m.at(peak))}.`,peak]);
           if (peak+1<m.land) phases.push([peak+1,'Back drag',`${pop.side} foot pulls back. ${guide.side} foot checks the rotation as the board comes under the skater.`,Math.min(t+rear.width*.75,m.land)]);
         } else if (m.trick>=4) {
           const x=m.returns[0].point[0];

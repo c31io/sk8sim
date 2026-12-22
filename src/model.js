@@ -80,7 +80,7 @@ function experiment(trick,mode,surface,settings) {
   }
   // The classic ollie has no airborne brake and needs a longer jump.
   const classic=trick===1 && !boned;
-  const speed=settings.high ? (classic ? 3.85 : 3.18) : Math.sqrt(2*9.81*1.70*.15);
+  const speed=settings.high ? (classic ? 3.85 : boned ? 3.09 : 3.18) : Math.sqrt(2*9.81*1.70*.15);
   const jumpImpulse=65*speed;
   const force=pop<0 ? 0 : commands.snapForce*popScale;
   // Concentrate the longer classic jump late enough to keep the popping
@@ -120,6 +120,12 @@ function experiment(trick,mode,surface,settings) {
     const z = Math.min(limit,Math.max(-limit,guide.z+hand*(commands.edge*reach-ballOffset[trick])));
     const down=commands.guide*guideScale;
     airbornePush(pulses,1-pop,0,width,x,z,down,commands.forward*down,commands.side*spinScale*guideScale,drag);
+    // When the guide truck leads, let it rise first. Press through the
+    // kick later to accelerate the deck ahead and lift the trailing truck.
+    if (commands.press) {
+      airbornePush(pulses,1-pop,215,70,-end*.343,commands.pressZ,commands.press*guideScale,
+        commands.push*guideScale,commands.pressSide*guideScale,-end*.036);
+    }
     if (commands.scoop && catchScale>0) {
       const {x,z}=stancePoint(settings.landing[1-pop],1-pop,-hand);
       airbornePush(returns,1-pop,null,24,x,z,commands.front*catchScale,0,0);
@@ -130,13 +136,17 @@ function experiment(trick,mode,surface,settings) {
       // Pull back along the rising kick. Its downward and backward loads
       // reverse pitch; delayed guide pressure brakes the return to level.
       const rear=settings.landing[pop], front=settings.landing[1-pop];
-      airbornePush(returns,pop,commands.delay,48,end*(rear.x+.032),commands.rearZ+hand*(rear.z-.025),
+      const popFirst=direction===end;
+      const rearReach=settings.high ? (popFirst ? .117 : .09) : .032;
+      const frontReach=settings.high ? (popFirst ? .105 : .08) : .036;
+      airbornePush(returns,pop,commands.delay,48,end*(rear.x+rearReach),commands.rearZ+hand*(rear.z-.025),
         commands.rear*catchScale,-(commands.pull??1.25)*catchScale,commands.rearSide*catchScale,end*.08);
-      // The high kick needs a longer return arc between the pull
-      // and the guide's check. The impulses, not a pose, set the dip.
-      const check=commands.delay+(settings.high ? 125 : 46);
-      airbornePush(returns,1-pop,check,36,-end*(front.x+.036),commands.frontZ+hand*(front.z-.025),
-        commands.front*catchScale,0,commands.frontSide*catchScale,end*.054);
+      const check=commands.delay+(settings.high ? (popFirst ? 120 : 123) : 46);
+      airbornePush(returns,1-pop,check,36,-end*(front.x+frontReach),commands.frontZ+hand*(front.z-.025),
+        commands.front*catchScale,(commands.checkAlong??0)*catchScale,commands.frontSide*catchScale,end*.054);
+      // Fakie and nollie clear the popped truck first. Let the pull
+      // carry through level, then arrest the rebound with that foot.
+      if (commands.settle) airbornePush(returns,pop,check+118,42,end*.232,0,commands.settle*catchScale,0,0);
     } else if ((trick===2 || trick===3) && catchScale>0) {
       airbornePush(returns,pop,null,24,end*.18,commands.rearZ,
         commands.rear*catchScale,0,(commands.rearSide??0)*catchScale);
@@ -285,7 +295,7 @@ function intercept(run,result,config,settings) {
     if (f.gap<.035 || upright(f)<Math.cos(Math.PI/6) || Math.abs(f.yaw)>.5 ||
         f.lz*config.end<=0 || f.pitch*config.end<=0 || !reachable(f,first.point) ||
         !reachable(run.at(strike+second.start),second.point)) return null;
-    run.integrate([...config.pulses,first,second],run.duration);
+    run.integrate([...config.pulses,...config.returns],run.duration);
     return time;
   }
   const time=second ? flipEntry(result,first,second) : shoveEntry(result,first,settings.shoe);
@@ -337,40 +347,44 @@ export function supportMargin(f) {
     edge(nx+hx,nz+hz,tx+sx,tz+sz),edge(tx+sx,tz+sz,tx-sx,tz-sz));
 }
 
-// The ball of the shoe and the pressure center need not coincide. Start
-// retraction at the first level crossing, not a fixed time before impact.
-// The stance is a reach from the hips; project their horizontal offset
-// onto the moving deck. Playback and the landing solve sample the same path.
+// Playback and landing sample the same path in grip coordinates.
 function ollieReturn(config,settings,result,pull) {
   const {end,returns:[rear,brake],pulses}=config;
-  const guide=pulses.at(-1);
+  const guide=pulses.find(p=>p.strike);
   const braking=result.strike+brake.start;
   // Hold the high kick through the start of the pull. Allow the guide
   // to finish retracting after the brake before locking both shoes.
   const guideStart=Math.max(result.level,settings.high ? pull : pull-10);
-  const swing=settings.high ? 198 : 114;
-  const settle=settings.high ? guideStart+swing : braking+brake.width;
+  const settle=settings.high ? result.land-55 : braking+brake.width;
   const plant=Math.min(result.land,Math.round(settle));
   const frame=result.at(plant);
   return settings.landing.map((foot,i)=>{
     const aim=stancePoint(foot,i,settings.hand);
     const back=i===rear.foot;
     const start=back ? pull : guideStart;
-    const duration=back ? rear.width : swing;
+    const duration=back ? rear.width : settings.high ? plant-start : 114;
+    const loadedUntil=back ? pull+rear.width : braking+brake.width/2;
+    const loadedX=back ? rear.point[0]+rear.slide/2 : brake.point[0];
     const x0=back ? rear.point[0]-rear.slide/2 : guide.point[0]+guide.slide/2-end*.031;
     const z0=back ? rear.point[2] : guide.point[2]-settings.hand*.012;
     function at(time,f,out) {
       const u=Math.min(1,Math.max(0,(time-start)/duration));
       const s=u*u*(3-2*u);
-      // Share the long reach from the outset, so the guide is still
-      // over its pressure point when it checks the high return.
+      // Track the rider across the deck. On the high kick, keep each
+      // shoe over its own stroke before retracting toward the bolts.
       let share=.5;
       if (!settings.high && time<braking+brake.width) {
         const phase=Math.max(0,(time-braking)/brake.width);
         share=.75+.25*Math.cos(Math.PI*phase);
       }
       trackHips(out,aim,f,share);
-      out.x=x0+(out.x-x0)*s;
+      if (settings.high) {
+        const a=Math.min(1,Math.max(0,(time-start)/(loadedUntil-start)));
+        const b=Math.min(1,Math.max(0,(time-loadedUntil)/(plant-loadedUntil)));
+        out.x=x0+(loadedX-x0)*a*a*(3-2*a)+(aim.x-loadedX)*b*b*(3-2*b);
+      } else {
+        out.x=x0+(out.x-x0)*s;
+      }
       out.z=z0+(out.z-z0)*s;
     }
     const planted={...aim};

@@ -98,10 +98,11 @@ try {
     assert.equal(await page.locator('.skeleton .knee:visible').count(),2);
     if (name==='Ollie' || name==='Hippie jump') await stage.screenshot({path:`.playwright/crossing-${kind[0]}.png`});
     if (name==='Ollie') {
-      await page.fill('#time','650');
-      assert.match(await page.locator('#description').innerText(),/^Bone .* -1\d° nose/);
+      await page.locator('#sequence').getByText('Level',{exact:true}).click();
+      assert.match(await page.locator('#description').innerText(),/^Level .* 0° nose/);
       await stage.screenshot({path:'.playwright/high-ollie-side.png'});
       await page.locator('#sequence').getByText('Bone',{exact:true}).click();
+      assert.match(await page.locator('#description').innerText(),/^Bone .* -[23]\d° nose/);
       const centers=selector=>page.locator(`.skeleton .${selector}`).evaluateAll(nodes=>
         nodes.map(node=>node.getBoundingClientRect().y));
       const [front,rear]=await centers('ankle');

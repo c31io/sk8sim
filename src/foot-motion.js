@@ -181,8 +181,7 @@ export function footMotion(model) {
       shift.applyQuaternion(board);
       const startX=shift.x, startZ=shift.z;
       const moving={x:0,z:0};
-      const dip=model.catchTime+model.returns[0].width/2;
-      const unwind=highBone ? 98 : 50;
+      const unbank=(path.start-off)*(highBone ? .57 : .735);
       return (out,frame,time)=>{
         if (time<=off) return pushOff(out,frame,time);
         if (time>=path.plant) {
@@ -193,28 +192,25 @@ export function footMotion(model) {
         anchor.copy(releaseAnchor).multiplyScalar(1-smooth((time-off)/65));
         const reach=smooth((time-off)/(path.start-off));
         path.at(time,frame,moving);
-        const heading=mix(initial,finalHeading,reach);
+        const turn=highBone && !foot.pop ? sign*.33*reach*(1-smooth((time-path.start)/145)) : 0;
+        const heading=mix(initial,finalHeading,reach)+turn;
         planted(out,frame,mix(startX,moving.x,reach),mix(startZ,moving.z,reach),heading);
         if (foot.pop) {
-          out.quaternion.multiply(rotation.setFromAxisAngle(lateral,.54*(1-smooth((time-off)/108))));
+          // Keep pressure on the rear forefoot as the heel tucks up.
+          const fold=highBone ? reach*(1-smooth((time-path.start-24)/100)) : 0;
+          out.quaternion.multiply(rotation.setFromAxisAngle(lateral,.54*(1-smooth((time-off)/108))+.245*fold));
+          if (fold) out.quaternion.multiply(rotation.setFromAxisAngle(longitudinal,-sign*.095*fold));
         } else {
-          // Roll from the dragging edge to a forward-facing sole. Once
-          // extended, unwind in deck axes, not on the rapidly changing
-          // kick tangent under the shoe as the rear leg pulls back.
-          const unbank=smooth((time-dip)/(path.plant-dip));
-          const roll=mix(-1.02,highBone ? 1.135 : 1.295,reach)*(1-unbank);
-          if (time>dip-unwind) {
-            ankle.copy(out.quaternion);
-            out.quaternion.copy(board).multiply(rotation.setFromAxisAngle(up,heading))
-              .slerp(ankle,1-smooth((time-dip+unwind)/unwind));
-          }
-          out.quaternion.multiply(rotation.setFromAxisAngle(longitudinal,sign*roll));
+          // Come off the dragging edge onto the kick's local tangent.
+          // Extension turns the toes out, not the sole away from the grip.
+          const roll=-sign*1.02*(1-smooth((time-off)/unbank));
+          if (roll) out.quaternion.multiply(rotation.setFromAxisAngle(longitudinal,roll));
         }
         const recover=foot.pop ? 50 : 12;
         if (time<off+recover) out.quaternion.slerp(from.quaternion,1-smooth((time-off)/recover));
         clearRim(out,frame,false);
         if (!foot.pop) out.position.add(shift.set(0,.004*(1-smooth((time-off)/46)),0).applyQuaternion(board));
-        out.position.y+=(foot.pop ? .032 : .009)*4*reach*(1-reach);
+        out.position.y+=(foot.pop ? .032 : highBone ? .004 : .009)*4*reach*(1-reach);
       };
     }
     // A tangent at the ball cuts into the concave when the shoe flattens
