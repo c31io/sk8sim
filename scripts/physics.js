@@ -5,6 +5,7 @@ import { dynamics } from '../src/dynamics.js';
 import { halfWidth, profile } from '../src/geometry.js';
 import { Quaternion, Vector3 } from 'three/webgpu';
 import { footMotion } from '../src/foot-motion.js';
+import { rim } from '../src/sole.js';
 import { steadyGrip } from '../src/pushes.js';
 
 const bytes = await readFile('public/physics.wasm');
@@ -95,19 +96,35 @@ function checkMotion(m,id) {
     const i=m.feet.findIndex(f=>!f.pop);
     const side=m.feet[i].side;
     const start=Math.abs(m.feet[i].x);
-    seek(Math.round((m.snap+m.strike)/2));
+    seek(Math.round((m.snap+m.overlap+m.strike)/2));
     const halfway=Math.abs(onBoard(i).x);
     seek(Math.round(m.strike+12));
     assert.ok(start<halfway && halfway<Math.abs(onBoard(i).x),`${id}: guide must slide toward the raised end`);
     const flip=m.trick===2 || m.trick===3;
-    const atTip=()=>{
-      const tip=flip ? m.settings.shoe*(m.trick===2 ? .205 : -.52) : 0;
-      return new Vector3(0,0,tip).applyQuaternion(feet[i].quaternion).add(feet[i].position);
-    };
-    const guide=atTip();
-    near(guide.x,frame[`${side}PointX`],.0021);
-    near(guide.y-frame.y,frame[`${side}PointY`],.0021);
-    near(guide.z,frame[`${side}PointZ`],.0021);
+    const pressure=()=>new Vector3(frame[`${side}PointX`],frame.y+frame[`${side}PointY`],frame[`${side}PointZ`]);
+    const shoe=feet[i];
+    const tip=pressure().sub(shoe.position).applyQuaternion(shoe.quaternion.clone().invert());
+    const atTip=()=>tip.clone().applyQuaternion(shoe.quaternion).add(shoe.position);
+    if (m.trick<4) {
+      const outer=tip.x*(i?-1:1)/m.settings.shoe, along=tip.z/m.settings.shoe;
+      assert.ok(outer>.07 && Math.abs(tip.y)<.003,`${id}: pressure should be on the outside of the shoe`);
+      assert.ok(rim.some(p=>Math.hypot(p.x-outer,p.z-along)<.012),`${id}: pressure must reach the rim`);
+      if (m.trick===2) assert.ok(along>.15,`${id}: use the outer toe`);
+      if (m.trick===3) assert.ok(along<-.48,`${id}: use the outer heel`);
+      if (!flip) assert.ok(outer>.16 && Math.abs(along)<.12,`${id}: drag with the side of the forefoot`);
+      let first;
+      for (const ms of [3,21]) {
+        seek(Math.round(m.strike+ms));
+        near(atTip().distanceTo(pressure()),0,.0006);
+        const point=pressure();
+        point.y-=frame.y;
+        point.applyQuaternion(inverse.set(frame.qx,frame.qy,frame.qz,frame.qw).invert());
+        if (first) assert.ok((first.x-point.x)*m.end>.02,`${id}: loaded contact must travel up the kick`);
+        else first=point;
+        assert.ok(Math.abs(point.z)<=halfWidth(point.x),`${id}: drag off deck`);
+      }
+      seek(Math.round(m.strike+12));
+    }
     if (m.trick>=4) {
       const rear=m.feet[1-i].side;
       const pressure=feet[1-i].position;
@@ -118,7 +135,15 @@ function checkMotion(m,id) {
       assert.ok(m.catchTime>m.release && m.catchTime<m.land-24,`${id}: no airborne guide catch`);
       seek(Math.round(m.catchTime+12));
       assert.ok(frame[side]>0 && !frame[rear] && frame.gap>.035,`${id}: guide catches first`);
-      assert.ok(onBoard(i).x*m.end>.2,`${id}: catch the swapped end`);
+      const target=m.landing.feet[i];
+      near(shoe.position.distanceTo(new Vector3(frame[`${side}PointX`],frame.y+frame[`${side}PointY`],frame[`${side}PointZ`])),0,.0021);
+      const heading=inverse.set(frame.qx,frame.qy,frame.qz,frame.qw).invert().clone().multiply(shoe.quaternion);
+      for (const t of [Math.ceil(m.catchTime),Math.round(m.catchTime+12),m.land-1,m.land,m.finish]) {
+        seek(t);
+        const p=onBoard(i);
+        near(p.x,target.x); near(p.z,target.z);
+        near(heading.angleTo(inverse.multiply(shoe.quaternion)),0,1e-6);
+      }
     }
     if (flip) {
       const rear=m.feet[1-i].side;
@@ -156,8 +181,16 @@ function checkMotion(m,id) {
       for (let t=Math.ceil(m.release);t<m.land;t+=3) {
         seek(t);
         for (let j=0;j<2;j++) {
-          const {x,y,z}=onBoard(j);
-          const gap=y-.006-profile(x,z);
+          const ball=onBoard(j);
+          let gap=ball.y-.006-profile(ball.x,ball.z);
+          if (j===i && t<m.strike+104) {
+            const q=inverse.multiply(feet[j].quaternion);
+            const p=new Vector3();
+            for (const {x,z} of rim) {
+              p.set(j?-x:x,0,z).multiplyScalar(m.settings.shoe).applyQuaternion(q).add(ball);
+              if (Math.abs(p.z)<=halfWidth(p.x)) gap=Math.min(gap,p.y-.006-profile(p.x,p.z));
+            }
+          }
           assert.ok(gap>=0 && gap<.04,`${id}: ${gap} m sole clearance at ${t}`);
         }
       }
@@ -378,6 +411,8 @@ const goofy=preset(4,0,1);
 const normal=simulate(4,0,0,goofy);
 checkMotion(normal,'goofy frontside shove');
 assert.ok(normal.landing.feet[0].x>0 && normal.landing.feet[1].x<0,'goofy shove swaps deck ends');
+const beforeCatch=normal.at(normal.catchTime-1);
+const afterCatch=normal.at(normal.catchTime+25);
 const touchdown=normal.at(normal.land);
 const settled=normal.at(normal.finish);
 goofy.landing[0].x=.125;
@@ -386,6 +421,15 @@ const relocated=simulate(4,0,0,goofy);
 assert.deepEqual(relocated.at(relocated.land),touchdown,'landing edits must not change flight');
 const shifted=relocated.at(relocated.finish);
 assert.ok(Math.hypot(shifted.x-settled.x,shifted.z-settled.z)>.001,'landing position must affect the roll-away path');
+goofy.landing[1].x=.17;
+goofy.landing[1].z=.005;
+goofy.landing[1].angle=22;
+const edited=simulate(4,0,0,goofy);
+assert.deepEqual(edited.at(edited.catchTime-1),beforeCatch,'catch placement must not steer the approach');
+const caught=edited.at(edited.catchTime+25);
+assert.ok(Math.hypot(caught.lx-afterCatch.lx,caught.lz-afterCatch.lz)>.02,'moving the catching shoe must change airborne momentum');
+near(edited.returns[0].point[0],-.17);
+near(edited.returns[0].point[2],.005);
 const adjusted=preset(1,0);
 const baseline=simulate(1,0,0,adjusted);
 adjusted.feet[1].x=-.26;

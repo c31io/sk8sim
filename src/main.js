@@ -173,7 +173,7 @@ function breakdown(m, seek) {
       } else {
         const lateral = pulse.force[2]*m.settings.hand;
         const impulse = (-pulse.force[1]*pulse.width/(500*Math.PI)).toFixed(2);
-        const action=m.trick===2 ? 'toe' : m.trick===3 ? 'heel' : 'foot';
+        const action=m.trick===2 ? 'outside edge to toe' : m.trick===3 ? 'outside edge to heel' : 'outside edge';
         const forward=pulse.force[0] ? `${Math.round(Math.abs(pulse.force[0]))} N peak forward, ` : '';
         phases.push([Math.round(m.strike),'Strike',`${guide.side} ${action} · ${forward}${impulse} N·s down${Math.abs(lateral)>1?`, ${Math.round(Math.abs(lateral))} N peak ${lateral>0?'toe':'heel'} side`:''}.`,Math.round(m.strike+pulse.width/2)]);
       }
@@ -183,7 +183,8 @@ function breakdown(m, seek) {
           const offset=Math.round((m.at(t+20).z-m.centerZ)*m.settings.hand*1000);
           phases.push([t,'Bone',`${offset} mm toe side. Both feet push back toward the takeoff line.`,t+23]);
         } else if (m.trick>=4) {
-          phases.push([t,'Catch',`${guide.side} foot meets the ${m.end>0?'nose':'tail'} as it comes around.`,t+12]);
+          const x=m.returns[0].point[0];
+          phases.push([t,'Catch',`${guide.side} foot catches at its landing spot · ${Math.round(Math.abs(x)*1000)} mm toward the ${x>0?'nose':'tail'}.`,t+12]);
         } else {
           phases.push([t,'Catch',`${pop.side} foot brakes the roll. ${guide.side} foot follows 12 ms later.`,t+6]);
         }
@@ -266,15 +267,15 @@ async function init() {
     createView($('canvas'), name => selectCamera(views.indexOf(name))),
   ]);
   const panel=$('#rider-panel');
-  let model, curve, phase, momenta, frame = 0, ms = 0, previous, landed=false;
+  let model, curve, phase, momenta, frame = 0, ms = 0, previous, landed=false, canEditLanding=false;
   const slider = $('#time');
   function seek(value,refresh=false) {
     ms = Math.min(value, model.finish);
-    const onDeck = Boolean(model.landing && ms>=model.land);
+    const onDeck = canEditLanding && ms>=model.land;
     if (refresh || landed!==onDeck) {
       const switched=landed!==onDeck;
       landed=onDeck;
-      showPeaks(model,landed);
+      showPeaks(model,landed && model.landing);
       selectPose(landed ? 1 : 0);
       if (switched) controls();
     }
@@ -329,7 +330,7 @@ async function init() {
     const contacts = landed ? settings.landing : settings.feet;
     for (const [i,foot] of contacts.entries()) {
       const name = foot.side==='left' ? 'Left' : 'Right';
-      const sign = Math.sign(landed ? model.landing.feet[i].x : foot.x);
+      const sign = Math.sign(landed ? model.landing?.feet[i].x ?? -settings.feet[i].x : foot.x);
       const lengthScale = landed ? 1000 : sign*1000;
       const acrossScale = landed ? 1000 : settings.hand*1000;
       const acrossLimit = landed ? 55 : foot.pop ? 60 : 85;
@@ -354,14 +355,16 @@ async function init() {
   function setup(previewLanding=false) {
     model = simulate(trick, mode, surface, settings);
     $('h1').textContent = tricks[trick];
-    $('#poses').hidden=!model.landing;
+    // A misplaced shove catch can prevent touchdown. Keep its sliders usable.
+    canEditLanding=Boolean(model.landing) || (model.trick>=4 && model.catchTime!==null);
+    $('#poses').hidden=!canEditLanding;
     $('#duration').textContent = (model.finish/1000).toFixed(2);
     slider.max = model.finish;
     view.setup(model);
     curve = drawForces(model);
     momenta=panel.hidden ? null : momentumPlots(model,curve);
     phase = breakdown(model,skip);
-    skip(previewLanding && model.landing ? model.land : 0,true);
+    skip(previewLanding && canEditLanding ? model.land : 0,true);
   }
   $('#play').onclick = () => {
     if (ms === model.finish) seek(0);

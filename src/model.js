@@ -22,11 +22,15 @@ export function preset(trick, mode, stance = 0) {
     const angle = pop ? 5 : [9,16,35,10,12,12][trick];
     return {side:i ? 'right' : 'left', pop, x:sign*x,z:hand*z,angle};
   });
-  // Landing inputs are in rider space. A shove can put the other end of the
-  // board under each shoe; convert only after observing the contact pose.
-  const landing = feet.map(({side}) => ({side,x:.18,z:.025,angle:9}));
+  const landing = feet.map(({side}) => ({side,x:.18,z:trick>=4 ? 0 : .025,angle:9}));
   return {feet,landing,hand,shoe:.27,share:.5,popScale:1,spinScale:1,guideScale:1,
     boned:trick===1,catchScale:1,air:true,wind:0,crosswind:0};
+}
+
+// Landing settings are in rider space. A half-turn swaps both deck axes.
+function landingPoint(foot,i,hand) {
+  const x=foot.x*hand*(i ? -1 : 1), z=foot.z*hand;
+  return [x,.024+profile(x,z),z];
 }
 
 function experiment(trick,mode,surface,settings) {
@@ -37,9 +41,12 @@ function experiment(trick,mode,surface,settings) {
   const end = pop<0 ? 0 : Math.sign(feet[pop].x);
   const pulses = [];
   const returns = [];
-  function airbornePush(list,foot,start,width,x,z,down,forward,lateral) {
+  function airbornePush(list,foot,start,width,x,z,down,forward,lateral,slide=0) {
     const peak=Math.PI*500/width;
-    list.push({foot,start,width,point:[x,.024+profile(x,z),z],strike:true,
+    // The fitted point is the middle of the loaded stroke. Approximate the
+    // short section of curved grip by its slope across the stroke.
+    const rise=slide ? profile(x+slide/2,z)-profile(x-slide/2,z) : 0;
+    list.push({foot,start,width,point:[x,.024+profile(x,z),z],strike:true,slide,rise,
       force:[-end*forward*peak,-down*peak,lateral*peak]});
   }
   const jumpImpulse=65*Math.sqrt(2*9.81*1.70*.15);
@@ -60,14 +67,15 @@ function experiment(trick,mode,surface,settings) {
     }
     const slide = [.0,.18,.19,.17,.14,.14][trick];
     const x = -end*Math.min(.342,Math.abs(guide.x)+slide);
-    const limit = Math.min(.098,halfWidth(x));
+    const drag=commands.scoop ? 0 : -end*.036;
+    const limit = Math.min(.098,halfWidth(x+drag/2));
     const reach = trick===2 || trick===3 ? spinScale : 1;
     const z = Math.min(limit,Math.max(-limit,guide.z+hand*(commands.edge*reach-[0,.035,-.005,.070,.033,.033][trick])));
     const down=commands.guide*guideScale;
-    airbornePush(pulses,1-pop,0,width,x,z,down,commands.forward*down,commands.side*spinScale*guideScale);
+    airbornePush(pulses,1-pop,0,width,x,z,down,commands.forward*down,commands.side*spinScale*guideScale,drag);
     if (commands.scoop && catchScale>0) {
-      // The guide shoe meets the former popping end as it comes around.
-      airbornePush(returns,1-pop,commands.delay,24,end*.245,0,commands.front*catchScale,0,0);
+      const [cx,,cz]=landingPoint(settings.landing[1-pop],1-pop,-hand);
+      airbornePush(returns,1-pop,commands.delay,24,cx,cz,commands.front*catchScale,0,0);
     } else if (commands.delay && catchScale>0) {
       const at=commands.delay, arm=boned ? .25 : .18;
       airbornePush(returns,pop,at,boned ? 46 : 24,end*arm,commands.rearZ,
@@ -153,8 +161,8 @@ function rideAway(run,result,settings) {
   const curves=settings.boned ? landingLoads(weight,impact,settings.feet.findIndex(f=>f.pop)) : null;
   const pulses=[];
   const feet=settings.landing.map((foot,i)=>{
-    const x=foot.x*hand*(i ? -1 : 1), z=foot.z*hand;
-    const point=[x,.024+profile(x,z),z];
+    const point=landingPoint(foot,i,hand);
+    const [x,,z]=point;
     const start=curves ? land+absorb : land;
     pulses.push({foot:i,point,start,width:land+duration+1-start,force:[0,-weight/2,0],flat:true});
     if (curves) {

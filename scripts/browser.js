@@ -135,6 +135,8 @@ try {
   assert.equal(await page.locator('#sequence').getByText('Catch',{exact:true}).count(),0);
   await click('Forces');
   await click('Ollie');
+  await phase('Strike');
+  await stage.screenshot({path:'.playwright/ollie-drag.png'});
   const driveLabels=()=>page.locator('#pushes text:visible').allTextContents();
   await phase('Jump');
   const drive=await driveLabels();
@@ -192,6 +194,13 @@ try {
   await phase('Catch');
   assert.match(await page.locator('#pushes text:visible').textContent(),/^L/);
   await stage.screenshot({path:'.playwright/shove-catch.png'});
+  await click('Foot setup');
+  await click('Landing');
+  const catchSlider=page.getByRole('slider',{name:'Left · tail'});
+  await catchSlider.press('ArrowLeft');
+  await phase('Catch');
+  assert.match(await page.locator('#sequence .active').innerText(),/175 mm toward the tail/);
+  await click('Forces');
   await click('BS pop shove-it');
   await phase('Shove');
   const [bsGuide,bsRear]=await vertical();

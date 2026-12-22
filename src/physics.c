@@ -88,6 +88,7 @@ typedef struct {
     double start, duration; // ms; optionally relative to first wood strike
     V point, force;          // body point relative to COM, peak force in world N
     double foot, onStrike, shape; // half-sine, flat or sampled
+    double slide, rise; // travel along the kick during contact, in deck axes
 } Pulse;
 typedef struct {
     V p,v,L; Q q;
@@ -299,6 +300,11 @@ EXPORT(simulate) double simulate(int count,int end,int resume) {
             double factor=p.shape==2 ? curves[side][(int)(elapsed*2)] :
                           p.shape==1 ? 1 : sin(pi*elapsed/p.duration);
             V force=mul(p.force,factor);
+            if (p.slide) {
+                double u=elapsed/p.duration-.5;
+                p.point.x+=u*p.slide;
+                p.point.y+=u*p.rise;
+            }
             V r=rotate(a,p.point);
             V j=mul(force,dt);
             impulse(&b,r,j);

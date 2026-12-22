@@ -1,5 +1,6 @@
 import * as T from 'three/webgpu';
 import { halfWidth, profile } from './geometry.js';
+import { outlinePoints, rim } from './sole.js';
 
 export function texture(width, height, paint) {
   const canvas = document.createElement('canvas');
@@ -71,22 +72,13 @@ function deckSurface(top, bottom = null) {
   return geometry;
 }
 
-const outline = new T.Shape();
-outline.moveTo(120,9);
-outline.bezierCurveTo(199,4,239,67,233,164);
-outline.bezierCurveTo(229,239,185,285,192,361);
-outline.bezierCurveTo(199,429,219,484,181,533);
-outline.bezierCurveTo(145,578,58,565,34,502);
-outline.bezierCurveTo(14,450,43,347,31,289);
-outline.bezierCurveTo(-7,135,3,26,120,9);
-
 function sole(ctx, w, h, left) {
   ctx.fillStyle = 'white'; ctx.fillRect(0,0,w,h);
   // Viewed from above, the outline's arch is on the right: a left shoe.
   ctx.save();
   if (!left) { ctx.translate(w,0); ctx.scale(-1,1); }
   ctx.beginPath();
-  for (const {x,y} of outline.getPoints()) ctx.lineTo(x,y);
+  for (const {x,y} of outlinePoints) ctx.lineTo(x,y);
   ctx.closePath();
   ctx.fillStyle = left ? '#7454fc' : '#ff792e';
   ctx.fill();
@@ -133,7 +125,7 @@ export function makeBoard() {
   wheel.rotateX(Math.PI/2);
   const bearing = new T.CylinderGeometry(.011,.011,.027,24);
   const nut = new T.CylinderGeometry(.006,.006,.032,6);
-  const rim = new T.TorusGeometry(.021,.00085,6,48);
+  const wheelRim = new T.TorusGeometry(.021,.00085,6,48);
   for (const side of [-1,1]) {
     const x = side*.18;
     add(new T.BoxGeometry(.07,.009,.054),metal,x,-.011);
@@ -144,7 +136,7 @@ export function makeBoard() {
       for (const dx of [-.026,.026]) add(bolt,metal,x+dx,.0065,sign*.021);
       const z = sign*.076;
       add(wheel,urethane,x,-.055,z).rotation.y = sign < 0 ? Math.PI : 0;
-      add(rim,rubber,x,-.055,z+sign*.015);
+      add(wheelRim,rubber,x,-.055,z+sign*.015);
       add(bearing,rubber,x,-.055,z).rotation.x = Math.PI/2;
       add(nut,metal,x,-.055,z).rotation.x = Math.PI/2;
     }
@@ -153,7 +145,7 @@ export function makeBoard() {
   // ball-of-foot point as the pressure marker, at every shoe length.
   const soles = [true,false].map(left => {
     const map = texture(240,576,(ctx,w,h) => sole(ctx,w,h,left));
-    const points = outline.getPoints().map(p=>p.set((left ? -1 : 1)*.39*(p.x/240-.5),p.y/576-.28));
+    const points = rim.map(({x,z})=>new T.Vector2(left ? x : -x,-z));
     const geometry = new T.ExtrudeGeometry(new T.Shape(points),{depth:.048,bevelEnabled:false});
     const {position,uv}=geometry.attributes;
     for (let i=0;i<position.count;i++) uv.setXY(i,.5-position.getX(i)/.39,.72-position.getY(i));
