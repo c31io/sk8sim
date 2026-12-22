@@ -68,6 +68,7 @@
         <section class="setup">
           <h2><i data-lucide="sliders-horizontal"></i>Setup</h2>
           <h3>Stance</h3><div class="group" id="stance" role="group" aria-label="Stance"></div>
+          <h3>Riding mode</h3><div class="group" id="mode" role="group" aria-label="Riding mode"></div>
           <div class="group" id="ollie-style" role="group" aria-label="Ollie style" hidden></div>
           <h3>Surface</h3><div id="surface" role="group" aria-label="Surface"></div>
           <label class="check" title="Keep the current shoe pulses instead of loading the other surface’s reference forces"><input id="lock" type="checkbox"> Hold forces across surfaces</label>
@@ -86,7 +87,6 @@
           <div id="placement" hidden>
             <div class="group" id="poses" role="group" aria-label="Foot placement phase"></div>
             <p>Dots mark ball pressure. Measure from deck center, then toward toes (+) or heels (−).</p>
-            <label class="check"><input type="checkbox" id="goofy"> Goofy rider · right foot forward</label>
             <div id="positions"></div>
           </div>
           <div id="drives" hidden>
@@ -116,7 +116,7 @@
     <p>The soles illustrate motion between loaded contacts. Dots mark the balls of the feet. The arrow marks the actual modeled push, including at the toe or heel. Foot paths are not measured tracking.</p>
     <p>Boned ollie: the guide foot drives the raised end forward, down and toward the toes. Both feet stay close, then push back across the deck’s path. The dashed line is the lateral position at pop, a proxy for the rider’s centerline, not a simulated body. Positive pitch here means the leading end is high. Classic keeps the original single guide push.</p>
     <p>On flips, the toe or heel pushes forward and down off the pocket. The popping foot meets the rising rail, then the other foot loads it 12 ms later. These scheduled pushes act only if the grip faces up and the board is within reach and turning into the catch. Reduce Catch force in Inputs &amp; air to see the difference.</p>
-    <p>Regular rolls nose-first off the tail. Switch rolls tail-first off the nose. Fakie rolls tail-first off the tail. Nollie rolls nose-first off the nose. In a hippie jump the board stays grounded, so mechanically equivalent stances can give identical results.</p>
+    <p>Stance sets the rider’s natural front foot: left for Regular, right for Goofy. Either stance can ride all four modes. Normal rolls nose-first and pops the tail. Switch rolls tail-first and pops the nose. Fakie rolls tail-first and pops the tail. Nollie rolls nose-first and pops the nose. A hippie jump has no pop, so modes with the same rolling direction can give identical results.</p>
     <h3>Forces and rotation</h3>
     <p>Arrows show each foot’s push on the board in newtons. During the two-foot push and after landing, the display averages grip direction over up to 90 ms on each side of the current time. Downward loads, pop, scoop and flick are instantaneous. The chart shows only downward load. A cross in a circle points away from you, a dot points toward you. Choose Pop or Strike to inspect the peak push.</p>
     <h3>Jump and pop</h3>

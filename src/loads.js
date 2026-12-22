@@ -1,5 +1,5 @@
 // Example shoe impulses fitted offline to the mixed jump and pop, not
-// measured forces or prescribed poses. Rows: regular, switch, fakie, nollie
+// measured forces or prescribed poses. Rows: normal, switch, fakie, nollie
 // on smooth then rough. Mirrored rough and smooth follow where needed.
 const popPeak=[765,650,760,650,790,650,790,630]; // N
 
@@ -72,15 +72,15 @@ const heel=[
   [3.25430,71.292,.26262,2.39982,.44571],[2.51842,95.215,.27916,2.44478,.49774],
 ];
 
-export function inputs(trick,stance,surface,hand,boned) {
+export function inputs(trick,mode,surface,hand,boned) {
   if (!trick) return null;
-  const row=4*surface+stance;
+  const row=4*surface+mode;
   const fit=surface && hand<0 ? row+4 : row;
-  const mirrored=hand<0 && !surface ? 12+stance : fit;
-  const end=stance%2 ? 1 : -1;
+  const mirrored=hand<0 && !surface ? 12+mode : fit;
+  const end=mode%2 ? 1 : -1;
   if (trick>=4) {
     const [guide,mm,scoop,counter]=(trick===4 ? frontside : backside)[mirrored];
-    const sign=(trick===4 ? 1 : -1)*(stance===1 ? -1 : 1)*hand*end;
+    const sign=(trick===4 ? 1 : -1)*(mode===1 ? -1 : 1)*hand*end;
     return {snapForce:shovePeak[row],guide,edge:mm/1000,forward:.45,
       side:sign*counter,scoop:-sign*scoop,rear:1.8,delay:265,front:3.6};
   }

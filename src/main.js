@@ -2,7 +2,7 @@ import '@fontsource-variable/inter';
 import './style.css';
 import { createIcons, UserRound, Info, Footprints, Maximize, Orbit, Play, Pause, RotateCcw,
   ArrowDownToLine, ChevronDown, SlidersHorizontal, Activity, ListOrdered, X, Box } from 'lucide';
-import { loadModel, preset, tricks, stances, surfaces } from './model.js';
+import { loadModel, preset, tricks, stances, modes, surfaces } from './model.js';
 import { createView } from './view.js';
 import { momentumPlots } from './rider.js';
 
@@ -213,7 +213,7 @@ function breakdown(m, seek) {
   });
   $('#marks').innerHTML = phases.filter(([t])=>t>0 && t<m.finish).map(([t]) => `<b style="left:${100*t/m.finish}%"></b>`).join('');
   const last = m.at(m.land);
-  $('#run-info').textContent = `${tricks[m.trick]} · ${stances[m.stance]} · ${surfaces[m.surface]}. ${m.direction === 1 ? 'Nose' : 'Tail'} first, ${Math.abs(last.x).toFixed(2)} m along track, ${Math.hypot(last.vx,last.vz).toFixed(2)} m/s horizontal speed at ${m.land} ms. Net takeoff impulse including pop: ${m.jumpImpulse.toFixed(1)} N·s.`;
+  $('#run-info').textContent = `${tricks[m.trick]} · ${stances[m.stance]} · ${modes[m.mode]} · ${surfaces[m.surface]}. ${m.direction === 1 ? 'Nose' : 'Tail'} first, ${Math.abs(last.x).toFixed(2)} m along track, ${Math.hypot(last.vx,last.vz).toFixed(2)} m/s horizontal speed at ${m.land} ms. Net takeoff impulse including pop: ${m.jumpImpulse.toFixed(1)} N·s.`;
   let previous=-1;
   const sample={};
   return ms => {
@@ -238,10 +238,11 @@ function breakdown(m, seek) {
 async function init() {
   const views = ['3D','Side','Top'];
   const selectCamera = buttons('#camera', views, i => view.setView(views[i]), i => i ? '' : '<i data-lucide="box"></i>');
-  let trick = 2, stance = 0, surface = 0;
-  let settings = preset(trick,stance);
+  let trick = 2, stance = 0, mode = 0, surface = 0;
+  let settings = preset(trick,mode,stance);
   buttons('#tricks',tricks,i => { trick = i; changePreset(); },pictogram)(trick);
   buttons('#stance',stances,i => { stance = i; changePreset(); })(stance);
+  buttons('#mode',modes,i => { mode = i; changePreset(); })(mode);
   buttons('#surface',surfaces,i => { surface = i; setup(); },() => '<span></span>')(surface);
   const selectPose = buttons('#poses',['Takeoff','Landing'],i=>skip(i ? model.land : 0));
   const selectStyle = buttons('#ollie-style',['Boned','Classic'],i=>{
@@ -300,7 +301,7 @@ async function init() {
   }
   function skip(t,refresh=false) { playing(false); seek(t,refresh); }
   function changePreset(reset=false) {
-    const defaults = preset(trick,stance,$('#goofy').checked);
+    const defaults = preset(trick,mode,stance);
     settings = reset ? defaults : {...defaults,shoe:settings.shoe,air:settings.air,wind:settings.wind,crosswind:settings.crosswind};
     controls();
     setup();
@@ -347,12 +348,11 @@ async function init() {
     slider('#wind','Crosswind',settings,'crosswind',' m/s',1,-15,15,.5);
     $('#wind').hidden=!settings.air;
   }
-  $('#goofy').onchange=()=>changePreset();
   $('#lock').onchange=e=>{ settings.fixedSurface=e.target.checked ? surface : undefined; setup(); };
   $('#air').onchange=e=>{ settings.air=e.target.checked; $('#wind').hidden=!settings.air; setup(); };
   $('#revert').onclick=()=>changePreset(true);
   function setup(previewLanding=false) {
-    model = simulate(trick, stance, surface, settings);
+    model = simulate(trick, mode, surface, settings);
     $('h1').textContent = tricks[trick];
     $('#poses').hidden=!model.landing;
     $('#duration').textContent = (model.finish/1000).toFixed(2);

@@ -215,9 +215,9 @@ try {
   const reference = await response();
   await page.getByRole('slider',{name:'Right · tail'}).press('Home');
   assert.notEqual(await response(),reference,'pop contact must change the computed response');
-  await page.check('#goofy');
+  await click('Goofy');
   assert.ok(await page.getByRole('slider',{name:'Left · tail'}).isVisible());
-  await page.uncheck('#goofy');
+  await click('Regular');
   await click('Inputs & air');
   await page.uncheck('#air');
   assert.match(await response(),/0\.00 N/);
@@ -237,8 +237,18 @@ try {
   const clearWidth=await cursor()-clearX;
   assert.ok(clearWidth>0 && clearWidth<await plottedWidth(280,20),'compress the unloaded part of the jump');
   assert.equal(await page.locator('#handoff').isVisible(),false);
-  await click('BS pop shove-it'); await click('Nollie'); await click('Rough');
-  assert.match(await page.locator('#run-info').textContent(), /BS pop shove-it · Nollie · Rough/);
+  await click('BS pop shove-it');
+  for (const [stance,tail,nose] of [['Goofy','L','R'],['Regular','R','L']]) {
+    await click(stance);
+    for (const [mode,first,pop] of [['Normal','Nose',tail],['Switch','Tail',nose],['Fakie','Tail',tail],['Nollie','Nose',nose]]) {
+      await click(mode);
+      await phase('Pop');
+      assert.ok((await page.locator('#pushes text:visible').textContent()).startsWith(pop),`${stance} ${mode}: wrong popping foot`);
+      assert.ok((await page.locator('#run-info').textContent()).includes(`${stance} · ${mode} · Smooth. ${first} first`));
+    }
+  }
+  await click('Rough');
+  assert.match(await page.locator('#run-info').textContent(), /BS pop shove-it · Regular · Nollie · Rough/);
   await click('Top');
   for (const t of [0,80,140,200,260,140]) {
     await page.fill('#time',String(t));

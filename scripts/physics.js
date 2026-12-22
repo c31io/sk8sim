@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { loadModel, preset, tricks, stances, surfaces } from '../src/model.js';
+import { loadModel, preset, tricks, stances, modes, surfaces } from '../src/model.js';
 import { dynamics } from '../src/dynamics.js';
 import { halfWidth, profile } from '../src/geometry.js';
 import { Quaternion, Vector3 } from 'three/webgpu';
@@ -190,7 +190,7 @@ function checkMotion(m,id) {
 
 let maxDrift=0;
 function checkShove(m,id) {
-  const sign=(m.trick===4 ? 1 : -1)*(m.stance===1 ? -1 : 1)*m.settings.hand;
+  const sign=(m.trick===4 ? 1 : -1)*(m.mode===1 ? -1 : 1)*m.settings.hand;
   assert.ok(Math.abs(m.yaw*deg-sign*180)<10 && m.landing,`${id}: expected a rolling half-turn`);
   const rear=m.feet.find(foot=>foot.pop).side;
   assert.ok(m.at(Math.floor(m.strike-1))[rear]<.1*65*9.81,`${id}: unload before turning`);
@@ -212,22 +212,24 @@ function checkShove(m,id) {
 
 let count=0, worst=0;
 const failures=[];
-for (const [trick,name] of tricks.entries()) for (const [stance,label] of stances.entries()) {
+for (const [trick,name] of tricks.entries()) for (const [stance,rider] of stances.entries()) for (const [mode,label] of modes.entries()) {
+  const hand=stance===0 ? 1 : -1;
   let smoothSpeed;
   for (const [surface,ground] of surfaces.entries()) {
-    const id=`${name} / ${label} / ${ground}`;
-    const m=simulate(trick,stance,surface);
+    const id=`${name} / ${rider} / ${label} / ${ground}`;
+    const m=simulate(trick,mode,surface,preset(trick,mode,stance));
     const f=m.at(m.land);
-    const roll=[0,0,-360,360,0,0][trick];
-    const yaw=[0,0,0,0,180,-180][trick]*(stance===1?-1:1);
+    const roll=[0,0,-360,360,0,0][trick]*hand;
+    const yaw=[0,0,0,0,180,-180][trick]*(mode===1?-1:1)*hand;
     const error=Math.hypot(m.pitch*deg,m.roll*deg-roll,m.yaw*deg-yaw);
     const up=1-2*(f.qx*f.qx+f.qz*f.qz);
     if (!(error<=15 && m.wheels && !m.inFlight && up>=Math.cos(15/deg) && Math.abs(f.gap)<.008)) {
       failures.push(`${id}: ${error.toFixed(2)}° error, probe ${f.contact}, gap ${f.gap.toFixed(4)} m`);
     }
     worst=Math.max(worst,error);
-    assert.equal(Math.sign(f.x),[1,-1,-1,1][stance],id);
-    assert.equal(m.end,trick?[-1,1,-1,1][stance]:0,id);
+    assert.equal(Math.sign(f.x),[1,-1,-1,1][mode],id);
+    assert.equal(m.end,trick?[-1,1,-1,1][mode]:0,id);
+    assert.equal(Math.sign(m.feet[0].x),hand,`${id}: left shoe on wrong end`);
     const loaded=Math.abs(m.at(m.snap-1).vx);
     assert.ok(loaded>2.5 && loaded<3.7,`${id}: ${loaded} m/s just before unloading`);
     if (surface) assert.ok(loaded<smoothSpeed,`${id}: loaded rolling resistance`);
@@ -248,7 +250,7 @@ for (const [trick,name] of tricks.entries()) for (const [stance,label] of stance
     near(exit.left+exit.right,65*9.81);
     if (trick) {
       const pop=m.at(m.snap+m.overlap), guide=m.at(Math.round(m.strike+12));
-      const side=m.end===1?'left':'right', other=side==='left'?'right':'left';
+      const side=m.end===hand?'left':'right', other=side==='left'?'right':'left';
       assert.ok(pop[side]>0 && pop[other]===0 && guide[other]>0,id);
       if (trick>=4) checkShove(m,id);
       else near(guide[side],0);
@@ -274,7 +276,7 @@ for (const [trick,name] of tricks.entries()) for (const [stance,label] of stance
       assert.ok(Math.hypot(impactFrame[`${side}ForceX`],impactFrame[`${side}ForceZ`])<=.8*impactFrame[side]+1e-6,`${id}: shoe friction`);
     }
     for (const [i,foot] of landing.feet.entries()) {
-      const sign=(i?-1:1)*(trick>=4?-1:1);
+      const sign=(i?-1:1)*(trick>=4?-1:1)*hand;
       assert.equal(Math.sign(foot.x),sign,`${id}: foot must stay on rider's side after yaw`);
       assert.ok(Math.abs(foot.z)<halfWidth(foot.x) && Math.abs(Math.abs(foot.x)-.18)<.025,`${id}: not over bolts`);
       assert.ok(m.at(foot.time)[foot.side]>exit[foot.side],`${id}: no impact load`);
@@ -310,9 +312,9 @@ for (const [trick,name] of tricks.entries()) for (const [stance,label] of stance
     count++;
   }
 }
-assert.equal(count,48);
+assert.equal(count,96);
 assert.deepEqual(failures,[]);
-console.log(`${count}/48 reference landings and loaded roll-aways. Worst rotation error: ${worst.toFixed(2)}°.`);
+console.log(`${count}/96 reference landings and loaded roll-aways. Worst rotation error: ${worst.toFixed(2)}°.`);
 
 // At 1/4 speed, successive 60 Hz frames are roughly 4 ms apart. Rough
 // ground should affect the direction, but not make a loaded shoe chatter.
@@ -349,13 +351,6 @@ const missed=simulate(2,0,0,custom);
 assert.equal(missed.airborne,false,'no launch from a missing pop');
 assert.equal(missed.landing,null,'a missed pop must not invent a catch');
 assert.equal(missed.finish,missed.land);
-for (const trick of [1,2,3,4,5]) for (const stance of stances.keys()) for (const surface of surfaces.keys()) {
-  const id=`goofy ${stances[stance]} ${tricks[trick]} ${surfaces[surface]}`;
-  const mirrored=simulate(trick,stance,surface,preset(trick,stance,true));
-  assert.ok(mirrored.landing,`${id}: failed landing`);
-  checkMotion(mirrored,id);
-  if (trick>=4) checkShove(mirrored,id);
-}
 console.log(`Maximum shove-it deck-center displacement through touchdown: ${(maxDrift*1000).toFixed(1)} mm.`);
 for (const trick of [4,5]) {
   const off=preset(trick,0);
@@ -379,7 +374,7 @@ for (const trick of [1,2,3]) {
   if (trick===1) assert.ok(freeRide.at(freeRide.land).z-freeRide.centerZ>.035,'no lateral recovery without the return push');
   else assert.ok(Math.abs(freeRide.roll)>Math.PI*2.2,'without catch, roll continues');
 }
-const goofy=preset(4,0,true);
+const goofy=preset(4,0,1);
 const normal=simulate(4,0,0,goofy);
 checkMotion(normal,'goofy frontside shove');
 assert.ok(normal.landing.feet[0].x>0 && normal.landing.feet[1].x<0,'goofy shove swaps deck ends');

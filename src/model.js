@@ -5,15 +5,16 @@ import { landingLoads, recovery } from './insole.js';
 import { takeoff, snap, popWidth, overlap } from './takeoff.js';
 
 export const tricks = ['Hippie jump', 'Ollie', 'Kickflip', 'Heelflip', 'FS pop shove-it', 'BS pop shove-it'];
-export const stances = ['Regular', 'Switch', 'Fakie', 'Nollie'];
+export const stances = ['Regular', 'Goofy'];
+export const modes = ['Normal', 'Switch', 'Fakie', 'Nollie'];
 export const surfaces = ['Smooth', 'Rough'];
 const weight = 65*9.81;
 
 // Ball-of-foot pressure locations in deck coordinates. Angles are measured
 // from across the deck toward the end closest to the shoe. Not universal fits.
-export function preset(trick, stance, goofy = false) {
-  const end = stance === 1 || stance === 3 ? 1 : -1;
-  const hand = goofy ? -1 : 1;
+export function preset(trick, mode, stance = 0) {
+  const end = mode === 1 || mode === 3 ? 1 : -1;
+  const hand = stance === 1 ? -1 : 1;
   const feet = [hand,-hand].map((sign,i) => {
     const pop = trick !== 0 && sign === end;
     const x = pop ? (sign > 0 ? .365 : .34) : [.18,.12,.105,.125,.16,.16][trick];
@@ -28,10 +29,10 @@ export function preset(trick, stance, goofy = false) {
     boned:trick===1,catchScale:1,air:true,wind:0,crosswind:0};
 }
 
-function experiment(trick,stance,surface,settings) {
+function experiment(trick,mode,surface,settings) {
   const {feet,hand,share,popScale,spinScale,guideScale,air,wind,crosswind,boned,catchScale}=settings;
-  const commands = inputs(trick,stance,settings.fixedSurface ?? surface,hand,boned);
-  const direction = stance===1 || stance===2 ? -1 : 1;
+  const commands = inputs(trick,mode,settings.fixedSurface ?? surface,hand,boned);
+  const direction = mode===1 || mode===2 ? -1 : 1;
   const pop = feet.findIndex(f => f.pop);
   const end = pop<0 ? 0 : Math.sign(feet[pop].x);
   const pulses = [];
@@ -175,8 +176,8 @@ function rideAway(run,result,settings) {
 
 export async function loadModel(bytes) {
   const solve = await dynamics(bytes);
-  return (trick,stance,surface,settings=preset(trick,stance)) => {
-    const config=experiment(trick,stance,surface,settings);
+  return (trick,mode,surface,settings=preset(trick,mode)) => {
+    const config=experiment(trick,mode,surface,settings);
     const run=solve(config);
     let result=analyze(run,config);
     const catchTime=intercept(run,result,config);
@@ -198,7 +199,7 @@ export async function loadModel(bytes) {
         if (value>foot.peak) {foot.peak=value;foot.time=t;}
       }
     }
-    return {...result,...config,trick,stance,surface,feet,driveTime,drivePeak,settings,landing,catchTime,centerZ,finish:landing?.finish ?? result.land,
+    return {...result,...config,trick,stance:settings.hand<0 ? 1 : 0,mode,surface,feet,driveTime,drivePeak,settings,landing,catchTime,centerZ,finish:landing?.finish ?? result.land,
       gripDirection:run.gripDirection};
   };
 }
