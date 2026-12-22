@@ -49,6 +49,7 @@ canvas:active { cursor:grabbing; }
 .kinematics b, #rider-plot strong { color:var(--rider); margin-right:5px; }
 .kinematics span+span b { color:var(--velocity); }
 #support { color:#9d4406; background:#fff2dc; border-radius:4px; padding:2px 4px; white-space:nowrap; }
+#support.inside { color:#006d62; background:#dff6ee; }
 .momentum-title { margin:14px 0 10px; font-size:14px; }
 .momentum-title small { color:var(--muted); font-weight:500; }
 .axes { font-size:11px; }

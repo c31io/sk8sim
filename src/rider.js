@@ -1,4 +1,5 @@
 import { Vector3 } from 'three/webgpu';
+import { supportMargin } from './model.js';
 
 // The scene follows the deck center in X/Z, but the path and both angular
 // momenta are in world axes. Project them with the same camera as the deck.
@@ -74,10 +75,12 @@ export function riderOverlay(svg) {
     project(f.x+board.x,f.y+board.y,f.z+board.z);
     const bx=screen.x, by=screen.y;
     boardDot.setAttribute('transform',`translate(${bx},${by})`);
-    // Compare the horizontal projection with the axle span, not with
-    // world X. This diagnoses prescribed loads; it never moves either COM.
-    const along=dx*Math.cos(f.yaw)-dz*Math.sin(f.yaw);
-    warning.hidden=!m.landing || ms<m.land || Math.abs(along)<=.18;
+    warning.hidden=ms<m.land || (!m.landing && m.balanceLost===undefined);
+    if (!warning.hidden) {
+      const margin=supportMargin(f);
+      warning.classList.toggle('inside',margin>=0);
+      warning.textContent=margin<0 ? 'Outside wheel support' : `${Math.round(1000*margin)} mm inside wheel support`;
+    }
     const scale=width<540 ? 12 : 20;
     horizontal(camera,rx,ry,f.riderVx,0,f.riderVz,scale);
     vertical(camera,rx,ry,0,f.riderVy,0,scale);

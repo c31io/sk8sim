@@ -264,6 +264,31 @@ static void drift(Body *b,Axes a) {
     b->q=advance(b->q,invI(axes(mid),b->L),dt);
 }
 
+// Once the landing impulse is being absorbed, move the center of pressure
+// under the rider. A vertical reaction N at horizontal offset (dx,dz)
+// produces (-dz*N,0,dx*N) about the rider COM. Request a 1/6 s damping
+// time, limited by the shoe span and available heel-to-toe pressure travel.
+// No change to net vertical impulse, no position or momentum projection.
+static void balance(Body *b,Axes a,Rider *r,Shoe shoes[2],double blend) {
+    double total=shoes[0].load+shoes[1].load;
+    if (total<=0) return;
+    V target=sub(r->p,b->p);
+    target.x-=6*r->L.z/total;
+    target.z+=6*r->L.x/total;
+    V span=sub(shoes[0].point,shoes[1].point);
+    V offset=sub(target,shoes[1].point);
+    V along={a.x.x,0,a.x.z}, across={a.z.x,0,a.z.z};
+    double share=clamp(dot(offset,along)/dot(span,along),.1,.9);
+    shoes[0].load+=blend*(share*total-shoes[0].load);
+    shoes[1].load=total-shoes[0].load;
+    double shift=dot(sub(offset,mul(span,shoes[0].load/total)),across);
+    for (int i=0;i<2;i++) {
+        double z=dot(shoes[i].point,a.z);
+        double travel=clamp(shift,-.035,.035);
+        shoes[i].point=add(shoes[i].point,mul(a.z,blend*(clamp(z+travel,-.07,.07)-z)));
+    }
+}
+
 // A frame stores pose before drift and momenta after the contact solve. Resume
 // there, without applying the touchdown reaction twice or flattening the board.
 EXPORT(simulate) double simulate(int count,int end,int resume) {
@@ -306,13 +331,14 @@ EXPORT(simulate) double simulate(int count,int end,int resume) {
                 p.point.y+=u*p.rise;
             }
             V r=rotate(a,p.point);
-            V j=mul(force,dt);
-            impulse(&b,r,j);
-            if (initial.riderMass>0) react(&rider,add(b.p,r),j);
             shoes[side].point=r;
             shoes[side].load-=force.y;
             push[side]=add(push[side],force);
-            if (!resume) pressure=add(pressure,mul(r,-force.y));
+            if (resume) continue;
+            V j=mul(force,dt);
+            impulse(&b,r,j);
+            if (initial.riderMass>0) react(&rider,add(b.p,r),j);
+            pressure=add(pressure,mul(r,-force.y));
             if (p.foot==0) left-=force.y; else right-=force.y;
         }
         double gap;
@@ -323,6 +349,16 @@ EXPORT(simulate) double simulate(int count,int end,int resume) {
         // At landing seed their shared friction solve with the incoming COM
         // velocity, including flight drag, flick and catch reactions.
         if (resume) {
+            double blend=clamp((ms-resume-80)/200,0,1);
+            if (blend>0) balance(&b,a,&rider,shoes,blend*blend*(3-2*blend));
+            left=shoes[0].load;
+            right=shoes[1].load;
+            for (int i=0;i<2;i++) {
+                push[i].y=-shoes[i].load;
+                V j=mul(push[i],dt);
+                impulse(&b,shoes[i].point,j);
+                react(&rider,add(b.p,shoes[i].point),j);
+            }
             grip.vx=rider.v.x;
             grip.vz=rider.v.z;
         }

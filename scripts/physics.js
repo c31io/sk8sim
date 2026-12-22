@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { loadModel, preset, tricks, stances, modes, surfaces } from '../src/model.js';
+import { loadModel, preset, tricks, stances, modes, surfaces, supportMargin } from '../src/model.js';
 import { dynamics } from '../src/dynamics.js';
 import { halfWidth, profile } from '../src/geometry.js';
 import { Quaternion, Vector3 } from 'three/webgpu';
@@ -243,6 +243,32 @@ function checkShove(m,id) {
   }
 }
 
+// The support rectangle moves with both axles, not the world axes.
+const rotated={x:1,z:2,qx:0,qy:Math.SQRT1_2,qz:0,qw:Math.SQRT1_2,riderX:1,riderZ:2.17};
+near(supportMargin(rotated),.01);
+near(supportMargin({...rotated,riderX:1.09}),-.014);
+near(supportMargin({...rotated,riderZ:1.79}),-.03);
+
+const windblown=preset(0,0);
+windblown.crosswind=15;
+const stepOff=simulate(0,0,0,windblown);
+assert.ok(stepOff.wheels && supportMargin(stepOff.at(stepOff.land))<0,'wheel contact without rider support');
+assert.equal(stepOff.balanceLost,stepOff.land);
+assert.equal(stepOff.landing,null);
+assert.equal(stepOff.finish,stepOff.land,'no roll-away after a step-off');
+const missFrame=stepOff.at(stepOff.land);
+const freeFeet=[0,1].map(()=>({position:new Vector3(),quaternion:new Quaternion()}));
+footMotion(stepOff)(freeFeet,missFrame,stepOff.land);
+for (const {position} of freeFeet) {
+  assert.ok(Math.abs(missFrame.z+position.z-missFrame.riderZ)<.05,'missed shoes should follow the rider, not the deck');
+}
+const unreachable=preset(2,2);
+unreachable.travelScale=0;
+const escaped=simulate(2,2,1,unreachable);
+assert.equal(escaped.catchTime,null,'cannot catch a board beyond reach');
+assert.equal(escaped.landing,null);
+
+let worstOffset=0, minSupport=Infinity;
 let count=0, worst=0;
 const failures=[];
 for (const [trick,name] of tricks.entries()) for (const [stance,rider] of stances.entries()) for (const [mode,label] of modes.entries()) {
@@ -275,7 +301,10 @@ for (const [trick,name] of tricks.entries()) for (const [stance,rider] of stance
       assert.ok(Math.abs(foot.z)<halfWidth(foot.x),`${id}: off-deck contact`);
     }
     const landing=m.landing;
-    assert.ok(landing && m.land<landing.rolling && landing.rolling<m.finish,`${id}: missing roll-away`);
+    const offset=Math.hypot(f.riderX-f.x,f.riderZ-f.z);
+    worstOffset=Math.max(worstOffset,offset);
+    assert.ok(landing && m.land<landing.rolling && landing.rolling<m.finish && m.balanceLost===undefined,
+      `${id}: missing roll-away at ${m.land}, offset ${offset}, margin ${supportMargin(f)}, lost ${m.balanceLost}`);
     checkMotion(m,id);
     const exit=m.at(m.finish);
     assert.ok((exit.x-f.x)*m.direction>1 && exit.vx*m.direction>0,`${id}: no forward roll-away (${exit.x-f.x} m, ${exit.vx} m/s)`);
@@ -323,18 +352,33 @@ for (const [trick,name] of tricks.entries()) for (const [stance,rider] of stance
         assert.ok(sample.left+sample.right>=65*9.81,`${id}: no squat before drive`);
         near(sample.left,sample.right);
       }
+      if (t>=m.land) {
+        const margin=supportMargin(sample);
+        minSupport=Math.min(minSupport,margin);
+        assert.ok(margin>=0,`${id}: unsupported at ${t} ms`);
+      }
+      if (t>=m.snap && t<m.snap+m.popWidth) {
+        for (const side of ['left','right']) {
+          assert.ok(Math.abs(sample[`${side}ForceX`])<=.8*sample[side]+1e-6,`${id}: takeoff traction at ${t} ms`);
+        }
+      }
       if (t<m.snap+m.popWidth) impulse+=(sample.left+sample.right-65*9.81)*.001;
       else if (trick>=4 && t<m.strike+24) impulse+=(sample.left+sample.right)*.001;
       if (t>m.land && t<=landing.rolling) impact+=(sample.left+sample.right-65*9.81)*.001;
       near(Math.hypot(sample.qx,sample.qy,sample.qz,sample.qw),1);
     }
     // Frames sample t+.25 ms. Account for the endpoint bias in the integral.
-    // Include the residual toe load, but not the new rebound impulses.
+    // Keep residual toe pressure. Subtract the rebound on the same time
+    // grid: the strike is detected after loading its frame, not before.
     if (trick>=4) for (const p of m.pulses) {
-      if (p.strike) impulse+=p.force[1]*p.width/(500*Math.PI);
+      if (!p.strike) continue;
+      for (let t=Math.floor(m.strike)+1;t<m.strike+p.width;t++) {
+        impulse+=.001*p.force[1]*Math.sin(Math.PI*(t+.25-m.strike)/p.width);
+      }
     }
     near(impulse-.00025*65*9.81,65*Math.sqrt(2*9.81*1.70*.15),.01);
-    if (m.settings.boned) impact-=.00075*65*9.81;
+    // The resumed curve's first stored midpoint is 0.75 ms after contact.
+    if (m.settings.boned) impact-=.00025*65*9.81;
     assert.ok(f.riderVy<0 && f.riderY>m.at(0).riderY,`${id}: rider should be descending into contact`);
     near(impact,-65*f.riderVy,.05);
     near(exit.riderVy,0,.01);
@@ -348,6 +392,7 @@ for (const [trick,name] of tricks.entries()) for (const [stance,rider] of stance
 assert.equal(count,96);
 assert.deepEqual(failures,[]);
 console.log(`${count}/96 reference landings and loaded roll-aways. Worst rotation error: ${worst.toFixed(2)}°.`);
+console.log(`Maximum rider offset at touchdown: ${(1000*worstOffset).toFixed(1)} mm. Minimum support margin through roll-away: ${(1000*minSupport).toFixed(1)} mm.`);
 
 // At 1/4 speed, successive 60 Hz frames are roughly 4 ms apart. Rough
 // ground should affect the direction, but not make a loaded shoe chatter.
@@ -414,13 +459,17 @@ assert.ok(normal.landing.feet[0].x>0 && normal.landing.feet[1].x<0,'goofy shove 
 const beforeCatch=normal.at(normal.catchTime-1);
 const afterCatch=normal.at(normal.catchTime+25);
 const touchdown=normal.at(normal.land);
+const rolling=normal.at(normal.landing.rolling);
 const settled=normal.at(normal.finish);
 goofy.landing[0].x=.125;
 goofy.landing[0].z=-.045;
 const relocated=simulate(4,0,0,goofy);
 assert.deepEqual(relocated.at(relocated.land),touchdown,'landing edits must not change flight');
-const shifted=relocated.at(relocated.finish);
-assert.ok(Math.hypot(shifted.x-settled.x,shifted.z-settled.z)>.001,'landing position must affect the roll-away path');
+const shifted=relocated.at(relocated.landing.rolling);
+assert.ok(Math.hypot(shifted.x-rolling.x,shifted.z-rolling.z)>.001,'stance must affect the path out of absorption');
+const rebalanced=relocated.at(relocated.finish);
+assert.ok(rebalanced.left>settled.left+20,'shortening the moment arm should transfer weight to that foot');
+near(rebalanced.left+rebalanced.right,settled.left+settled.right);
 goofy.landing[1].x=.17;
 goofy.landing[1].z=.005;
 goofy.landing[1].angle=22;
@@ -444,8 +493,12 @@ assert.deepEqual(smooth.pulses,rough.pulses);
 assert.deepEqual(smooth.returns,rough.returns);
 const roughFlip=rough.at(500);
 assert.ok(Math.hypot(midFlip.roll-roughFlip.roll,midFlip.pitch-roughFlip.pitch)>.05,'terrain changes the flip before the catch');
-assert.ok(smooth.catchTime && !rough.catchTime && Math.abs(smooth.roll-rough.roll)>1 && smooth.landing && !rough.landing,
-  'locked smooth-ground inputs must not force a catch or landing on rough ground');
+assert.ok(smooth.landing && !rough.landing,'a catch does not guarantee a roll-away on different ground');
+const lockedNollie=preset(2,3);
+lockedNollie.fixedSurface=0;
+const overrun=simulate(2,3,1,lockedNollie);
+assert.ok(overrun.catchTime && overrun.wheels && overrun.balanceLost===overrun.land && !overrun.landing,
+  'a wheels-down catch outside the axle span must not support the rider');
 locked.air=false;
 const vacuum=simulate(2,0,0,locked);
 assert.ok(smooth.airPeak>0 && vacuum.airPeak===0 && Math.abs(smooth.roll-vacuum.roll)>.001);

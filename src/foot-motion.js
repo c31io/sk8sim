@@ -134,8 +134,10 @@ export function footMotion(model) {
     if (intercept) riding(to,touchdown,meet);
     else if (target) planted(to,touchdown,target.x,target.z,finalHeading);
     else {
-      // A missed catch clears the rails instead of sticking to the wood.
-      to.position.set(sign*hand*.22,.065,-hand*.25);
+      // A missed board doesn't carry the feet with it. Bring the unplanted
+      // shoes back under the departing rider, with clearance over the rails.
+      to.position.set(touchdown.riderX-touchdown.x+sign*hand*.18,touchdown.y+.08,
+        touchdown.riderZ-touchdown.z+hand*.025);
       to.quaternion.setFromAxisAngle(up,initial);
     }
     const airborne = new Quaternion().setFromAxisAngle(up,initial+twist);

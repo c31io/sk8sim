@@ -199,9 +199,14 @@ function breakdown(m, seek) {
     const {feet,rolling,distance,speed}=m.landing;
     const location = f => `${Math.round(Math.abs(f.x)*1000)} mm toward ${f.x>0?'nose':'tail'}`;
     phases.push([m.land,'Landing',`L: ${location(feet[0])}. R: ${location(feet[1])}.`]);
-    phases.push([rolling,'Roll away',`${distance.toFixed(2)} m from landing · exit speed ${speed.toFixed(2)} m/s.`]);
-  } else {
+    if (m.balanceLost===undefined || m.balanceLost>rolling) {
+      phases.push([rolling,'Roll away',`${distance.toFixed(2)} m from landing · exit speed ${speed.toFixed(2)} m/s.`]);
+    }
+  } else if (m.balanceLost===undefined) {
     phases.push([m.land,label,m.airborne ? 'No stable two-foot landing.' : 'The deck did not clear the ground.']);
+  }
+  if (m.balanceLost!==undefined) {
+    phases.push([m.balanceLost,'Balance lost','The skater’s COM projects outside the wheels. No further shoe loads.']);
   }
   const angle = r => `${Math.round(r*180/Math.PI)}°`;
   const metrics = [['First contact',label],['Roll',angle(m.roll)],['Pitch',angle(m.pitch)],['Yaw',angle(m.yaw)],['Peak deck center',`${Math.round(m.height*100)} cm`],['Peak air force',`${m.airPeak.toFixed(2)} N`]];
@@ -230,7 +235,9 @@ function breakdown(m, seek) {
     if (active===previous) return;
     previous=active;
     if (!showOffset) {
-      $('#description').textContent = ms>=m.land || phases[active][1]==='Catch' ? `${phases[active][1]} · ${phases[active][2]}` : descriptions[m.trick];
+      const [,name,detail]=phases[active];
+      $('#description').textContent = name==='Balance lost' ? name :
+        ms>=m.land || name==='Catch' ? `${name} · ${detail}` : descriptions[m.trick];
     }
     Array.from($('#sequence').children).forEach((b,i) => b.classList.toggle('active', i===active));
   };
@@ -339,6 +346,7 @@ async function init() {
       slider('#positions',`${name} · angle`,foot,'angle','°',1,-20,65);
     }
     slider('#forces','Left jump share',settings,'share','%',100,30,70);
+    slider('#forces','Along-track push',settings,'travelScale','%',100,0,140);
     if (trick) {
       slider('#forces','Pop force',settings,'popScale','%',100,0,140);
       slider('#forces','Guide force',settings,'guideScale','%',100,0,150);

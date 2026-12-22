@@ -23,7 +23,7 @@ export function preset(trick, mode, stance = 0) {
     return {side:i ? 'right' : 'left', pop, x:sign*x,z:hand*z,angle};
   });
   const landing = feet.map(({side}) => ({side,x:.18,z:trick>=4 ? 0 : .025,angle:9}));
-  return {feet,landing,hand,shoe:.27,share:.5,popScale:1,spinScale:1,guideScale:1,
+  return {feet,landing,hand,shoe:.27,share:.5,popScale:1,travelScale:1,spinScale:1,guideScale:1,
     boned:trick===1,catchScale:1,air:true,wind:0,crosswind:0};
 }
 
@@ -56,6 +56,17 @@ function experiment(trick,mode,surface,settings) {
     const {x,z}=feet[foot];
     pulses.push({foot,start:0,width:curve.length/2,point:[x,.024+profile(x,z),z],force:[0,-1,0],curve});
   }
+  // Transfer momentum while the shoe is still loaded, never during free
+  // flight. The sign follows travel, not the end being popped. A hippie
+  // jump shares the push between the two unloading shoes.
+  const travel=commands.travel*settings.travelScale*(pop<0 ? 1 : popScale);
+  const duration=pop<0 ? 16 : 40;
+  const peak=direction*travel*Math.PI*500/duration;
+  for (let i=0;i<2;i++) {
+    if (pop>=0 && i!==pop) continue;
+    const fraction=pop>=0 ? 1 : i===0 ? share : 1-share;
+    pulses.push({foot:i,start:snap,width:duration,point:pulses[i].point,force:[peak*fraction,0,0]});
+  }
   if (pop>=0) {
     const guide=feet[1-pop];
     const width=24;
@@ -84,7 +95,7 @@ function experiment(trick,mode,surface,settings) {
         commands.front*catchScale,0,commands.frontSide*catchScale);
     }
   }
-  return {pulses,returns,direction,end,jumpImpulse,snap,overlap,popWidth:pop<0 ? overlap : popWidth,duration:snap+820,
+  return {pulses,returns,direction,end,jumpImpulse,travel,snap,overlap,popWidth:pop<0 ? overlap : popWidth,duration:snap+820,
     // At the start of extension, assume a low COM 55 cm above the deck,
     // midway between the shoes. Its subsequent path is not constrained.
     riderMass:65,riderOffset:[(feet[0].x+feet[1].x)/2,.018+.55,(feet[0].z+feet[1].z)/2],
@@ -129,6 +140,16 @@ function intercept(run,result,config) {
   if (time<=result.release || time>=result.land) return null;
   const f=run.at(time);
   if (f.gap<.035 || 1-2*(f.qx*f.qx+f.qz*f.qz)<Math.cos(Math.PI/6)) return null;
+  // The rider cannot reach back indefinitely to brake a departing board.
+  // Approximate the horizontal reach from the hips at the scheduled loads.
+  for (const {point,start} of config.returns) {
+    const p=run.at(result.strike+start);
+    const {qx:x,qy:y,qz:z,qw:w}=p;
+    const [a,b,c]=point;
+    const dx=p.x-p.riderX+(1-2*(y*y+z*z))*a+2*(x*y-w*z)*(b-.018)+2*(x*z+w*y)*c;
+    const dz=p.z-p.riderZ+2*(x*z-w*y)*a+2*(y*z+w*x)*(b-.018)+(1-2*(x*x+y*y))*c;
+    if (dx*dx+dz*dz>.55**2) return null;
+  }
   if (!second) {
     // A shove catch needs the swapped end under the guide shoe, still
     // approaching it, not an under-rotation or an end already going away.
@@ -143,6 +164,20 @@ function intercept(run,result,config) {
   run.integrate([...config.pulses,...config.returns],run.duration);
   return time;
 }
+
+// Intersect the vertical through the rider COM with the axle plane, 55 mm
+// below the deck. Invert its projected X/Z basis, including yaw and tilt.
+// This is a conservative support test, not a constraint on airborne motion.
+export function supportMargin(f) {
+  const {qx:x,qy:y,qz:z,qw:w}=f;
+  const up=1-2*(x*x+z*z);
+  if (up<=0) return -Infinity;
+  const dx=f.riderX-f.x+.11*(x*y-w*z), dz=f.riderZ-f.z+.11*(y*z+w*x);
+  const along=((1-2*(x*x+y*y))*dx-2*(x*z+w*y)*dz)/up;
+  const across=((1-2*(y*y+z*z))*dz-2*(x*z-w*y)*dx)/up;
+  return Math.min(.18-Math.abs(along),.076-Math.abs(across));
+}
+
 function rideAway(run,result,settings) {
   const {land,wheels,inFlight}=result;
   const contact=run.at(land);
@@ -151,6 +186,10 @@ function rideAway(run,result,settings) {
   // A sideways or edge-first impact is not a rideable landing. Do not snap
   // orientation to the nearest trick or reattach feet on a failed launch.
   if (!wheels || inFlight || up<Math.cos(Math.PI/9) || Math.abs(nose)<Math.cos(Math.PI/6)) return null;
+  if (supportMargin(contact)<0) {
+    result.balanceLost=land;
+    return null;
+  }
 
   const hand=settings.hand*Math.sign(nose);
   const absorb=settings.boned ? recovery : 160, duration=900;
@@ -159,26 +198,37 @@ function rideAway(run,result,settings) {
   const impact=65*Math.max(0,-contact.riderVy);
   const peak=impact*Math.PI*500/absorb;
   const curves=settings.boned ? landingLoads(weight,impact,settings.feet.findIndex(f=>f.pop)) : null;
+  // The saved touchdown frame already includes that substep's forces.
+  // Start the full absorption curve on the next 0.5 ms step.
+  const resume=land+.5;
   const pulses=[];
   const feet=settings.landing.map((foot,i)=>{
     const point=landingPoint(foot,i,hand);
     const [x,,z]=point;
-    const start=curves ? land+absorb : land;
+    const start=curves ? resume+absorb : resume;
     pulses.push({foot:i,point,start,width:land+duration+1-start,force:[0,-weight/2,0],flat:true});
     if (curves) {
       const curve=curves[i];
-      pulses.push({foot:i,point,start:land,width:absorb,force:[0,-1,0],curve});
-      let highest=0;
-      for (let k=2;k<curve.length;k+=2) if (curve[k]>curve[highest]) highest=k;
-      return {...foot,x,z,peak:curve[highest],time:land+highest/2};
+      pulses.push({foot:i,point,start:resume,width:absorb,force:[0,-1,0],curve});
+    } else {
+      pulses.push({foot:i,point,start:resume,width:absorb,force:[0,-peak/2,0]});
     }
-    pulses.push({foot:i,point,start:land,width:absorb,force:[0,-peak/2,0]});
-    return {...foot,x,z,peak:(weight+peak)/2,time:land+absorb/2};
+    return {...foot,x,z,peak:0,time:land};
   });
-  const finish=land+duration;
+  let finish=land+duration;
   run.integrate(pulses,finish,land);
-  const last=run.at(finish);
-  return {hand,feet,finish,rolling:land+absorb,distance:Math.hypot(last.x-contact.x,last.z-contact.z),
+  const last={};
+  for (let t=land+1;t<=finish;t++) {
+    run.at(t,last);
+    for (const foot of feet) {
+      if (last[foot.side]>foot.peak) { foot.peak=last[foot.side]; foot.time=t; }
+    }
+    if (supportMargin(last)<0) {
+      result.balanceLost=finish=t;
+      break;
+    }
+  }
+  return {hand,feet,finish,rolling:Math.min(finish,land+absorb),distance:Math.hypot(last.x-contact.x,last.z-contact.z),
     speed:Math.hypot(last.vx,last.vz)};
 }
 

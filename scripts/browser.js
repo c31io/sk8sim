@@ -303,8 +303,16 @@ try {
   assert.ok(await stats.isVisible() && await rider.isVisible());
   assert.equal(await page.locator('#support').isVisible(),false);
   await phase('Landing');
-  assert.ok(await page.locator('#support').isVisible(),'board touchdown must not recenter a rider beyond the trucks');
+  assert.match(await page.locator('#support').innerText(),/mm inside wheel support/);
   await player.screenshot({path:'.playwright/rider-landing.png'});
+  await click('Hippie jump');
+  await click('Smooth');
+  await click('Inputs & air');
+  await page.getByRole('slider',{name:'Crosswind'}).press('End');
+  await phase('Balance lost');
+  assert.equal(await page.locator('#support').innerText(),'Outside wheel support');
+  assert.equal(await page.locator('#sequence').getByText('Roll away',{exact:true}).count(),0);
+  await player.screenshot({path:'.playwright/rider-miss.png'});
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'Mobile horizontal overflow');
   assert.deepEqual(errors,[]);
   console.log('WebGPU deck, takeoff/landing edits, roll-away soles, seeking, playback and mobile width passed.');
