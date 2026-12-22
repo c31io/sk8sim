@@ -8,7 +8,7 @@ const point=()=>new Vector3();
 const ends=['knee','ankle','heel','toe'];
 function limb() {
   return {hip:point(),knee:point(),ankle:point(),heel:point(),toe:point(),
-    pressure:point(),push:point(),flex:0,bend:0,bank:0};
+    pressure:point(),push:point(),couple:point(),flex:0,bend:0,bank:0};
 }
 
 // Absolute endpoint accelerations, including motion of the tracking origin.
@@ -31,7 +31,7 @@ export function inverseDynamics(mass,step) {
     const {hip,knee,ankle,heel,toe,pressure,push}=leg;
     // Stored push is shoe on board. Subtracting board on shoe therefore
     // ADDS the stored moment, including the tangential grip impulse.
-    moment.crossVectors(arm.subVectors(pressure,ankle),push);
+    moment.crossVectors(arm.subVectors(pressure,ankle),push).add(leg.couple);
     rod(ankle,heel,toe,acc.heel,acc.toe,footShare);
     out.ankleTorque=moment.length();
     // Translate the foot wrench to the knee and add the shank once.
@@ -79,6 +79,11 @@ export function jointDemand(model) {
           p.push.set(f.rightForceX,-f.right,f.rightForceZ);
         }
         p.pressure.add(origin);
+        const twist=i===0 ? f.leftTwist : f.rightTwist;
+        if (twist) {
+          const {qx:x,qy:y,qz:z,qw:w}=f;
+          p.couple.set(2*(x*y-w*z),1-2*(x*x+z*z),2*(y*z+w*x)).multiplyScalar(twist);
+        } else p.couple.set(0,0,0);
       }
     }
     for (let i=0;i<2;i++) {

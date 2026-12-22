@@ -25,7 +25,10 @@ function pelvis(out,f,hand,soleHeight) {
   // before the knee folds fully so a planted shin needn't over-flex.
   const hinge=Math.sin(Math.PI*u);
   const back=.075+.18*u+.18*hinge;
-  return out.set(f.riderX-f.x,f.riderY-.187+.067*u+.06*hinge,f.riderZ-f.z-hand*back);
+  // Lengthen through the trunk before touchdown instead of locking the
+  // knees to reach the falling deck.
+  const extend=clamp((f.riderY-soleHeight-.96)/.145,0,1);
+  return out.set(f.riderX-f.x,f.riderY-.187+.067*u+.06*hinge-.066*extend,f.riderZ-f.z-hand*back);
 }
 
 function leg() {
@@ -40,16 +43,23 @@ export function bodyFrame() {
 // Solve in shoe coordinates. The knee lies on the intersection circle of
 // two spheres about hip and ankle. Choose the forward, slightly splayed
 // solution, then enforce flexion and side bend relative to the shin.
-export function legSolver(settings) {
-  const {hand,shoe}=settings;
+export function legSolver({settings,trick,snap,end}) {
+  const {hand,shoe,high,boned}=settings;
+  // Stance-independent posture controls, fitted against the knee and
+  // ankle envelope. The high jump hikes the leading hip while the rear
+  // toe is still pushing. The classic jump needs more trunk extension.
+  const shift=high && boned ? .073 : .042;
+  const extend=!high ? .023 : boned ? .079 : trick===1 ? .119 : .095;
+  const ease=t=>t<=0 ? 0 : t>=1 ? 1 : t*t*(3-2*t);
   const ankleOffset=new Vector3(0,.075,-.35*shoe);
   const axis=vec(),pole=vec(),tibia=vec(),limited=vec(),delta=vec();
   const arm=vec(),pivotToHip=vec(),target=vec(),inverse=new Quaternion(),turn=new Quaternion();
   const pivot=vec();
-  function solve(leg,foot,i,anchor) {
+  function solve(leg,foot,i,anchor,hipX,hipY) {
     const {position,quaternion:q}=foot;
     const sign=i ? -1 : 1;
-    leg.hip.x+=sign*hand*halfPelvis;
+    leg.hip.x+=sign*hipX;
+    leg.hip.y+=sign*hipY;
     inverse.copy(q).invert();
     axis.subVectors(leg.hip,position).applyQuaternion(inverse).sub(ankleOffset);
     const distance=axis.length();
@@ -107,14 +117,29 @@ export function legSolver(settings) {
     leg.heel.set(0,.035,-.7*shoe).applyQuaternion(q).add(position);
     leg.toe.set(0,.035,.26*shoe).applyQuaternion(q).add(position);
   }
-  return (body,feet,anchors,f)=>{
+  return (body,feet,anchors,f,time)=>{
     body.center.set(f.riderX-f.x,f.riderY,f.riderZ-f.z);
     pelvis(body.pelvis,f,hand,(feet[0].position.y+feet[1].position.y)/2);
+    let hipX=hand*halfPelvis, hipY=0;
+    const t=time-snap;
+    if (end && t>-115 && t<265) {
+      const drive=ease((t+115)/105)*(1-ease((t-90)/175));
+      const reach=Math.exp(-(((t-66)/39)**2));
+      arm.set(end*shift*reach,-.153-extend*reach,-hand*(.192-.041*reach));
+      body.pelvis.lerp(delta.copy(body.center).add(arm),drive);
+      if (high) {
+        // Rotate the rigid pelvis about its center; never lengthen a leg
+        // or translate the integrated rider COM to close a reach error.
+        const tilt=-end*hand*.59*Math.exp(-(((t-58)/36)**2));
+        hipX*=Math.cos(tilt);
+        hipY=halfPelvis*Math.sin(tilt);
+      }
+    }
     body.upper.copy(body.center);
     for (let i=0;i<2;i++) {
       const l=body.legs[i];
       l.hip.copy(body.pelvis);
-      solve(l,feet[i],i,anchors[i]);
+      solve(l,feet[i],i,anchors[i],hipX,hipY);
       // Uniform links. Solve the upper mass position so articulation
       // cannot move the rider COM, including when only one knee tucks.
       body.upper.addScaledVector(l.hip,-thighShare/2).addScaledVector(l.knee,-(thighShare+shinShare)/2)

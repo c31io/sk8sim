@@ -6,7 +6,8 @@ const fields = ['x','y','z','qx','qy','qz','qw','vx','vy','vz','lx','ly','lz',
   'leftPointX','leftPointY','leftPointZ','rightPointX','rightPointY','rightPointZ',
   'leftForceX','leftForceZ','rightForceX','rightForceZ',
   'riderX','riderY','riderZ','riderVx','riderVy','riderVz','riderLx','riderLy','riderLz',
-  'tailLean','tailRate','noseLean','noseRate','tailLoad','noseLoad','maxLean','groundX','groundY','groundZ'];
+  'tailLean','tailRate','noseLean','noseRate','tailLoad','noseLoad','maxLean','groundX','groundY','groundZ',
+  'leftTwist','rightTwist'];
 
 const loads = fields.indexOf('left');
 const shear = fields.indexOf('leftForceX');
@@ -18,7 +19,8 @@ export async function dynamics(bytes) {
   const raw = view(wasm.samples(),3201*fields.length);
   const curves=[0,1].map(i=>view(wasm.curve(i),3200));
   const initial = view(wasm.state(),32);
-  const commands = view(wasm.inputs(),16*13);
+  const stride=14;
+  const commands = view(wasm.inputs(),16*stride);
   panels(view(wasm.airfoil(),64*7));
   function at(ms, out = {}) {
     const offset = Math.round(ms)*fields.length;
@@ -57,12 +59,12 @@ export async function dynamics(bytes) {
     }
   }
   function integrate(pulses,duration,resume=0) {
-    pulses.forEach(({start,width,point,force,foot=0,strike=false,flat=false,curve,slide=0,rise=0},i) => {
+    pulses.forEach(({start,width,point,force,foot=0,strike=false,flat=false,curve,slide=0,rise=0,brakeRadius=0},i) => {
       if (curve) {
         if (curve.length!==2*width) throw new RangeError('Expected two force samples per millisecond');
         curves[foot].set(curve);
       }
-      commands.set([start,width,...point,...force,foot,+strike,curve ? 2 : +flat,slide,rise],i*13);
+      commands.set([start,width,...point,...force,foot,+strike,curve ? 2 : +flat,slide,rise,brakeRadius],i*stride);
     });
     const strike = wasm.simulate(pulses.length,duration,resume);
     if (strike === -2) throw new RangeError('Expected at most 16 pulses and 3200 ms');

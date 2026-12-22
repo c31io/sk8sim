@@ -36,6 +36,49 @@ function simulate(...args) {
   }
   return run.requested??run;
 }
+// Only edited attempts may use the diagnostic trajectory. Every preset
+// must reach the actual roll-away with both legs inside the envelope.
+function execute(trick,mode,surface,p) {
+  const run=simulate(trick,mode,surface,p);
+  const id=`${tricks[trick]} ${p.hand} ${modes[mode]} ${surfaces[surface]}`;
+  assert.ok(!run.joints.first,`${id}: ${JSON.stringify(run.joints.first)}`);
+  assert.ok(run.landing && run.finish===run.land+900 && !run.balanceLost && run.trucks.bite===null,id);
+  if (trick>=2) checkCatch(run,id);
+  return run;
+}
+
+function checkCatch(m,id) {
+  const flip=m.trick<4;
+  const i=m.feet.findIndex(f=>f.pop===flip);
+  const first=m.feet[i].side, other=m.feet[1-i].side;
+  const join=m.landing.feet[1-i].plant;
+  assert.ok(m.catchTime>m.release && m.catchTime+1<join && join<m.land,id);
+  near(m.landing.feet[i].plant,m.catchTime);
+  const time=Math.floor((m.catchTime+join)/2), f=m.at(time);
+  assert.ok(f[first]>0 && !f[other] && f.gap>0,`${id}: ${first} must arrest rotation alone`);
+  if (!flip) {
+    assert.ok(f[first+'Twist']*f.ly<0 && Math.abs(f.ly)<Math.abs(m.at(m.catchTime-1).ly),
+      `${id}: front foot must check yaw, not just press down`);
+  }
+  const feet=m.feet.map(()=>({position:new Vector3(),quaternion:new Quaternion()}));
+  m.moveFeet(feet,f,time);
+  const pressure=new Vector3(f[first+'PointX'],f.y+f[first+'PointY'],f[first+'PointZ']);
+  pressure.sub(feet[i].position).applyQuaternion(feet[i].quaternion.clone().invert());
+  assert.ok(Math.abs(pressure.y)<.008 && Math.abs(pressure.x)<.055 && Math.abs(pressure.z)<.19,
+    `${id}: first impulse must be under the catching shoe`);
+  const inverse=new Quaternion(f.qx,f.qy,f.qz,f.qw).invert();
+  const shoe=feet[1-i], ball=shoe.position.clone();
+  ball.y-=f.y;
+  ball.applyQuaternion(inverse);
+  const q=inverse.multiply(shoe.quaternion);
+  const point=new Vector3();
+  for (const p of rim) {
+    point.set(i?p.x:-p.x,0,p.z).multiplyScalar(m.settings.shoe).applyQuaternion(q).add(ball);
+    if (Math.abs(point.z)<=halfWidth(point.x)) {
+      assert.ok(point.y>.006+profile(point.x,point.z),`${id}: second shoe already touching at ${time}`);
+    }
+  }
+}
 const deg = 180/Math.PI;
 const near = (actual,expected,tol=1e-8) => assert.ok(Math.abs(actual-expected)<tol,`${actual} vs ${expected}`);
 
@@ -44,7 +87,7 @@ const near = (actual,expected,tol=1e-8) => assert.ok(Math.abs(actual-expected)<t
 const jointSolve=inverseDynamics(65,10);
 const link={hip:new Vector3(.42,.43,0),knee:new Vector3(0,.43,0),ankle:new Vector3(),
   heel:new Vector3(-.05,0,0),toe:new Vector3(.21,0,0),pressure:new Vector3(.1,0,0),
-  push:new Vector3(0,-500,0),flex:1,bend:.2,bank:.1};
+  push:new Vector3(0,-500,0),couple:new Vector3(),flex:1,bend:.2,bank:.1};
 const demand={};
 jointSolve(link,link,link,link,{...link,flex:.99,bank:.08},demand);
 near(demand.kneeTorque,50-.08*65*.0145*9.81);
@@ -64,8 +107,8 @@ for (const key of channels) {
 }
 const feasible=attempt(0,0,0);
 assert.ok(!feasible.joints.first && feasible.landing && feasible.finish>feasible.land);
-const delayed=attempt(0,0,0,{...preset(0,0),kneeTorque:300});
-assert.ok(delayed.finish>=delayed.requested.land && !delayed.landing,'failure during absorption cannot count as a roll-away');
+const delayed=attempt(0,0,0,{...preset(0,0),kneeTorque:140});
+assert.ok(delayed.finish>=feasible.land && delayed.joints.first && !delayed.landing,'failure during absorption cannot count as a roll-away');
 
 // No trick presets in these tests. Independently check F=ma, r×J, conservation,
 // aerodynamics and contact response using isolated initial-value problems.
@@ -114,6 +157,15 @@ for (const t of [0,250]) {
   near(f.riderY,2.75+f.riderVy*t/1000);
   near(f.riderZ,.01+f.riderVz*t/1000);
   near(65*f.riderVz+2.25*f.vz,0);
+}
+// A pure shoe couple checks spin without changing lateral velocity.
+for (const spin of [-.1,.1,.0001]) {
+  const f=solve({...free,gravity:0,momentum:[0,spin,0],riderMass:65,riderOffset:[0,.75,0],
+    pulses:[{point:[0,.024,0],force:[0,-200,0],start:0,width:.5,flat:true,brakeRadius:.02}]}).at(0);
+  near(f.ly,Math.sign(spin)*Math.max(0,Math.abs(spin)-.0016));
+  near(f.leftTwist*.0005,f.ly-spin);
+  near(f.riderLy+f.ly,spin);
+  near(f.vz,0); near(f.vx,3);
 }
 const passenger=solve({...free,riderMass:65}).at(250);
 near(passenger.riderVy,-9.81*.2505);
@@ -432,6 +484,7 @@ const joints=[0,1].map(()=>({position:new Vector3(),quaternion:new Quaternion()}
 function checkBody(m,t) {
   const f=m.at(t);
   const b=m.moveFeet(joints,f,t,true);
+  near(b.legs[0].hip.distanceTo(b.legs[1].hip),.19);
   const center=b.upper.clone().multiplyScalar(.678);
   for (const [i,l] of b.legs.entries()) {
     const thigh=l.hip.clone().sub(l.knee), shin=l.knee.clone().sub(l.ankle);
@@ -466,7 +519,7 @@ for (const [k,name] of [...tricks,'Classic ollie'].entries()) {
     const p=preset(trick,mode,stance);
     p.high=true;
     if (k===6) p.boned=false;
-    const m=simulate(trick,mode,surface,p), o=m.obstacle;
+    const m=execute(trick,mode,surface,p), o=m.obstacle;
     const id=`${name} ${stances[stance]} ${modes[mode]} ${surfaces[surface]}`;
     near(o.height,trick<=1 ? .824 : .618);
     assert.ok(o.clearance>0 && o.time>m.release && o.time<m.land,`${id}: missed obstacle ${o.clearance}`);
@@ -476,6 +529,21 @@ for (const [k,name] of [...tricks,'Classic ollie'].entries()) {
     if (trick>=4) near(m.yaw*deg,(trick===4?180:-180)*p.hand*(mode===1?-1:1),8);
     for (let t=0;t<m.finish;t+=16) checkBody(m,t);
     for (const t of [Math.round(m.strike+12),600,o.time,m.land,m.finish]) checkBody(m,t);
+    if (p.boned) {
+      const t=Math.round(m.catchTime+24), f=m.at(t);
+      const i=m.feet.findIndex(foot=>!foot.pop);
+      checkBody(m,t);
+      const sole=new Vector3(0,-1,0).applyQuaternion(joints[i].quaternion);
+      const front=joints[i].position.clone();
+      front.y-=f.y;
+      front.applyQuaternion(new Quaternion(f.qx,f.qy,f.qz,f.qw).invert());
+      assert.ok(m.level<m.catchTime && f.pitch*m.end>4/deg && front.x*-m.end>.30 && sole.x*-m.end>.85,
+        `${id}: extend and turn the sole forward through the nose dip`);
+      const rear=m.feet[1-i].side;
+      assert.ok(f[rear]>0 && f[rear+'ForceX']*m.end>0 && m.at(t+24).lz*m.end<0,
+        `${id}: pop foot must pull the board back to level`);
+      assert.ok(Math.abs(m.at(m.land-3).pitch)<1/deg,id);
+    }
     if (!trick) {
       assert.ok(o.rod && m.height<.1);
       const launch=checkBody(m,m.release+120);
@@ -489,7 +557,7 @@ for (const [k,name] of [...tricks,'Classic ollie'].entries()) {
   }
   highMargins.push(Math.floor(gap*1000));
 }
-console.log(`112 requested obstacle trajectories. Minimum geometric gaps in mm (${[...tricks,'Classic'].join(', ')}): ${highMargins.join(', ')}.`);
+console.log(`112 constrained obstacle roll-aways. Minimum geometric gaps in mm (${[...tricks,'Classic'].join(', ')}): ${highMargins.join(', ')}.`);
 const low=preset(1,0);
 low.high=true; low.popScale=0;
 assert.ok(!(simulate(1,0,0,low).obstacle.clearance>0),'removing pop must not lift the deck over the stack');
@@ -502,7 +570,7 @@ for (const [trick,name] of tricks.entries()) for (const [stance,rider] of stance
   let smoothSpeed;
   for (const [surface,ground] of surfaces.entries()) {
     const id=`${name} / ${rider} / ${label} / ${ground}`;
-    const m=simulate(trick,mode,surface,preset(trick,mode,stance));
+    const m=execute(trick,mode,surface,preset(trick,mode,stance));
     const f=m.at(m.land);
     const roll=[0,0,-360,360,0,0][trick]*hand;
     const yaw=[0,0,0,0,180,-180][trick]*(mode===1?-1:1)*hand;
@@ -624,7 +692,7 @@ for (const [trick,name] of tricks.entries()) for (const [stance,rider] of stance
 }
 assert.equal(count,96);
 assert.deepEqual(failures,[]);
-console.log(`${count}/96 requested flatground board responses with roll-aways. Worst rotation error: ${worst.toFixed(2)}°.`);
+console.log(`${count}/96 constrained flatground roll-aways. Worst rotation error: ${worst.toFixed(2)}°.`);
 console.log(`Stock ${stockStiffness} N·m/rad per truck; minimum landing clearance ${(tightest*1000).toFixed(2)} mm. Both carve directions and soft-bushing bite passed.`);
 console.log(`Maximum rider offset at touchdown: ${(1000*worstOffset).toFixed(1)} mm. Minimum support margin through roll-away: ${(1000*minSupport).toFixed(1)} mm.`);
 
@@ -663,6 +731,8 @@ const missed=simulate(2,0,0,custom);
 assert.equal(missed.airborne,false,'no launch from a missing pop');
 assert.equal(missed.landing,null,'a missed pop must not invent a catch');
 assert.equal(missed.finish,missed.land);
+assert.equal(missed.joints.first,null,'no-pop attempt ends at the grounded miss, not a later joint failure');
+assert.ok(missed.at(missed.finish).riderY>missed.at(0).riderY);
 console.log(`Maximum shove-it deck-center displacement through touchdown: ${(maxDrift*1000).toFixed(1)} mm.`);
 for (const trick of [4,5]) {
   const off=preset(trick,0);
@@ -677,7 +747,7 @@ for (const trick of [4,5]) {
 for (const stance of stances.keys()) for (const mode of modes.keys()) for (const surface of surfaces.keys()) {
   const classic=preset(1,mode,stance);
   classic.boned=false;
-  const original=simulate(1,mode,surface,classic);
+  const original=execute(1,mode,surface,classic);
   assert.ok(original.at(520).pitch*original.end<0 && original.catchTime===null,'classic ollie retains its raised end');
   checkMotion(original,`classic ollie / ${stances[stance]} / ${modes[mode]} / ${surfaces[surface]}`);
 }

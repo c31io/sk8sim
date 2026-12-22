@@ -22,6 +22,10 @@ try {
   const stage = page.locator('.stage');
   await page.screenshot({ path:'.playwright/desktop.png',fullPage:true });
   const capacity=page.locator('#capacity');
+  assert.equal(await capacity.innerText(),'Within joint limits');
+  assert.equal(await page.locator('#sequence').getByText('Roll away').count(),1);
+  await page.getByRole('button',{name:'Inputs & air',exact:true}).click();
+  await page.getByRole('slider',{name:'Knee speed',exact:true}).press('Home');
   assert.match(await capacity.innerText(),/^Stopped · (left|right) (ankle|knee) (speed|torque)/);
   const lastValid=Number(await page.locator('#time').getAttribute('max'));
   assert.ok(lastValid>0 && await page.locator('#sequence').getByText('Roll away').count()===0);
@@ -33,6 +37,8 @@ try {
   await page.click('#rider');
   await page.uncheck('#preview');
   assert.equal(Number(await page.locator('#time').getAttribute('max')),lastValid);
+  await page.getByRole('button',{name:'Reset inputs',exact:true}).click();
+  await page.getByRole('button',{name:'Forces',exact:true}).click();
   await page.getByRole('button',{name:'Hippie jump',exact:true}).click();
   await page.getByRole('button',{name:'Flatground',exact:true}).click();
   assert.equal(await capacity.innerText(),'Within joint limits');
@@ -43,8 +49,7 @@ try {
   await page.getByRole('button',{name:'Forces',exact:true}).click();
   await page.getByRole('button',{name:'Kickflip',exact:true}).click();
   await page.getByRole('button',{name:'Obstacle',exact:true}).click();
-  // Inspect the complete demands, including the rejected board responses.
-  await page.check('#preview');
+  assert.ok(!await page.isChecked('#preview'));
   // Read the browser-composited image, not a canvas flag or a renderer draw count.
   async function pixels() {
     const png = await stage.screenshot();
@@ -84,6 +89,7 @@ try {
   for (const [name,kind] of [['Ollie','4 decks'],['Hippie jump','Rod'],['Heelflip','3 decks'],
     ['FS pop shove-it','3 decks'],['BS pop shove-it','3 decks'],['Kickflip','3 decks']]) {
     await click(name);
+    assert.equal(await capacity.innerText(),'Within joint limits',name);
     assert.ok((await pass.innerText()).startsWith(kind) && (await pass.innerText()).endsWith('mm clear'),name);
     await pass.click();
     assert.ok(Number(await page.inputValue('#time'))>300);

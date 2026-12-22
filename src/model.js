@@ -79,10 +79,13 @@ function experiment(trick,mode,surface,settings) {
       force:[-end*forward*peak,-down*peak,lateral*peak]});
   }
   // The classic ollie has no airborne brake and needs a longer jump.
-  const speed=settings.high ? (trick===1 && !boned ? 3.85 : 3.18) : Math.sqrt(2*9.81*1.70*.15);
+  const classic=trick===1 && !boned;
+  const speed=settings.high ? (classic ? 3.85 : 3.18) : Math.sqrt(2*9.81*1.70*.15);
   const jumpImpulse=65*speed;
   const force=pop<0 ? 0 : commands.snapForce*popScale;
-  const loads=takeoff(weight,jumpImpulse,share,pop,force,trick>=4,settings.high);
+  // Concentrate the longer classic jump late enough to keep the popping
+  // knee flexed through the strike, without changing its total impulse.
+  const loads=takeoff(weight,jumpImpulse,share,pop,force,trick>=4,settings.high && !classic);
   for (const [foot,curve] of loads.entries()) {
     const {x,z,pop}=feet[foot];
     const center=pop ? z : Math.max(-.09,Math.min(.09,z-hand*ballOffset[trick]));
@@ -120,6 +123,9 @@ function experiment(trick,mode,surface,settings) {
     if (commands.scoop && catchScale>0) {
       const {x,z}=stancePoint(settings.landing[1-pop],1-pop,-hand);
       airbornePush(returns,1-pop,null,24,x,z,commands.front*catchScale,0,0);
+      // Effective friction arm of the loaded forefoot. The guide starts
+      // checking yaw before the other foot comes down.
+      returns[0].brakeRadius=.021;
     } else if (boned && catchScale>0) {
       // Pull back along the rising kick. Its downward and backward loads
       // reverse pitch; delayed guide pressure brakes the return to level.
@@ -168,6 +174,13 @@ function analyze(run,config) {
       if (i>=release+2000*config.jumpImpulse/weight) {land=i;break;}
     } else if (!airborne) {
       if (f.gap>.008 && i>strike && (strike>=0 || i>snap+80)) { airborne=true; release=i; }
+      // A grounded miss ends once toe pressure is gone and the wheels
+      // still support the deck. Don't integrate a fictitious leg reach
+      // through the floor while waiting for a strike that never came.
+      else if (strike<0 && i>=snap+config.popWidth && f.contact<4 && f.normalImpulse>0) {
+        land=i;
+        break;
+      }
     } else if (f.gap<=.00001) { land=i;break; }
     else if (level===null && f.pitch*end>=0) level=i;
   }
@@ -336,7 +349,7 @@ function ollieReturn(config,settings,result,pull) {
     // Stay extended through the level crossing on slower rotations.
     const start=back ? pull : Math.max(result.level,pull-10);
     const duration=back ? rear.width : 114;
-    const x0=back ? rear.point[0]-rear.slide/2 : guide.point[0]+guide.slide/2-end*.024;
+    const x0=back ? rear.point[0]-rear.slide/2 : guide.point[0]+guide.slide/2-end*.031;
     const z0=back ? rear.point[2] : guide.point[2]-settings.hand*.012;
     function at(time,f,out) {
       const u=Math.min(1,Math.max(0,(time-start)/duration));
@@ -389,15 +402,17 @@ function rideAway(run,result,settings,paths,returns,catchTime) {
       if (push) {
         pose=push.grip;
       } else if (settings.feet[i].pop) {
-        // Wait for the guide to reverse pitch, bringing the low end
-        // back up under the unloaded popping foot.
+        // The low end can approach level without reversing pitch.
+        // Settle on reversal or when relative vertical travel across
+        // the stance drops below one 6 mm concave depth per 50 ms.
         let plant=catchTime;
         const f=run.at(plant);
         const end=Math.sign(settings.feet[i].x);
+        const span=settings.landing[i].x+settings.landing[1-i].x;
         while (plant<land) {
           const previous=f.pitch;
           run.at(++plant,f);
-          if ((f.pitch-previous)*end<=0) break;
+          if ((f.pitch-previous)*end*span<=.006/50) break;
         }
         pose=gripPoint(settings,i,hand,f,true);
         pose.plant=plant;
