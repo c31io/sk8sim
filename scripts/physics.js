@@ -45,6 +45,7 @@ function execute(trick,mode,surface,p) {
   assert.ok(run.landing && run.finish===run.land+900 && !run.balanceLost && run.trucks.bite===null,id);
   if (trick>=2) checkCatch(run,id);
   if (trick===2) checkKick(run,id);
+  if (p.boned) checkExtension(run,id);
   return run;
 }
 
@@ -523,6 +524,35 @@ unreachable.travelScale=0;
 const escaped=simulate(2,2,1,unreachable);
 assert.equal(escaped.catchTime,null,'cannot catch a board beyond reach');
 assert.equal(escaped.landing,null);
+
+// Count angular travel, not just coincident start/end poses: an ankle
+// stuck at its stop for half the kick can still finish on time.
+function checkExtension(m,id) {
+  const [pull,brake]=m.returns;
+  const feet=[0,1].map(()=>({position:new Vector3(),quaternion:new Quaternion()}));
+  const frame={};
+  function together(i,start,end,phase) {
+    let knee=0,ankle=0,pairedKnee=0,pairedAnkle=0,flex,bend;
+    for (let t=start;t<=end;t++) {
+      m.at(t,frame);
+      const leg=m.moveFeet(feet,frame,t).legs[i];
+      if (t>start) {
+        const dk=Math.max(0,flex-leg.flex), da=Math.max(0,bend-leg.bend);
+        knee+=dk;
+        ankle+=da;
+        if (da>0) pairedKnee+=dk;
+        if (dk>0) pairedAnkle+=da;
+      }
+      flex=leg.flex;
+      bend=leg.bend;
+    }
+    assert.ok(knee>5/deg && ankle>2/deg && pairedKnee>.8*knee && pairedAnkle>.75*ankle,
+      `${id}: ${m.feet[i].side} knee and ankle must extend together during ${phase}`);
+  }
+  for (let i=0;i<2;i++) together(i,m.snap-100,m.snap,'drive');
+  together(brake.foot,m.level-25,Math.round(m.catchTime+pull.width/2),'guide kick');
+  together(pull.foot,Math.round(m.catchTime+pull.width),Math.round(m.strike+brake.start+brake.width/2),'return');
+}
 
 function checkRearEdge(m,id) {
   const i=m.feet.findIndex(foot=>foot.pop), side=m.feet[i].side;

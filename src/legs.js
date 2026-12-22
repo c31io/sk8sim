@@ -76,9 +76,10 @@ export function legSolver({settings,trick,snap,end}) {
     // Blend the foot's bend plane with the pelvis heading, so the knee
     // does not whip around with a rolling, flicking or swivelling shoe.
     const tuck=clamp((.86-leg.hip.y+position.y)/.5,0,1);
-    // Open the reaching knee toward the kick while folding the other
-    // thigh up and out. The ankle still has to fit the loaded shoe.
-    const splay=sign*(.35*tuck-.16+(sign*hand===end ? .55 : 1.13)*fold);
+    // Open the knee toward the kick as the leg lengthens. A tucked
+    // knee follows the toe line instead of forcing the ankle to its stop.
+    const opening=fold ? fold*(.12+ease((d-.45)/.34)) : 0;
+    const splay=sign*(.35*tuck-.16+opening);
     delta.set(facing.x+splay*facing.z,.35*fold,facing.z-splay*facing.x);
     pole.set(sign*.21,1-.65*fold,.47).addScaledVector(delta.applyQuaternion(inverse),1.55);
     // In a kickflip the knee leads the toe. Open the thigh from
@@ -90,6 +91,16 @@ export function legSolver({settings,trick,snap,end}) {
     }
     pole.addScaledVector(axis,-pole.dot(axis)).normalize();
     tibia.copy(axis).multiplyScalar(along).addScaledVector(pole,Math.sqrt(shin*shin-along*along)).divideScalar(shin);
+    if (fold && sign*hand===end) {
+      // With near-equal links the shin sweeps about half the knee angle.
+      // Bias the tuck toward that bend, offset by the inclined leg line.
+      // Swivelling about hip–ankle keeps both lengths and the edge contact
+      // fixed. This is a preference; the anatomical stops still apply.
+      const flex=Math.acos((d*d-thigh*thigh-shin*shin)/(2*thigh*shin));
+      const targetBend=.5*flex-33*rad;
+      const error=targetBend-Math.atan2(tibia.z,tibia.y);
+      tibia.applyAxisAngle(axis,sign*1.25*fold*error);
+    }
     const bend=Math.atan2(tibia.z,tibia.y), bank=Math.asin(clamp(tibia.x,-1,1));
     leg.bend=clamp(bend,-50*rad,38*rad);
     leg.bank=clamp(bank,-30*rad,30*rad);
@@ -135,9 +146,10 @@ export function legSolver({settings,trick,snap,end}) {
   }
   return (body,feet,anchors,f,time)=>{
     body.center.set(f.riderX-f.x,f.riderY,f.riderZ-f.z);
-    pelvis(body.pelvis,f,hand,(feet[0].position.y+feet[1].position.y)/2);
-    const t=time-snap;
     const l=feet[0].position, r=feet[1].position;
+    const soleHeight=(l.y+r.y)/2;
+    pelvis(body.pelvis,f,hand,soleHeight);
+    const t=time-snap;
     // Unwind for the snap. Once the shoes have left their setup,
     // face the midpoint of their reach relative to the rider, biased
     // by the line between the balls. Do not follow a spinning deck.
@@ -156,6 +168,16 @@ export function legSolver({settings,trick,snap,end}) {
       const drive=ease((t+115)/105)*(1-ease((t-90)/175));
       const reach=Math.exp(-(((t-66)/39)**2));
       arm.set(end*shift*reach,-.153-extend*reach,-hand*(.192-.041*reach));
+      // Rotate the drive about the midsole at ankle height. Translating
+      // the hips straight over the toes re-flexes the ankles mid-push.
+      // Release the hinge as the kicking hip opens and the feet unload.
+      const hinge=.28*(1-sweep)*(1-ease((t+8)/115));
+      if (hinge) {
+        const c=Math.cos(hinge), s=Math.sin(hinge);
+        const height=f.riderY+arm.y-f.y-.083, offset=hand*arm.z+.2*shoe;
+        arm.y+=height*(c-1)+offset*s;
+        arm.z+=hand*(offset*(c-1)-height*s);
+      }
       body.pelvis.lerp(delta.copy(body.center).add(arm),drive);
       if (high) {
         // Rotate the rigid pelvis about its center; never lengthen a leg
@@ -180,6 +202,14 @@ export function legSolver({settings,trick,snap,end}) {
     body.pelvis.x-=end*(high ? .14 : .126)*sweep;
     body.pelvis.y-=.10*fold+(high ? .083 : .054)*sweep;
     body.pelvis.z+=hand*.03*fold;
+    if (boned || !end) {
+      // As both feet reach down together, retain a heelward hip offset
+      // proportional to the reach. Blend back into the squat under load.
+      const height=f.riderY-soleHeight;
+      const extension=(end ? follow : 1)*ease((height-.70)/.18);
+      const back=.09+.25*height;
+      body.pelvis.z+=extension*(body.center.z-hand*back-body.pelvis.z);
+    }
     body.upper.copy(body.center);
     for (let i=0;i<2;i++) {
       const l=body.legs[i];
