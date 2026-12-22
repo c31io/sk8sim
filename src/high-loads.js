@@ -67,36 +67,15 @@ const heel=[
   [843.26077456,4.64006019,2.29159742,1.1199296,63.29477402,-0.31631108,1.83112821,0.93709653,0.24219326,-0.18865247],
 ];
 
-const classic=[
-  [1238.40454092,0.21275348,3.03849896,0.5189271,-0.13979107,0.00881081],
-  [1030.63245001,0.3968885,2.57908354,0.47607701,-0.22408991,0.01035716],
-  [1178.9337681,4.51763529,3.40059421,0.48622652,0.14357041,-0.00371223],
-  [956.82293816,4.04816484,2.6960049,0.54087771,0.0304135,0.00299122],
-  [1383.19449488,1.77824625,4.24786986,0.30881115,6.69483354,-0.14879842],
-  [1145.33143412,1.29528232,3.04440761,0.63152673,7.77362449,-0.02720822],
-  [1167.45695473,6.18180274,4.0359558,0.40186132,-2.26664164,-0.10641676],
-  [1047.00967647,5.42071926,3.48198501,0.46983623,-2.78379905,-0.06441874],
-  [1356.43768987,1.53448466,3.98821553,0.37332535,-6.70840159,-0.13835814],
-  [1156.18927186,1.44769442,3.17899811,0.56127683,-7.849137,-0.03492313],
-  [1141.63218823,6.26503968,3.70021011,0.49875292,2.26669932,-0.10463187],
-  [1047.01543466,5.42069083,3.48206345,0.46981344,2.78375714,-0.0644186],
-  [1238.40180782,0.21273143,3.03847041,0.51893789,0.13979182,0.0088108],
-  [1030.6459465,0.39703123,2.57924784,0.47599956,0.2240839,0.01035729],
-  [1171.52720594,4.54439669,3.30355706,0.51613641,-0.13404811,-0.0039001],
-  [956.82293815,4.04816484,2.6960049,0.54087771,-0.0304135,0.00299122],
-];
-
-export function elevatedInputs(trick,mode,surface,hand,boned) {
+export function elevatedInputs(trick,mode,surface,hand) {
   if (!trick) return {travel:surface ? 1 : .2};
   if (trick>=4) return shoveInputs(trick,mode,surface,hand,true);
   const row=(hand>0 ? surface*4 : surface ? 8 : 12)+mode;
-  const table=trick===1 ? (boned ? bone : classic) : trick===2 ? kick : heel;
-  const [snapForce,travel,guide,forward,mm,side,a,b,rearSide,frontSide,
+  const table=trick===1 ? bone : trick===2 ? kick : heel;
+  const [snapForce,travel,guide,forward,mm,side,rear,front,rearSide,frontSide,
     pull,rearMM,frontMM,checkAlong,press,push,pressMM,pressSide,settle]=table[row];
-  const drive={snapForce,travel,guide,forward,edge:mm/1000,side};
-  if (trick===1 && !boned) return drive;
-  const brake={...drive,rear:a,front:b,rearSide,frontSide};
-  if (boned) {
+  const brake={snapForce,travel,guide,forward,edge:mm/1000,side,rear,front,rearSide,frontSide};
+  if (trick===1) {
     return {...brake,pull,delay:mode<2 ? 360 : 242,rearZ:rearMM/1000,frontZ:frontMM/1000,
       checkAlong,press,push,pressZ:pressMM/1000,pressSide,settle};
   }

@@ -233,7 +233,7 @@ function breakdown(m, seek) {
       }
       if (m.catchTime!==null) {
         const t=Math.round(m.catchTime);
-        if (m.settings.boned) {
+        if (m.trick===1) {
           const [rear]=m.returns;
           const peak=t+rear.width/2;
           let bone=t;
@@ -272,7 +272,7 @@ function breakdown(m, seek) {
     const {feet,rolling,distance,speed}=m.landing;
     const location = f => `${Math.round(Math.abs(f.x)*1000)} mm toward ${f.x>0?'nose':'tail'}`;
     const {noseTouch,tailTouch}=m.landing;
-    const trucks=m.settings.boned && noseTouch!==null && tailTouch!==null ?
+    const trucks=m.trick===1 && noseTouch!==null && tailTouch!==null ?
       `Nose ${noseTouch} ms · Tail ${tailTouch} ms. ` : '';
     phases.push([m.land,'Landing',`${trucks}L: ${location(feet[0])}. R: ${location(feet[1])}.`]);
     if (bite===null && (m.balanceLost===undefined || m.balanceLost>rolling)) {
@@ -305,10 +305,10 @@ function breakdown(m, seek) {
     const f=m.at(ms,sample);
     trucks(f);
     const active = phases.findLastIndex(([t]) => ms >= t);
-    const showOffset=(m.trick>=4 || m.settings.boned) && ms>=m.snap && ms<m.land && ms<m.finish && (bite===null || ms<bite);
+    const showOffset=(m.trick>=4 || m.trick===1) && ms>=m.snap && ms<m.land && ms<m.finish && (bite===null || ms<bite);
     if (showOffset) {
       const distance=relativeOffset(f);
-      $('#description').textContent=m.settings.boned ? `${phases[active][1]} · ${distance} · ${angle(-m.end*f.pitch)} ${m.end<0?'nose':'tail'}` :
+      $('#description').textContent=m.trick===1 ? `${phases[active][1]} · ${distance} · ${angle(-m.end*f.pitch)} ${m.end<0?'nose':'tail'}` :
         `${angle(f.yaw)} yaw · ${distance}`;
     }
     if (active===previous) return;
@@ -337,11 +337,6 @@ async function init() {
   buttons('#mode',modes,i => { mode = i; changePreset(); })(mode);
   buttons('#surface',surfaces,i => { surface = i; setup(); },() => '<span></span>')(surface);
   const selectPose = buttons('#poses',['Takeoff','Landing'],i=>skip(i ? model.land : 0));
-  const selectStyle = buttons('#ollie-style',['Boned','Classic'],i=>{
-    settings.boned=i===0;
-    controls();
-    setup();
-  });
   buttons('#panes',['Forces','Foot setup','Inputs & air'],i=>{
     ['#loads','#placement','#drives'].forEach((id,j)=>$(id).hidden=i!==j);
     $('#revert').hidden=i===0;
@@ -438,8 +433,6 @@ async function init() {
     // Scrubbing across touchdown must not replace a slider being dragged.
     if (positionsOnly) return;
     $('#lock').checked=settings.fixedSurface!==undefined;
-    $('#ollie-style').hidden=trick!==1;
-    selectStyle(settings.boned ? 0 : 1);
     $('#air').checked=settings.air;
     for (const id of ['#bushings','#forces','#wind','#capacity-controls']) $(id).replaceChildren();
     for (const key of channels) {
@@ -455,7 +448,7 @@ async function init() {
       slider('#forces','Pop force',settings,'popScale','%',100,0,140);
       slider('#forces','Guide force',settings,'guideScale','%',100,0,150);
       if(trick>1) slider('#forces',trick<4?'Flick reach':'Shove force',settings,'spinScale','%',100,0,140);
-      if(settings.boned || trick>1) slider('#forces',settings.boned?'Return push':'Catch force',settings,'catchScale','%',100,0,140);
+      slider('#forces',trick===1?'Return push':'Catch force',settings,'catchScale','%',100,0,140);
     }
     slider('#forces','Approach lean',settings,'carve',' mm',1000,-30,30,1);
     slider('#wind','Tailwind',settings,'wind',' m/s',1,-15,15,.5);

@@ -6,26 +6,6 @@ import { shoveInputs } from './shove-loads.js';
 // travel during the snap (N·s); negative means pulling the deck back.
 const popPeak=[765,650,760,650,790,650,790,630]; // N
 
-// Travel, guide down (N·s), across (mm), lateral (N·s).
-const classic=[
-  [0.536879,3.009996,0.09337,0.001953],
-  [0.510206,2.517183,0.095628,-0.000216],
-  [1.933002,3.354319,-0.101727,-0.003464],
-  [1.907015,2.861829,0.010932,-0.000809],
-  [0.820068,4.503572,2.033669,0.045593],
-  [1.551248,2.60126,1.588518,-0.022498],
-  [3.044081,3.987184,-3.168734,0.097947],
-  [2.832192,2.961904,0.683208,-0.046827],
-  [0.820038,4.50362,-2.015998,-0.044275],
-  [1.551248,2.601258,-1.587597,0.022457],
-  [3.043372,3.985314,3.167843,-0.098016],
-  [2.831882,2.961367,-0.682903,0.046812],
-  [0.536886,3.009961,-0.093536,-0.001973],
-  [0.510349,2.536154,0.019541,-0.001841],
-  [1.935099,3.35891,0.098103,0.003279],
-  [1.907015,2.861829,-0.012447,0.000882],
-];
-
 // Boned ollie: travel; guide down, across (mm), toe-side impulse;
 // rear down, rear and front lateral impulses, rear pressure (mm);
 // front braking load and its pressure (mm). All impulses in N·s.
@@ -90,14 +70,13 @@ const heel=[
   [616.43441731,3.38069338,1.9450381,0.90807399,78.34277261,-0.38913266,2.13291149,0.40862415,0.06369521,0.03287361],
 ];
 
-export function inputs(trick,mode,surface,hand,boned) {
+export function inputs(trick,mode,surface,hand) {
   if (!trick) return {travel:surface ? .8 : .15};
   if (trick>=4) return shoveInputs(trick,mode,surface,hand,false);
   const row=4*surface+mode;
   const fit=hand>0 ? row : (surface ? 8 : 12)+mode;
-  const end=mode%2 ? 1 : -1;
   const snapForce=popPeak[row];
-  if (trick===1 && boned) {
+  if (trick===1) {
     const [travel,guide,mm,side,rear,rearSide,frontSide,rearMM,front,frontMM]=bone[fit];
     return {travel,snapForce:row===4 ? 796 : snapForce,guide,edge:mm/1000,side:hand*side,forward:.65,
       delay:[176,201,186,206,156,176,186,186][row],rear,front,
@@ -108,11 +87,7 @@ export function inputs(trick,mode,surface,hand,boned) {
     return {travel,snapForce,guide,edge:-mm/1000,side:-hand*side,forward:.48,
       rear,front,rearZ:hand*.092,frontZ:hand*.092};
   }
-  if (trick===3) {
-    const [peak,travel,guide,forward,mm,side,rear,front,rearSide,frontSide]=heel[fit];
-    return {travel,snapForce:peak,guide,edge:mm/1000,side,forward,
-      rear,front,rearSide,frontSide,rearZ:-hand*.092,frontZ:-hand*.092};
-  }
-  const [travel,guide,mm,side]=classic[fit];
-  return {travel,snapForce,guide,edge:mm/1000,side:side*hand*end,forward:0};
+  const [peak,travel,guide,forward,mm,side,rear,front,rearSide,frontSide]=heel[fit];
+  return {travel,snapForce:peak,guide,edge:mm/1000,side,forward,
+    rear,front,rearSide,frontSide,rearZ:-hand*.092,frontZ:-hand*.092};
 }

@@ -54,7 +54,7 @@ function execute(trick,mode,surface,p) {
       shoe(1-pop)>pressure(1-pop) && pressure(1-pop)>0,`${id}: stagger the balls and counterload the heel side`);
     near(frame.left*pressure(0)+frame.right*pressure(1),0);
   }
-  if (p.boned) checkExtension(run,id);
+  if (trick===1) checkExtension(run,id);
   return run;
 }
 
@@ -367,7 +367,7 @@ function checkMotion(m,id) {
       const before=Math.abs(m.at(m.catchTime-1).lx);
       assert.ok(Math.abs(m.at(join+m.returns[1].width).lx)<before*.15,`${id}: catch must arrest roll`);
     }
-    if (m.settings.boned) {
+    if (m.trick===1) {
       const hand=m.settings.hand;
       const back=m.feet[1-i].side;
       assert.ok(frame[`${side}ForceZ`]*hand>0 && frame[`${side}ForceX`]*m.end<0,`${id}: guide drags forward and toe side`);
@@ -422,12 +422,12 @@ function checkMotion(m,id) {
   const mid=Math.round((m.release+m.land)/2);
   seek(mid);
   for (const [i,f] of feet.entries()) {
-    if (!m.settings.boned) assert.ok(f.position.y>frame.y+.10,`${id}: airborne foot ${i} must clear the rotating deck`);
+    if (m.trick!==1) assert.ok(f.position.y>frame.y+.10,`${id}: airborne foot ${i} must clear the rotating deck`);
     assert.ok(f.position.x*m.settings.hand*(i?-1:1)>0,`${id}: feet should not cross during a shove`);
     near(f.quaternion.length(),1);
   }
   const before=feet[0].position.clone();
-  if (!m.settings.boned) {
+  if (m.trick!==1) {
     for (const [j,foot] of m.landing.feet.entries()) {
       const first=m.catchTime===null ? m.land-40 : Math.ceil(foot.plant);
       if (m.catchTime!==null) {
@@ -651,13 +651,11 @@ assert.ok(setupHeading(.05,5)<neutralHeading-.02 && setupHeading(0,25)>neutralHe
   'pelvis should follow the stance line and the toe bisector');
 
 const highMargins=[];
-for (const [k,name] of [...tricks,'Classic ollie'].entries()) {
-  const trick=k===6 ? 1 : k;
+for (const [trick,name] of tricks.entries()) {
   let gap=Infinity;
   for (const stance of stances.keys()) for (const mode of modes.keys()) for (const surface of surfaces.keys()) {
     const p=preset(trick,mode,stance);
     p.high=true;
-    if (k===6) p.boned=false;
     const m=execute(trick,mode,surface,p), o=m.obstacle;
     const id=`${name} ${stances[stance]} ${modes[mode]} ${surfaces[surface]}`;
     near(o.height,trick<=1 ? .824 : .618);
@@ -668,7 +666,7 @@ for (const [k,name] of [...tricks,'Classic ollie'].entries()) {
     if (trick>=4) near(m.yaw*deg,(trick===4?180:-180)*p.hand*(mode===1?-1:1),8);
     for (let t=0;t<m.finish;t+=16) checkBody(m,t);
     for (const t of [Math.round(m.strike+12),600,o.time,m.land,m.finish]) checkBody(m,t);
-    if (p.boned) {
+    if (trick===1) {
       const t=Math.round(m.catchTime+24), f=m.at(t);
       const i=m.feet.findIndex(foot=>!foot.pop);
       const body=checkBody(m,t), lead=body.legs[i], trail=body.legs[1-i];
@@ -729,7 +727,7 @@ for (const [k,name] of [...tricks,'Classic ollie'].entries()) {
   }
   highMargins.push(Math.floor(gap*1000));
 }
-console.log(`112 constrained obstacle roll-aways. Minimum geometric gaps in mm (${[...tricks,'Classic'].join(', ')}): ${highMargins.join(', ')}.`);
+console.log(`${tricks.length*stances.length*modes.length*surfaces.length} constrained obstacle roll-aways. Minimum geometric gaps in mm (${tricks.join(', ')}): ${highMargins.join(', ')}.`);
 const low=preset(1,0);
 low.high=true; low.popScale=0;
 assert.ok(!(simulate(1,0,0,low).obstacle.clearance>0),'removing pop must not lift the deck over the stack');
@@ -797,7 +795,7 @@ for (const [trick,name] of tricks.entries()) for (const [stance,rider] of stance
         assert.ok(f.left+f.right<drive.left+drive.right,`${id}: pop must not add a second jump`);
       }
       near(guide[`${other}ForceZ`]/guide[other],strike.force[2]/-strike.force[1]);
-      if (m.settings.boned) {
+      if (m.trick===1) {
         const early=m.at(m.land+95), peak=m.at(m.land+180);
         assert.ok(early[side]>early[other] && peak.left+peak.right>early.left+early.right,`${id}: impact load transfer`);
       }
@@ -851,7 +849,7 @@ for (const [trick,name] of tricks.entries()) for (const [stance,rider] of stance
     }
     near(impulse-.00025*65*9.81,65*Math.sqrt(2*9.81*1.70*.15),.01);
     // The resumed curve's first stored midpoint is 0.75 ms after contact.
-    if (m.settings.boned) impact-=.00025*65*9.81;
+    if (trick===1) impact-=.00025*65*9.81;
     assert.ok(f.riderVy<0 && f.riderY>m.at(0).riderY,`${id}: rider should be descending into contact`);
     near(impact,-65*f.riderVy,.05);
     near(exit.riderVy,0,.01);
@@ -927,13 +925,6 @@ for (const trick of [4,5]) {
   const drifting=solve({...paired,pulses});
   assert.ok(Math.abs(drifting.at(drifting.strike+100).z-paired.centerZ)>.04,
     'removing the guide counterpush must expose sideways drift');
-}
-for (const stance of stances.keys()) for (const mode of modes.keys()) for (const surface of surfaces.keys()) {
-  const classic=preset(1,mode,stance);
-  classic.boned=false;
-  const original=execute(1,mode,surface,classic);
-  assert.ok(original.at(520).pitch*original.end<0 && original.catchTime===null,'classic ollie retains its raised end');
-  checkMotion(original,`classic ollie / ${stances[stance]} / ${modes[mode]} / ${surfaces[surface]}`);
 }
 for (const trick of [2,3]) {
   const options=preset(trick,0);

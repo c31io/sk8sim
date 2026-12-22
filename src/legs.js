@@ -44,12 +44,13 @@ export function bodyFrame() {
 // two spheres about hip and ankle. Choose the forward, slightly splayed
 // solution, then enforce flexion and side bend relative to the shin.
 export function legSolver({settings,trick,snap,end,catchTime}) {
-  const {hand,shoe,high,boned}=settings;
+  const {hand,shoe,high}=settings;
   // Stance-independent posture controls, fitted against the knee and
   // ankle envelope. The high jump hikes the leading hip while the rear
-  // toe is still pushing. The classic jump needs more trunk extension.
-  const shift=high && boned ? .073 : .042;
-  const extend=!high ? .023 : boned ? .079 : trick===1 ? .119 : .095;
+  // toe is still pushing.
+  const highBone=trick===1 && high;
+  const shift=highBone ? .073 : .042;
+  const extend=!high ? .023 : highBone ? .079 : .095;
   const ease=t=>t<=0 ? 0 : t>=1 ? 1 : t*t*(3-2*t);
   const ankleOffset=new Vector3(0,.075,-.35*shoe);
   const axis=vec(),pole=vec(),tibia=vec(),limited=vec(),delta=vec();
@@ -60,7 +61,6 @@ export function legSolver({settings,trick,snap,end,catchTime}) {
   const [left,right]=settings.feet;
   const stance=(left.angle-right.angle)*rad/2-
     .4*Math.atan2(hand*(left.z-right.z),Math.abs(left.x-right.x));
-  const highBone=boned && high;
   const kick=trick===2 ? Math.min(1,settings.spinScale) : 0;
   function solve(leg,foot,i,anchor,fold,load,sweep) {
     const {position,quaternion:q}=foot;
@@ -202,7 +202,7 @@ export function legSolver({settings,trick,snap,end,catchTime}) {
     body.pelvis.x-=end*(high ? .14 : .126)*sweep;
     body.pelvis.y-=.10*fold+(high ? .083 : .054)*sweep;
     body.pelvis.z+=hand*.03*fold;
-    if (boned || !end) {
+    if (trick===1 || !end) {
       // As both feet reach down together, retain a heelward hip offset
       // proportional to the reach. Blend back into the squat under load.
       const height=f.riderY-soleHeight;

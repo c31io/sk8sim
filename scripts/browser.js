@@ -292,12 +292,6 @@ try {
   await aim.press('ArrowRight');
   await click('Forces');
   await click('Side');
-  await click('Classic');
-  assert.equal(await page.locator('#sequence').getByText('Bone',{exact:true}).count(),0);
-  await phase('Landing');
-  await page.fill('#time',String(Number(await page.inputValue('#time'))-40));
-  await stage.screenshot({path:'.playwright/classic-approach.png'});
-  await click('Boned');
   await phase('Bone');
   await click('Top');
   await click('FS pop shove-it');

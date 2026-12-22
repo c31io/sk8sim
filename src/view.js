@@ -115,7 +115,7 @@ export async function createView(canvas, selectCamera) {
     const center=showRider ? top/2 : T.MathUtils.lerp(y-airborne*.19+lift*.38,Math.max(.82,top)/2,crossing*side);
     // Keep the original travel line fixed through the carve and jump.
     // Ease back into board tracking on the roll-away.
-    const follow=current.settings.boned || current.settings.carve ? T.MathUtils.smoothstep(time,current.land,current.land+160) : 1;
+    const follow=current.trick===1 || current.settings.carve ? T.MathUtils.smoothstep(time,current.land,current.land+160) : 1;
     const lineZ=-z;
     centerline.visible=follow<1;
     centerline.position.z=lineZ;
