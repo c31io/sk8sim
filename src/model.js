@@ -1,36 +1,106 @@
+import { halfWidth, profile } from './geometry.js';
+import { inputs } from './loads.js';
+import { dynamics } from './dynamics.js';
+
 export const tricks = ['Hippie jump', 'Ollie', 'Kickflip', 'Heelflip', 'FS pop shove-it', 'BS pop shove-it'];
 export const stances = ['Regular', 'Switch', 'Fakie', 'Nollie'];
 export const surfaces = ['Smooth', 'Rough'];
+const weight = 65*9.81;
+const snap = 280;
 
-// Views refer to the current simulation only. One sample per millisecond.
-const fields = ['snap', 'release', 'land', 'direction', 'end', 'leftX', 'leftZ', 'rightX', 'rightZ',
-  'jumpImpulse', 'spinImpulse', 'spinArm', 'guideImpulse', 'boardVz', 'clearance'];
-const channels = ['x', 'y', 'pitch', 'roll', 'yaw', 'left', 'right', 'speed'];
+// Ball-of-foot pressure locations in deck coordinates. Angles are measured
+// from across the deck toward the end closest to the shoe. Not universal fits.
+export function preset(trick, stance, goofy = false) {
+  const end = stance === 1 || stance === 3 ? 1 : -1;
+  const hand = goofy ? -1 : 1;
+  const feet = [hand,-hand].map((sign,i) => {
+    const pop = trick !== 0 && sign === end;
+    const x = pop ? (sign > 0 ? .365 : .34) : [.18,.12,.105,.125,.16,.16][trick];
+    const z = pop ? 0 : [.035,.035,-.005,.070,.033,.033][trick];
+    const angle = pop ? 5 : [9,16,35,10,12,12][trick];
+    return {side:i ? 'right' : 'left', pop, x:sign*x,z:hand*z,angle};
+  });
+  return {feet,hand,shoe:.27,share:.5,popScale:1,spinScale:1,guideScale:1,air:true,wind:0,crosswind:0};
+}
+
+function experiment(trick,stance,surface,settings) {
+  const commands = inputs(trick,stance,settings.fixedSurface ?? surface);
+  const {feet,hand,share,popScale,spinScale,guideScale,air,wind,crosswind}=settings;
+  const direction = stance===1 || stance===2 ? -1 : 1;
+  const pop = feet.findIndex(f => f.pop);
+  const end = pop<0 ? 0 : Math.sign(feet[pop].x);
+  const pulses = [];
+  function apply(i,start,width,down,x=feet[i].x,z=feet[i].z,lateral=0,strike=false,flat=false) {
+    pulses.push({foot:i,start,width,point:[x,.024+profile(x,z),z],force:[0,-down,lateral],strike,flat});
+  }
+  const jumpV = Math.sqrt(2*9.81*1.70*.15);
+  const popWidth = 40;
+  const force = pop < 0 ? 0 : commands.snapForce*popScale;
+  const jumpImpulse = 65*jumpV + (pop<0 ? 0 : (weight-force*2/Math.PI)*popWidth/1000);
+  for (let i=0;i<2;i++) {
+    const fraction = i ? 1-share : share;
+    apply(i,0,snap,weight*fraction,undefined,undefined,0,false,true);
+    apply(i,0,snap,jumpImpulse*Math.PI*500/snap*fraction);
+  }
+  if (pop>=0) {
+    const guide=feet[1-pop];
+    const sweep = commands.sweep*hand*end*spinScale;
+    apply(pop,snap,popWidth,force,undefined,undefined,sweep*Math.PI*500/popWidth);
+    const width=24;
+    const slide = [.0,.18,.19,.17,.14,.14][trick];
+    const x = -end*Math.min(.342,Math.abs(guide.x)+slide);
+    const limit = Math.min(.097,halfWidth(x));
+    const reach = trick===2 || trick===3 ? spinScale : 1;
+    const z = Math.min(limit,Math.max(-limit,guide.z+hand*(commands.edge*reach-[0,.035,-.005,.070,.033,.033][trick])));
+    const side = commands.side*hand*end*spinScale;
+    apply(1-pop,0,width,commands.guide*guideScale*Math.PI*500/width,x,z,side*Math.PI*500/width,true);
+  }
+  return {pulses,direction,end,jumpImpulse,riderMass:65,gripUntil:snap,velocity:[direction*3.6,0,0],
+    position:[0,surface ? .066 : .064,0], amplitude:surface ? .0014 : 0, rolling:surface ? .042 : .014,
+    restitution:surface ? .36 : .46,wind:[direction*wind,0,hand*crosswind],density:air ? 1.225 : 0};
+}
+
+function analyze(run,config) {
+  const {at,strike,duration} = run;
+  const {end}=config;
+  const f={};
+  let release=snap,land=0,airborne=false,roll=0,yaw=0,prevRoll=0,prevYaw=0;
+  let height=0,airPeak=0;
+  const wrap = a => a>Math.PI ? a-2*Math.PI : a < -Math.PI ? a+2*Math.PI : a;
+  for (let i=0;i<=duration;i++) {
+    at(i,f);
+    roll+=wrap(f.roll-prevRoll); yaw+=wrap(f.yaw-prevYaw);
+    prevRoll=f.roll; prevYaw=f.yaw;
+    height=Math.max(height,f.y);
+    airPeak=Math.max(airPeak,Math.hypot(f.airX,f.airY,f.airZ));
+    if (i<snap) continue;
+    if (!end) {
+      if (i>=snap+2000*config.jumpImpulse/weight) {land=i;break;}
+    } else if (!airborne) {
+      if (f.gap>.008 && i>strike && (strike>=0 || i>snap+80)) { airborne=true; release=i; }
+    } else if (f.gap<=.00001) { land=i;break; }
+  }
+  if (!land) land=duration;
+  const wheels=f.contact<4 && f.gap<.003 && (airborne || !end);
+  return {snap,release,land,roll,yaw,pitch:f.pitch,wheels,height,airPeak,airborne,strike,at,
+    inFlight:airborne && f.gap>.00001};
+}
 
 export async function loadModel(bytes) {
-  const { instance } = await WebAssembly.instantiate(bytes, { math: Math });
-  const wasm = instance.exports;
-  const summary = new Float64Array(wasm.memory.buffer, wasm.summary(), fields.length);
-  const samples = new Float64Array(wasm.memory.buffer, wasm.samples());
-  return (trick, stance, surface) => {
-    const land = wasm.simulate(trick, stance, surface);
-    if (land < 0) throw new Error('No touchdown in the simulation window');
-    const result = { trick, stance, surface };
-    fields.forEach((name, i) => result[name] = summary[i]);
-    result.at = (ms, out = {}) => {
-      const offset = Math.round(ms) * channels.length;
-      for (let i = 0; i < channels.length; i++) out[channels[i]] = samples[offset + i];
-      return out;
-    };
-    result.feet = ['left', 'right'].map((side, index) => {
-      const foot = { side, x: result[`${side}X`], z: result[`${side}Z`], peak: 0, time: 0, snap: 0 };
-      for (let t = 0; t <= result.release; t++) {
-        const force = samples[t * channels.length + 5 + index];
-        if (t >= result.snap) foot.snap = Math.max(foot.snap, force);
-        else if (force > foot.peak) { foot.peak = force; foot.time = t; }
+  const solve = await dynamics(bytes);
+  return (trick,stance,surface,settings=preset(trick,stance)) => {
+    const config=experiment(trick,stance,surface,settings);
+    const result=analyze(solve(config),config);
+    const sample={};
+    const feet=settings.feet.map(foot => {
+      let peak=0,time=0,snapPeak=0;
+      for (let t=0;t<=snap+40;t++) {
+        const value=result.at(t,sample)[foot.side];
+        if (t>=snap) snapPeak=Math.max(snapPeak,value);
+        else if (value>peak) {peak=value;time=t;}
       }
-      return foot;
+      return {...foot,peak,time,snap:snapPeak};
     });
-    return result;
+    return {...result,...config,trick,stance,surface,feet,settings};
   };
 }

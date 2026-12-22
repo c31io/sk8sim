@@ -1,4 +1,5 @@
 import * as T from 'three/webgpu';
+import { halfWidth, profile } from './geometry.js';
 
 export function texture(width, height, paint) {
   const canvas = document.createElement('canvas');
@@ -45,21 +46,12 @@ function graphic(ctx, w, h) {
   ctx.font = '1000 210px Arial'; ctx.fillText('SK8SIM', w*.56, h*.64);
 }
 
-// Rounded outline, transverse concave, and distinct nose/tail bends. Shared by
-// the ply edges, graphics and contact decals so each follows the deck radius.
-function profile(x, z) {
-  const nose = x > 0;
-  const bend = Math.max(0, (Math.abs(x) - .211) / (nose ? .204 : .179));
-  return (nose ? .052 : .039) * bend ** 1.55 + .006 * (z/.103) ** 2 * (1-bend);
-}
-
 function deckSurface(top, bottom = null) {
   const pos = [], uv = [], indices = [];
   const n = 112, m = bottom == null ? 16 : 3;
   for (let i = 0; i <= n; i++) {
     const x = .0125 - .4025*Math.cos(Math.PI*i/n);
-    const r = Math.max(0, (Math.abs(x-.0125)-.285)/.1175);
-    const width = .103 * Math.sqrt(Math.max(0, 1 - r*r));
+    const width = halfWidth(x);
     for (let j = 0; j <= m; j++) {
       const z = width * (bottom == null ? 2*j/m - 1 : j < 2 ? -1 : 1);
       const y = bottom == null || j === 0 || j === 3 ? top : bottom;
@@ -80,7 +72,7 @@ function deckSurface(top, bottom = null) {
 }
 
 function sole(ctx, w, h, left) {
-  if (!left) { ctx.translate(w,0); ctx.scale(-1,1); }
+  if (left) { ctx.translate(w,0); ctx.scale(-1,1); }
   const outline = new Path2D('M 120 9 C 199 4 239 67 233 164 C 229 239 185 285 192 361 C 199 429 219 484 181 533 C 145 578 58 565 34 502 C 14 450 43 347 31 289 C -7 135 3 26 120 9 Z');
   ctx.fillStyle = left ? '#7454fc' : '#ff792e';
   ctx.fill(outline);
@@ -91,8 +83,11 @@ function sole(ctx, w, h, left) {
     ctx.beginPath(); ctx.moveTo(10,y); ctx.lineTo(115,y+26); ctx.lineTo(w-10,y); ctx.stroke();
   }
   ctx.restore();
-  ctx.translate(120,266);
-  if (!left) ctx.scale(-1,1);
+  // Ball pressure center is 28% of the shoe length behind the toe.
+  ctx.beginPath(); ctx.arc(w/2,h*.28,24,0,2*Math.PI);
+  ctx.fillStyle = '#221f34'; ctx.fill(); ctx.strokeStyle = 'white'; ctx.lineWidth = 9; ctx.stroke();
+  ctx.translate(120,326);
+  if (left) ctx.scale(-1,1);
   ctx.beginPath(); ctx.arc(0,0,63,0,2*Math.PI);
   ctx.fillStyle = 'white'; ctx.fill();
   ctx.fillStyle = left ? '#5936db' : '#df5612';
@@ -148,16 +143,17 @@ export function makeBoard() {
     mesh.renderOrder = 3;
     return mesh;
   });
-  function place(feet) {
+  function place({feet,settings:{hand,shoe}}) {
     soles.forEach(({geometry},i) => {
       const { x, z } = feet[i];
       const { position, uv } = geometry.attributes;
-      const a = x > 0 ? .28 : -.15;
+      const a = (i ? -1 : 1)*feet[i].angle*Math.PI/180;
       for (let j = 0; j < position.count; j++) {
-        const u = (uv.getX(j)-.5)*.107, v = (.5-uv.getY(j))*.253;
-        const px = x + u*Math.cos(a) + v*Math.sin(a);
-        const pz = z + v*Math.cos(a) - u*Math.sin(a);
-        position.setXYZ(j,px,profile(px,pz)+.010,pz);
+        const u = (uv.getX(j)-.5)*shoe*.39, v = (uv.getY(j)-.72)*shoe;
+        const px = x + hand*(v*Math.sin(a) - u*Math.cos(a));
+        const pz = z + hand*(v*Math.cos(a) + u*Math.sin(a));
+        const y = profile(Math.max(-.39,Math.min(.415,px)), Math.max(-.103,Math.min(.103,pz)));
+        position.setXYZ(j,px,y+.010,pz);
       }
       position.needsUpdate = true;
       geometry.computeBoundingSphere();

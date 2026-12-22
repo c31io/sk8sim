@@ -50,6 +50,26 @@ try {
     assert.ok(text.includes(`${side} foot`) && /\d+ N/.test(text) && /\d+ ms/.test(text) && /\d+ cm/.test(text), text);
   }
   const click = name => page.getByRole('button', {name, exact:true}).click();
+  await click('Foot setup');
+  await page.screenshot({path:'.playwright/placement.png',fullPage:true});
+  const response = () => page.locator('#response').innerText();
+  const reference = await response();
+  await page.getByRole('slider',{name:'Right · tail'}).press('Home');
+  assert.notEqual(await response(),reference,'pop contact must change the computed response');
+  await page.check('#goofy');
+  assert.ok(await page.getByRole('slider',{name:'Left · tail'}).isVisible());
+  await page.uncheck('#goofy');
+  await click('Inputs & air');
+  await page.uncheck('#air');
+  assert.match(await response(),/0\.00 N/);
+  await page.check('#air');
+  await page.getByRole('slider',{name:'Crosswind'}).press('End');
+  assert.notEqual(await response(),reference,'relative wind must affect the board');
+  await click('Reset inputs');
+  await page.getByRole('slider',{name:'Pop force'}).press('Home');
+  assert.match(await response(),/No launch/);
+  await click('Reset inputs');
+  await click('Forces');
   await click('BS pop shove-it'); await click('Nollie'); await click('Rough');
   assert.match(await page.locator('#run-info').textContent(), /BS pop shove-it · Nollie · Rough/);
   await click('Top'); await click('Side'); await click('3D');

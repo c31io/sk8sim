@@ -107,6 +107,26 @@ dialog::backdrop { background:#14133266; }
 dialog form { float:right; }
 dialog h3 { font-size:15px; }
 dialog p { font-size:14px; margin-top:12px; }
+[hidden] { display:none !important; }
+#panes { margin-bottom:17px; }
+#panes button { font-size:12px; }
+.check,.setting { display:flex; gap:8px; align-items:center; color:#42475e; font-size:12px; }
+.check { margin-top:14px; cursor:pointer; }
+.check input { accent-color:var(--accent); width:15px; height:15px; margin:0; }
+.setting { display:grid; grid-template-columns:91px 1fr 58px; min-height:34px; }
+.setting output { text-align:right; font-variant-numeric:tabular-nums; }
+.setting input { min-width:0; }
+#positions,#forces,#wind { margin-top:12px; }
+#revert { color:var(--accent); font-size:13px; padding:8px; margin-top:8px; }
+.result { display:grid; grid-template-columns:1.25fr repeat(5,1fr); padding:19px 0; margin-top:18px; }
+.result div { padding:0 20px; color:var(--muted); font-size:12px; }
+.result div+div { border-left:1px solid var(--line); }
+.result strong { display:block; color:#21233b; font-size:17px; font-weight:640; margin-top:6px; font-variant-numeric:tabular-nums; }
+@media (max-width:960px) {
+  .result { grid-template-columns:1.25fr 1fr 1fr; row-gap:18px; }
+  .result div { padding:0 11px; font-size:11px; }
+  .result strong { font-size:14px; }
+}
 @media (max-width:1150px) {
   .wrap { width:95%; }
   #tricks button { gap:6px; }

@@ -2,7 +2,7 @@ import '@fontsource-variable/inter';
 import './style.css';
 import { createIcons, UserRound, Info, Footprints, Maximize, Orbit, Play, Pause, RotateCcw,
   ChevronDown, SlidersHorizontal, Activity, ListOrdered, X, Box } from 'lucide';
-import { loadModel, tricks, stances, surfaces } from './model.js';
+import { loadModel, preset, tricks, stances, surfaces } from './model.js';
 import { createView } from './view.js';
 
 const $ = selector => document.querySelector(selector);
@@ -36,13 +36,13 @@ function buttons(selector, labels, onClick, prefix = () => '') {
 
 function drawForces(model) {
   $('#estimates').innerHTML = model.feet.map((foot,i) => {
-    const offset = foot.z === 0 ? 'centered' : `${Math.round(Math.abs(foot.z)*100)} cm ${foot.z < 0 ? 'heel' : 'toe'} side`;
+    const offset = foot.z === 0 ? 'centered' : `${Math.abs(foot.z)*1000} mm ${foot.z*model.settings.hand < 0 ? 'heel' : 'toe'} side`;
     return `<div class="estimate" style="--color:${colors[i]}"><div class="foot-label"><b>${i?'R':'L'}</b>${i?'Right':'Left'} foot</div>
       <strong>${Math.round(foot.peak)} <span>N</span></strong>
       <span>${Math.round(Math.abs(foot.x)*100)} cm toward ${foot.x>0?'nose':'tail'} · ${offset}</span><span>at ${foot.time} ms</span></div>`;
   }).join('');
-  const limit = Math.ceil(Math.max(...model.feet.flatMap(f => [f.peak,f.snap]))/200)*200;
-  const maxTime = Math.ceil(model.release/50)*50;
+  const limit = Math.ceil(Math.max(...model.feet.flatMap(f => [f.peak,f.snap]), ...model.pulses.map(p=>-p.force[1]))/200)*200;
+  const maxTime = Math.ceil(Math.max(model.snap+40,model.strike+24)/50)*50;
   const x = t => 37 + 285*t/maxTime;
   const y = n => 111 - n*100/limit;
   const sample = {};
@@ -54,8 +54,7 @@ function drawForces(model) {
   for (let t = 0; t <= maxTime; t += 100) svg += `<text x="${x(t)}" y="130" text-anchor="middle">${t}</text>`;
   model.feet.forEach((foot,i) => {
     let path = '';
-    for (let t = 0; t <= model.release; t += 2) path += `${t?'L':'M'}${x(t).toFixed(1)} ${y(model.at(t,sample)[foot.side]).toFixed(1)}`;
-    path += `L${x(model.release)} 111H322`;
+    for (let t = 0; t <= maxTime; t += 2) path += `${t?'L':'M'}${x(t).toFixed(1)} ${y(model.at(t,sample)[foot.side]).toFixed(1)}`;
     svg += `<defs><linearGradient id="fill${i}" x2="0" y2="1"><stop stop-color="${colors[i]}" stop-opacity=".19"/><stop offset="1" stop-color="${colors[i]}" stop-opacity=".01"/></linearGradient></defs>
       <path d="${path}H37Z" fill="url(#fill${i})"/><path d="${path}" fill="none" stroke="${colors[i]}" stroke-width="2.3" stroke-linejoin="round"/>
       <circle cx="${x(foot.time)}" cy="${y(foot.peak)}" r="3.7" fill="${colors[i]}" stroke="white" stroke-width="1.5"/>`;
@@ -69,28 +68,31 @@ function drawForces(model) {
 }
 
 function breakdown(m, seek) {
-  const side = m.end > 0 ? 'left' : 'right';
-  const end = m.end > 0 ? 'nose' : 'tail';
-  const guide = m.end > 0 ? 'right' : 'left';
-  const pop = m.feet[m.end > 0 ? 0 : 1];
-  const spin = Math.abs(m.spinImpulse).toFixed(1);
-  const phases = [[0, 'Load', `Build pressure under both feet. Peak load at ${m.feet[0].time} ms.`]];
-  if (m.end) {
-    phases.push([m.snap, 'Pop', `Snap the ${end} with the ${side} foot. ${Math.round(pop.snap)} N peak over ${m.release-m.snap} ms.`]);
-    const action = m.trick === 1 ? ['Level', `Guide the raised end with the ${guide} foot (${m.guideImpulse.toFixed(1)} N·s).`]
-      : m.trick < 4 ? ['Flick', `Flick the ${guide} foot off the ${m.trick === 2 ? 'heel' : 'toe'} edge (${spin} N·s equivalent).`]
-      : ['Scoop', `Sweep the ${end} ${m.feet[m.end > 0 ? 0 : 1].z > 0 ? 'toe' : 'heel'} side against the ${guide} foot (${spin} N·s).`];
-    phases.push([m.release,...action]);
+  const pop = m.feet.find(f=>f.pop);
+  const guide = m.feet.find(f=>!f.pop);
+  const phases = [[0,'Load',`Peak pressure at ${m.feet[0].time} ms. ${Math.round(m.settings.share*100)}% left, ${Math.round((1-m.settings.share)*100)}% right.`]];
+  if (pop) {
+    phases.push([m.snap,'Pop',`${pop.side} foot · ${Math.round(pop.snap)} N peak over 40 ms on the ${m.end>0?'nose':'tail'}.`]);
+    if (m.strike >= 0) {
+      const pulse = m.pulses.at(-1);
+      const lateral = pulse.force[2]*m.settings.hand;
+      const impulse = (-pulse.force[1]*.024*2/Math.PI).toFixed(2);
+      phases.push([Math.round(m.strike),'Strike',`${guide.side} foot · ${impulse} N·s down${Math.abs(lateral)>1?`, ${Math.round(Math.abs(lateral))} N peak ${lateral>0?'toe':'heel'} side`:''}.`]);
+    } else phases.push([m.snap+40,'Release','No wood strike. No guide impulse applied.']);
   } else {
     phases.push([m.release, 'Lift off', 'Release both feet together. The wheels stay on the ground.']);
     phases.push([Math.round((m.release+m.land)/2), 'Clear', 'The unloaded deck keeps rolling under the jump.']);
   }
-  phases.push([m.land, 'Land', m.end ? `Wheels touch down after ${m.land-m.release} ms in the air.` : 'Both feet return to the rolling deck.']);
+  const label = !pop ? 'Rolling' : !m.airborne ? 'No launch' : m.inFlight ? 'Still airborne' : m.wheels ? 'Wheel contact' : 'Deck contact';
+  phases.push([m.land, label, !pop ? 'Estimated return time for the jump.' : m.airborne ? `${m.land-m.release} ms clear of the ground.` : 'The deck did not clear the ground.']);
+  const angle = r => `${Math.round(r*180/Math.PI)}°`;
+  const metrics = [['First contact',label],['Roll',angle(m.roll)],['Pitch',angle(m.pitch)],['Yaw',angle(m.yaw)],['Peak deck center',`${Math.round(m.height*100)} cm`],['Peak air force',`${m.airPeak.toFixed(2)} N`]];
+  $('#response').innerHTML = metrics.map(([name,value])=>`<div>${name}<strong>${value}</strong></div>`).join('');
   $('#sequence').innerHTML = phases.map(([t,label,detail]) => `<button><span>${label}</span><time>${t} ms</time><p>${detail}</p></button>`).join('');
   Array.from($('#sequence').children).forEach((b,i) => { b.onclick = () => seek(phases[i][0]); });
   $('#marks').innerHTML = phases.slice(1,-1).map(([t]) => `<b style="left:${100*t/m.land}%"></b>`).join('');
   const last = m.at(m.land);
-  $('#run-info').textContent = `${tricks[m.trick]} · ${stances[m.stance]} · ${surfaces[m.surface]}. ${m.direction === 1 ? 'Nose' : 'Tail'} first, ${Math.abs(last.x).toFixed(2)} m traveled, ${last.speed.toFixed(2)} m/s at landing. Final roll ${(last.roll*180/Math.PI).toFixed(1)}°, pitch ${(last.pitch*180/Math.PI).toFixed(1)}°, yaw ${(last.yaw*180/Math.PI).toFixed(1)}°. Preparatory impulse above baseline: ${m.jumpImpulse.toFixed(1)} N·s.`;
+  $('#run-info').textContent = `${tricks[m.trick]} · ${stances[m.stance]} · ${surfaces[m.surface]}. ${m.direction === 1 ? 'Nose' : 'Tail'} first, ${Math.abs(last.x).toFixed(2)} m along track, ${Math.hypot(last.vx,last.vz).toFixed(2)} m/s horizontal speed at ${m.land} ms. Preparatory impulse above baseline: ${m.jumpImpulse.toFixed(1)} N·s.`;
   return ms => {
     const active = phases.findLastIndex(([t]) => ms >= t);
     Array.from($('#sequence').children).forEach((b,i) => b.classList.toggle('active', i===active));
@@ -101,9 +103,19 @@ async function init() {
   const views = ['3D','Side','Top'];
   const selectCamera = buttons('#camera', views, i => view.setView(views[i]), i => i ? '' : '<i data-lucide="box"></i>');
   let trick = 2, stance = 0, surface = 0;
-  buttons('#tricks',tricks,i => { trick = i; setup(); },pictogram)(trick);
-  buttons('#stance',stances,i => { stance = i; setup(); })(stance);
+  let settings = preset(trick,stance);
+  buttons('#tricks',tricks,i => { trick = i; changePreset(); },pictogram)(trick);
+  buttons('#stance',stances,i => { stance = i; changePreset(); })(stance);
   buttons('#surface',surfaces,i => { surface = i; setup(); },() => '<span></span>')(surface);
+  buttons('#panes',['Forces','Foot setup','Inputs & air'],i=>{
+    ['#loads','#placement','#drives'].forEach((id,j)=>$(id).hidden=i!==j);
+    $('#revert').hidden=i===0;
+    if(i===1) {
+      skip(0);
+      if($('#feet').getAttribute('aria-pressed')==='false') $('#feet').click();
+      view.setView('Top');
+    }
+  })(0);
   createIcons({icons});
   $('#notes').onclick = () => $('dialog').showModal();
   const [simulate, view] = await Promise.all([
@@ -134,8 +146,53 @@ async function init() {
     createIcons({icons:{Play,Pause},root:$('#play')});
   }
   function skip(t) { playing(false); seek(t); }
+  function changePreset(reset=false) {
+    const defaults = preset(trick,stance,$('#goofy').checked);
+    settings = reset ? defaults : {...defaults,shoe:settings.shoe,air:settings.air,wind:settings.wind,crosswind:settings.crosswind};
+    controls();
+    setup();
+  }
+  function controls() {
+    $('#lock').checked=settings.fixedSurface!==undefined;
+    $('#air').checked=settings.air;
+    for (const id of ['#positions','#forces','#wind']) $(id).replaceChildren();
+    function slider(group,name,object,key,unit,scale,min,max,step=1) {
+      const label = document.createElement('label');
+      label.className='setting';
+      label.innerHTML=`<span>${name}</span><input type="range" aria-label="${name}" min="${min}" max="${max}" step="${step}" value="${object[key]*scale}"><output></output>`;
+      const input = label.querySelector('input');
+      const show = () => {
+        label.querySelector('output').value=`${input.value}${unit}`;
+        input.style.setProperty('--progress',`${(input.value-min)*100/(max-min)}%`);
+      };
+      input.oninput=()=>{object[key]=Number(input.value)/scale;show();setup();};
+      show();
+      $(group).append(label);
+    }
+    slider('#positions','Shoe length',settings,'shoe',' cm',100,22,33,.5);
+    for (const foot of settings.feet) {
+      const name = foot.side==='left' ? 'Left' : 'Right';
+      const sign = Math.sign(foot.x);
+      slider('#positions',`${name} · ${sign>0?'nose':'tail'}`,foot,'x',' mm',sign*1000,foot.pop?220:50,foot.pop?(sign>0?380:355):220,5);
+      slider('#positions',`${name} · across`,foot,'z',' mm',settings.hand*1000,foot.pop?-60:-85,foot.pop?60:85,5);
+      slider('#positions',`${name} · angle`,foot,'angle','°',1,-20,65);
+    }
+    slider('#forces','Left preload',settings,'share','%',100,30,70);
+    if (trick) {
+      slider('#forces','Pop force',settings,'popScale','%',100,0,140);
+      slider('#forces','Guide force',settings,'guideScale','%',100,0,150);
+      if(trick>1) slider('#forces',trick<4?'Flick reach':'Scoop force',settings,'spinScale','%',100,0,140);
+    }
+    slider('#wind','Tailwind',settings,'wind',' m/s',1,-15,15,.5);
+    slider('#wind','Crosswind',settings,'crosswind',' m/s',1,-15,15,.5);
+    $('#wind').hidden=!settings.air;
+  }
+  $('#goofy').onchange=()=>changePreset();
+  $('#lock').onchange=e=>{ settings.fixedSurface=e.target.checked ? surface : undefined; setup(); };
+  $('#air').onchange=e=>{ settings.air=e.target.checked; $('#wind').hidden=!settings.air; setup(); };
+  $('#revert').onclick=()=>changePreset(true);
   function setup() {
-    model = simulate(trick, stance, surface);
+    model = simulate(trick, stance, surface, settings);
     $('h1').textContent = tricks[trick];
     $('#description').textContent = descriptions[trick];
     $('#duration').textContent = (model.land/1000).toFixed(2);
@@ -157,6 +214,7 @@ async function init() {
     view.showFeet(value);
   };
   $('#expand').onclick = () => document.fullscreenElement ? document.exitFullscreen() : $('.player').requestFullscreen();
+  controls();
   setup();
   $('#engine').textContent = 'WebGPU · WebAssembly';
   $('#loading').hidden = true;

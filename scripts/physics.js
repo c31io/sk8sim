@@ -1,53 +1,105 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { loadModel, tricks, stances, surfaces } from '../src/model.js';
+import { loadModel, preset, tricks, stances, surfaces } from '../src/model.js';
+import { dynamics } from '../src/dynamics.js';
+import { halfWidth } from '../src/geometry.js';
 
-const simulate = await loadModel(await readFile('public/physics.wasm'));
-const deg = 180 / Math.PI;
-let count = 0, worst = 0;
-for (const [trick, name] of tricks.entries()) {
-  for (const [stance, label] of stances.entries()) {
-    let smoothSpeed;
-    for (const [surface, ground] of surfaces.entries()) {
-      const id = `${name} / ${label} / ${ground}`;
-      const m = simulate(trick, stance, surface);
-      const landing = m.at(m.land);
-      const roll = [0,0,-360,360,0,0][trick];
-      const yaw = [0,0,0,0,180,-180][trick] * (stance === 1 ? -1 : 1);
-      // Accumulated turns distinguish a full flip from no flip at all.
-      const error = Math.hypot(landing.pitch*deg, landing.roll*deg-roll, landing.yaw*deg-yaw);
-      assert.ok(error <= 15, `${id}: ${error}° off target`);
-      worst = Math.max(worst,error);
-      const up = Math.cos(landing.pitch)*Math.cos(landing.roll);
-      assert.ok(up >= Math.cos(15/deg), `${id}: inverted deck`);
-      assert.ok(Math.abs(m.clearance) < .008, `${id}: wheel gap ${m.clearance} m`);
-      assert.equal(Math.sign(landing.x), [1,-1,-1,1][stance], id);
-      assert.equal(m.end, trick ? [-1,1,-1,1][stance] : 0, id);
-      if (surface) assert.ok(landing.speed < smoothSpeed, `${id}: rolling resistance`);
-      else smoothSpeed = landing.speed;
-      const sample = {};
-      let peak = 0, impulse = 0;
-      for (let ms = 0; ms <= m.land; ms++) {
-        const f = m.at(ms,sample);
-        assert.ok(Object.values(f).every(Number.isFinite), `${id}: nonfinite sample ${ms}`);
-        assert.ok(f.left >= 0 && f.right >= 0, `${id}: negative push`);
-        peak = Math.max(peak,f.y);
-        if (ms < m.release) impulse += (f.left + f.right - 65*9.81) * .001;
-        if (trick && ms > m.release && ms < m.land) {
-          const t = (ms-m.release)/1000;
-          const height = m.at(m.release).y + t*m.boardVz - 4.905*t*t;
-          assert.ok(Math.abs(f.y - height) < 1e-8, `${id}: non-ballistic at ${ms}`);
-        }
-      }
-      assert.ok(trick ? peak > .23 : peak < .09, `${id}: board height ${peak} m`);
-      assert.ok(impulse > 100 && impulse < 200, `${id}: rider impulse ${impulse}`);
-      for (const foot of m.feet) {
-        assert.ok(foot.peak > 0 && foot.time > 0 && foot.time < m.snap, `${id}: missing preload`);
-        assert.ok(Math.abs(foot.x) < .415 && Math.abs(foot.z) < .103, `${id}: off-deck contact`);
-      }
-      count++;
+const bytes = await readFile('public/physics.wasm');
+const solve = await dynamics(bytes);
+const simulate = await loadModel(bytes);
+const deg = 180/Math.PI;
+const near = (actual,expected,tol=1e-8) => assert.ok(Math.abs(actual-expected)<tol,`${actual} vs ${expected}`);
+
+// No trick presets in these tests. Independently check F=ma, r×J, conservation,
+// aerodynamics and contact response using isolated initial-value problems.
+const free = {position:[0,2,0],velocity:[3,0,0],duration:250,density:0};
+const fall = solve(free);
+near(fall.at(250).x,.75);
+near(fall.at(250).vy-fall.at(0).vy,-9.81*.25);
+near(fall.at(250).y,2.018-9.81*.25**2/2,.001);
+const tumbling = solve({...free,momentum:[.1,.3,-.25]});
+for (const t of [0,50,150,250]) {
+  const f=tumbling.at(t);
+  near(f.lx,.1); near(f.ly,.3); near(f.lz,-.25);
+  near(Math.hypot(f.qx,f.qy,f.qz,f.qw),1);
+}
+for (const sign of [-1,1]) {
+  const pulse={point:[sign*.2,0,0],force:[0,-450,0],start:0,width:.5,flat:true};
+  const f=solve({...free,gravity:0,pulses:[pulse]}).at(200);
+  near(f.vy,-.1); near(f.lz,-sign*.045); near(f.lx,0);
+}
+const flow = {...free,density:1.225,gravity:0};
+assert.ok(solve(flow).at(250).vx<3, 'still air should oppose travel');
+assert.ok(solve({...flow,wind:[6,0,0]}).at(250).vx>3, 'following wind should accelerate');
+near(solve({...flow,wind:[3,0,0]}).at(250).vx,3);
+const spin=solve({...flow,velocity:[0,0,0],momentum:[.24,0,0]}).at(0);
+assert.ok(spin.torqueX<0, 'air must resist a pure roll even with no translation');
+const broadside=solve({...flow,velocity:[0,-5,0]}).at(0);
+assert.ok(broadside.airY>1 && broadside.airY<5, 'broadside pressure scale');
+const rest=solve({velocity:[0,0,0],duration:200}).at(200);
+near(rest.y,.082,.0002); near(rest.vy,0,.001);
+console.log('Free fall, linear/angular impulse, angular momentum, rest contact and relative wind passed.');
+
+let count=0, worst=0;
+const failures=[];
+for (const [trick,name] of tricks.entries()) for (const [stance,label] of stances.entries()) {
+  let smoothSpeed;
+  for (const [surface,ground] of surfaces.entries()) {
+    const id=`${name} / ${label} / ${ground}`;
+    const m=simulate(trick,stance,surface);
+    const f=m.at(m.land);
+    const roll=[0,0,-360,360,0,0][trick];
+    const yaw=[0,0,0,0,180,-180][trick]*(stance===1?-1:1);
+    const error=Math.hypot(m.pitch*deg,m.roll*deg-roll,m.yaw*deg-yaw);
+    const up=1-2*(f.qx*f.qx+f.qz*f.qz);
+    if (!(error<=15 && m.wheels && !m.inFlight && up>=Math.cos(15/deg) && Math.abs(f.gap)<.008)) {
+      failures.push(`${id}: ${error.toFixed(2)}° error, probe ${f.contact}, gap ${f.gap.toFixed(4)} m`);
     }
+    worst=Math.max(worst,error);
+    assert.equal(Math.sign(f.x),[1,-1,-1,1][stance],id);
+    assert.equal(m.end,trick?[-1,1,-1,1][stance]:0,id);
+    const loaded=Math.abs(m.at(m.snap-1).vx);
+    assert.ok(loaded>2.5 && loaded<3.7,`${id}: ${loaded} m/s just before unloading`);
+    if (surface) assert.ok(loaded<smoothSpeed,`${id}: loaded rolling resistance`);
+    else smoothSpeed=loaded;
+    assert.ok(trick ? m.height>.19 && m.strike>=m.snap && m.airborne : m.height<.095,id);
+    for (const foot of m.feet) {
+      assert.ok(foot.peak>0 && foot.time>0 && foot.time<m.snap,id);
+      assert.ok(Math.abs(foot.z)<halfWidth(foot.x),`${id}: off-deck contact`);
+    }
+    let impulse=0;
+    const sample={};
+    for (let t=0;t<=m.land;t++) {
+      m.at(t,sample);
+      assert.ok(Object.values(sample).every(Number.isFinite),`${id}: nonfinite at ${t}`);
+      if (t<m.snap) impulse+=(sample.left+sample.right-65*9.81)*.001;
+      near(Math.hypot(sample.qx,sample.qy,sample.qz,sample.qw),1);
+    }
+    near(impulse,m.jumpImpulse,.01);
+    count++;
   }
 }
 assert.equal(count,48);
-console.log(`${count}/48 wheels-down landings. Worst rotation error: ${worst.toFixed(2)}°.`);
+assert.deepEqual(failures,[]);
+console.log(`${count}/48 reference landings wheels-down. Worst rotation error: ${worst.toFixed(2)}°.`);
+
+const custom=preset(2,0);
+custom.spinScale=0;
+assert.ok(Math.abs(simulate(2,0,0,custom).roll)<Math.PI, 'no automatic flip without a flick');
+custom.popScale=0;
+assert.equal(simulate(2,0,0,custom).airborne,false,'no launch from a missing pop');
+const adjusted=preset(1,0);
+const baseline=simulate(1,0,0,adjusted);
+adjusted.feet[1].x=-.26;
+const moved=simulate(1,0,0,adjusted);
+assert.ok(Math.abs(moved.height-baseline.height)>.03,'moving pop contact must alter launch');
+const locked=preset(2,0);
+locked.fixedSurface=0;
+const smooth=simulate(2,0,0,locked);
+const rough=simulate(2,0,1,locked);
+assert.deepEqual(smooth.pulses,rough.pulses);
+assert.ok(Math.abs(smooth.roll-rough.roll)>.05,'same inputs on different ground');
+locked.air=false;
+const vacuum=simulate(2,0,0,locked);
+assert.ok(smooth.airPeak>0 && vacuum.airPeak===0 && Math.abs(smooth.roll-vacuum.roll)>.001);
+console.log('No flick, no pop, contact relocation, locked terrain comparison and air-off passed.');

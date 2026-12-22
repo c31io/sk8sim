@@ -1,178 +1,240 @@
-// SI units. +X is the nose (left foot), +Y up, +Z toe side. No articulated rider.
+// Free rigid body, SI units. Body axes: X nose, Y grip normal, Z across deck.
+// State is COM position/velocity, body-to-world quaternion and WORLD angular
+// momentum. No trick, stance, desired height, rotation or airtime in this API.
 #define EXPORT(name) __attribute__((export_name(#name)))
 #define MATH(name) __attribute__((import_module("math"), import_name(#name))) double name(double)
-MATH(sin); MATH(cos); MATH(asin); MATH(atan);
+MATH(sin); MATH(cos);
 #define sqrt __builtin_sqrt
 #define absd __builtin_fabs
 
-static const double pi = 3.141592653589793, g = 9.81, dt = .001;
-static const double rider = 65, height = 1.70, mass = 2.25;
-static const double axle = .18, track = .076, wheel = .027, truck = .055;
-static const double pitchI = .115, rollI = .012, yawI = .124;
-enum Trick { HIPPIE, OLLIE, KICK, HEEL, FS, BS };
-enum Stance { REGULAR, SWITCH, FAKIE, NOLLIE };
+static const double mass = 2.25, dt = .0005, pi = 3.141592653589793;
+// Deck, trucks and wheels lumped about the COM, 18 mm below the deck center.
+static const double ix = .012, iy = .124, iz = .115, deck = .018;
+typedef struct { double x,y,z; } V;
+typedef struct { double x,y,z,w; } Q;
+typedef struct { V p,v,L; Q q; } Body;
+typedef struct { V x,y,z; } Axes;
+static V add(V a,V b) { return (V){a.x+b.x,a.y+b.y,a.z+b.z}; }
+static V sub(V a,V b) { return (V){a.x-b.x,a.y-b.y,a.z-b.z}; }
+static V mul(V a,double s) { return (V){a.x*s,a.y*s,a.z*s}; }
+static double dot(V a,V b) { return a.x*b.x+a.y*b.y+a.z*b.z; }
+static V cross(V a,V b) { return (V){a.y*b.z-a.z*b.y,a.z*b.x-a.x*b.z,a.x*b.y-a.y*b.x}; }
+static V unit(V a) { return mul(a,1/sqrt(dot(a,a))); }
+static double clamp(double x,double lo,double hi) { return x<lo ? lo : x>hi ? hi : x; }
+static Axes axes(Q q) {
+    double x=q.x,y=q.y,z=q.z,w=q.w;
+    return (Axes){{1-2*(y*y+z*z),2*(x*y+w*z),2*(x*z-w*y)},
+                  {2*(x*y-w*z),1-2*(x*x+z*z),2*(y*z+w*x)},
+                  {2*(x*z+w*y),2*(y*z-w*x),1-2*(x*x+y*y)}};
+}
+static V rotate(Axes a,V r) { return add(add(mul(a.x,r.x),mul(a.y,r.y)),mul(a.z,r.z)); }
+// I_world^-1 = R diag(1/I_body) R^T. In flight L stays fixed, not Euler rates.
+static V invI(Axes a,V L) {
+    return rotate(a,(V){dot(a.x,L)/ix,dot(a.y,L)/iy,dot(a.z,L)/iz});
+}
+static Q advance(Q q,V w,double t) {
+    V v={q.x,q.y,q.z};
+    V r=add(v,mul(add(mul(w,q.w),cross(w,v)),t/2));
+    double s=q.w-t*dot(w,v)/2, n=1/sqrt(dot(r,r)+s*s);
+    return (Q){r.x*n,r.y*n,r.z*n,s*n};
+}
+static void impulse(Body *b,V r,V j) {
+    b->v=add(b->v,mul(j,1/mass));
+    b->L=add(b->L,cross(r,j));
+}
+
+typedef struct { V center; double radius; } Probe;
+// Wheel spheres and a rounded contact envelope on both faces of the wood.
+static const Probe probes[]={
+    {{ .18,-.037, .076},.027},{{ .18,-.037,-.076},.027},
+    {{-.18,-.037, .076},.027},{{-.18,-.037,-.076},.027},
+    {{.415,.070,0},.006},{{-.390,.057,0},.006},
+    {{.21,.024,.103},.006},{{.21,.024,-.103},.006},
+    {{-.21,.024,.103},.006},{{-.21,.024,-.103},.006},
+    {{.33,.047,.093},.006},{{.33,.047,-.093},.006},
+    {{-.30,.034,.10},.006},{{-.30,.034,-.10},.006},
+    {{.392,.062,.055},.006},{{.392,.062,-.055},.006},
+    {{-.367,.052,.055},.006},{{-.367,.052,-.055},.006}
+};
+#define COUNT (sizeof(probes)/sizeof(Probe))
+// Wheel-scale surface with analytic normals. World fixed; the tracks encounter
+// different slopes. Amplitude is continuous, not a stance-dependent multiplier.
+static double surface(V p,double amplitude,V *normal) {
+    if (amplitude==0) { *normal=(V){0,1,0}; return 0; }
+    double a=27*p.x+8*p.z, b=43*p.x-11*p.z, c=16*p.x;
+    double dx=27*cos(a)+21.5*cos(b)-4*sin(c), dz=8*cos(a)-5.5*cos(b);
+    *normal=unit((V){-amplitude*dx,1,-amplitude*dz});
+    return amplitude*(sin(a)+.5*sin(b)+.25*cos(c));
+}
+
+typedef struct { V dir, torque; double effective, value; } Constraint;
+typedef struct { Constraint normal,side,along; double target; int index; } Contact;
+static Constraint constraint(Axes a,V r,V direction) {
+    V torque=cross(r,direction);
+    return (Constraint){direction,torque,1/(1/mass+dot(torque,invI(a,torque))),0};
+}
+static double speed(Body *b,Axes a,Constraint *c) {
+    return dot(b->v,c->dir)+dot(invI(a,b->L),c->torque);
+}
+static void solve(Body *b,Axes a,Constraint *c,double target,double min,double max) {
+    double next=clamp(c->value+(target-speed(b,a,c))*c->effective,min,max);
+    double change=next-c->value;
+    b->v=add(b->v,mul(c->dir,change/mass));
+    b->L=add(b->L,mul(c->torque,change));
+    c->value=next;
+}
 
 typedef struct {
-    double x, y, pitch, roll, yaw, left, right, speed;
+    double start, duration; // ms; optionally relative to first wood strike
+    V point, force;          // body point relative to COM, peak force in world N
+    double foot, onStrike, flat;
+} Pulse;
+typedef struct {
+    V p,v,L; Q q;
+    double amplitude, rolling, restitution, gravity;
+    V wind;
+    double density;
+    double riderMass, gripUntil;
+} Initial;
+typedef struct {
+    V position; Q q; V velocity, momentum;
+    double left,right,gap,contact,normalImpulse;
+    V airForce,airTorque;
 } Frame;
-static Frame frames[1400];
-// All times in this header are sample indices (ms).
-static struct {
-    double snap, release, land, direction, end, leftX, leftZ, rightX, rightZ;
-    double jumpImpulse, spinImpulse, spinArm, guideImpulse, boardVz, clearance;
-} run;
+static Pulse pulses[16];
+static Initial initial;
+static Frame frames[1601];
+EXPORT(inputs) Pulse *inputs(void) { return pulses; }
+EXPORT(state) Initial *state(void) { return &initial; }
 EXPORT(samples) Frame *samples(void) { return frames; }
-EXPORT(summary) void *summary(void) { return &run; }
 
-// Wheel-radius-filtered corrugations, two distinct tracks. Fixed in world space.
-static double road(double x, double z, int rough) {
-    if (!rough) return 0;
-    return .0028 * sin(34*x + 9*z) + .0016 * sin(53*x - 14*z) + .001 * cos(17*x);
-}
-
-typedef struct { double y, pitch, roll; } Support;
-static Support support(double x, int rough) {
-    double a = road(x+axle, track, rough), b = road(x+axle, -track, rough);
-    double c = road(x-axle, track, rough), d = road(x-axle, -track, rough);
-    return (Support){wheel + truck + (a+b+c+d)/4, (a+b-c-d)/(4*axle), (b+d-a-c)/(4*track)};
-}
-
-// Lowest wheel clearance under Ry(yaw) Rz(pitch) Rx(roll), also used by the renderer.
-static double gap(Frame f, int rough) {
-    double lowest = 10;
-    for (int i = -1; i <= 1; i += 2) for (int j = -1; j <= 1; j += 2) {
-        double y = -truck*cos(f.roll) - j*track*sin(f.roll);
-        double z = -truck*sin(f.roll) + j*track*cos(f.roll);
-        double x = i*axle*cos(f.pitch) - y*sin(f.pitch);
-        double h = f.y + i*axle*sin(f.pitch) + y*cos(f.pitch) - wheel;
-        h -= road(f.x + x*cos(f.yaw) + z*sin(f.yaw), z*cos(f.yaw) - x*sin(f.yaw), rough);
-        if (h < lowest) lowest = h;
+// Projected Gauss-Seidel, unilateral normal impulse and separate lateral scrub
+// and rolling resistance bounds. Alternate traversal to avoid axle-order bias.
+typedef struct { double vx,limit; V point; } Grip;
+static double contacts(Body *b,Axes a,double *closest,int *index,Grip *grip) {
+    Contact list[COUNT];
+    int n=0;
+    *closest=10;
+    for (unsigned i=0;i<COUNT;i++) {
+        V r=rotate(a,probes[i].center), p=add(b->p,r), normal;
+        if (p.y > .06 && *closest < p.y-.04) continue;
+        double h=surface(p,initial.amplitude,&normal);
+        double gap=(p.y-h)*normal.y-probes[i].radius;
+        if (gap<*closest) { *closest=gap; *index=i; }
+        if (gap>.00001) continue;
+        r=sub(r,mul(normal,probes[i].radius));
+        V lateral=cross(a.x,normal);
+        if (dot(lateral,lateral)<1e-10) lateral=cross(a.z,normal);
+        lateral=unit(lateral);
+        Contact *c=&list[n++];
+        c->index=i;
+        c->normal=constraint(a,r,normal);
+        c->side=constraint(a,r,lateral);
+        c->along=constraint(a,r,cross(normal,lateral));
+        double vn=speed(b,a,&c->normal);
+        double bounce=vn<-.35 ? -vn*(i<4 ? .12 : initial.restitution) : 0;
+        double bias=clamp(-.15*(gap+.00005)/dt,0,.3);
+        c->target=bounce>bias ? bounce : bias;
     }
-    return lowest;
+    // No-slip longitudinal constraint at the loaded center of pressure. The
+    // rider carries inertia, not an imposed speed. Equal and opposite impulse
+    // on the rider, bounded by shoe/grip friction under the actual normal load.
+    Constraint traction=constraint(a,grip->point,(V){1,0,0});
+    if (grip->limit>0) traction.effective=1/(1/traction.effective+1/initial.riderMass);
+    for (int k=0;k<10;k++) {
+      if (grip->limit>0) {
+        double previous=traction.value;
+        solve(b,a,&traction,grip->vx,-grip->limit,grip->limit);
+        grip->vx-=(traction.value-previous)/initial.riderMass;
+      }
+      for (int j=0;j<n;j++) {
+        Contact *c=&list[k%2 ? n-1-j : j];
+        solve(b,a,&c->normal,c->target,0,1e6);
+        double side=c->normal.value*.65;
+        double along=c->normal.value*(c->index<4 ? initial.rolling : .35);
+        solve(b,a,&c->side,0,-side,side);
+        solve(b,a,&c->along,0,-along,along);
+      }
+    }
+    double sum=0;
+    for (int j=0;j<n;j++) sum+=list[j].normal.value;
+    return sum;
 }
 
-static double pulse(double u) { return u <= 0 || u >= 1 ? 0 : sin(pi*u); }
-// Double integral of a unit-impulse half sine (duration w), with free drift after w.
-static double response(double t, double w) {
-    if (t < 0) return 0;
-    return t >= w ? t - w/2 : (t - w*sin(pi*t/w)/pi)/2;
+// Quasi-steady panel model. Relative velocity at each panel includes ω×r;
+// opposite rails see opposite flow in a flip. The pressure term is two-sided.
+// Body-space panel centers, normals and surface areas come from the mesh profile.
+typedef struct { V point,normal; double area; } Panel;
+static Panel panels[64];
+EXPORT(airfoil) Panel *airfoil(void) { return panels; }
+static void air(Body *b,Axes a,V *force,V *torque) {
+    if (initial.density==0) return;
+    V w=invI(a,b->L), wind=sub(initial.wind,b->v);
+    double halfRho=.5*initial.density;
+    for (int i=0;i<64;i++) {
+        Panel p=panels[i];
+        V r=rotate(a,p.point), n=rotate(a,p.normal);
+        V flow=sub(wind,cross(w,r));
+        double vn=dot(flow,n);
+        V tangent=sub(flow,mul(n,vn));
+        V pressure=mul(n,1.17*vn*absd(vn));
+        V skin=mul(tangent,.012*sqrt(dot(tangent,tangent)));
+        V f=mul(add(pressure,skin),halfRho*p.area);
+        *force=add(*force,f);
+        *torque=add(*torque,cross(r,f));
+    }
+    // Lumped exposed wheel/truck area per axle, Cd*A ≈ 0.0038 m².
+    for (int i=-1;i<=1;i+=2) {
+        V r=mul(a.x,.18*i);
+        r=sub(r,mul(a.y,.037));
+        V flow=sub(wind,cross(w,r));
+        V f=mul(flow,halfRho*.0038*sqrt(dot(flow,flow)));
+        *force=add(*force,f);
+        *torque=add(*torque,cross(r,f));
+    }
+    b->v=add(b->v,mul(*force,dt/mass));
+    b->L=add(b->L,mul(*torque,dt));
 }
 
-EXPORT(simulate) int simulate(int trick, int stance, int rough) {
-    int dir = stance == SWITCH || stance == FAKIE ? -1 : 1;
-    int end = stance == SWITCH || stance == NOLLIE ? 1 : -1;
-    int jump = trick == HIPPIE, flip = trick == KICK || trick == HEEL;
-    int shove = trick == FS || trick == BS;
-    double tip = end > 0 ? .415 : .390, rise = end > 0 ? .052 : .039;
-    double popX = jump ? axle : tip - .058;
-    double guideX = jump ? axle : flip ? .111 : shove ? .154 : .130;
-    double guideZ = trick == KICK ? -.030 : trick == HEEL ? .032 : 0;
-    double yawSign = (trick == FS ? 1 : -1) * (stance == SWITCH ? -1 : 1);
-    double popZ = shove ? -.036*end*yawSign : 0;
-    double loadTime = .28, weight = rider*g;
-    double targetRise = height * (flip ? .152 : shove ? .112 : .136);
-    double jumpV = sqrt(2*g*(targetRise + (jump ? 0 : .085)));
-    double x = 0, speed = 3.6;
-    int snap = (int)(loadTime*1000 + .5);
-    run.snap = snap;
-    run.direction = dir;
-    run.end = jump ? 0 : end;
-    run.leftX = end > 0 ? popX : guideX;
-    run.rightX = end > 0 ? -guideX : -popX;
-    run.leftZ = end > 0 ? popZ : guideZ;
-    run.rightZ = end > 0 ? guideZ : popZ;
-
-    // Rotate about the loaded axle until the underside of the kick hits the floor.
-    double arm = tip - axle, lift = truck + rise - .006;
-    double angle = atan(lift/arm) + asin(wheel/sqrt(arm*arm + lift*lift));
-    double pivotI = pitchI + mass*(axle*axle + truck*truck);
-    double contactArm = tip*cos(angle) + (rise-.006)*sin(angle);
-    double tipRate = arm*cos(angle) + lift*sin(angle);
-    double cmRate = axle*cos(angle) - truck*sin(angle);
-    double hit = (1 + (rough ? .32 : .46))*tipRate / (1/mass + contactArm*contactArm/pitchI);
-    double afterHit = 1 - hit*contactArm/pitchI;
-    double lead = .31; // Guide foot slides toward the raised kick.
-    double releaseHeight = axle*sin(angle) - truck*(1-cos(angle));
-    double vz = sqrt(2*g*(targetRise - releaseHeight));
-    double flight = (vz + sqrt(vz*vz + 2*g*releaseHeight))/g;
-    // Solve linear and angular impulse balances together: guide levels the deck by touchdown.
-    double omega = (vz + pitchI*angle/(mass*lead*flight)) /
-        (cmRate + hit/mass - pitchI*afterHit/(mass*lead));
-    int duration = jump ? 0 : (int)(2000*angle/omega + .5);
-    int release = snap + duration;
-    double snapTime = duration*dt;
-    double snapPeak = 0, guideImpulse = 0;
-    if (!jump) {
-        omega = 2*angle/snapTime;
-        guideImpulse = pitchI*(omega*afterHit + angle/flight)/lead;
-        vz = (cmRate + hit/mass)*omega - guideImpulse/mass;
-        snapPeak = pi*pivotI*omega/(2*snapTime*(popX-axle));
-    }
-    run.release = release;
-    run.guideImpulse = guideImpulse;
-    // The preparatory half sine supplies the remaining jump impulse after the snap.
-    double unload = .035;
-    run.jumpImpulse = rider*jumpV + weight*(snapTime + unload/2) - snapPeak*2*snapTime/pi;
-    double loadPeak = pi*run.jumpImpulse/(2*loadTime);
-    double leftShare = -run.rightX/(run.leftX-run.rightX); // Centered static resultant.
-    double lastVertical = 0, impactV = 0;
-    for (int i = 0; i <= release; i++) {
-        double t = i*dt, s = (i-snap)*dt;
-        Support b = support(x, rough);
-        double load = weight*(s < -unload ? 1 : s < 0 ? -s/unload : 0) + loadPeak*pulse(t/loadTime);
-        double pop = jump ? 0 : snapPeak*pulse(s/snapTime);
-        double tilt = jump ? 0 : omega*response(s,snapTime);
-        double y = b.y + axle*sin(tilt) - truck*(1-cos(tilt));
-        frames[i] = (Frame){x,y,b.pitch-end*tilt,b.roll,0,
-            load*leftShare + (end > 0 ? pop : 0), load*(1-leftShare) + (end < 0 ? pop : 0),speed};
-        if (i == release) break;
-        double next = x + dir*speed*dt;
-        // Dissipate the positive part of the vertical kinetic energy gained at bumps.
-        double axleX = x + end*axle;
-        double vertical = (road(axleX+next-x,0,rough)-road(axleX,0,rough))/dt;
-        double change = vertical*vertical - lastVertical*lastVertical;
-        if (change > 0) speed -= .23*change/(2*speed);
-        lastVertical = vertical;
-        impactV = .85*impactV + .15*vertical;
-        speed -= (rough ? .046 : .014)*g*dt;
-        x = next;
-    }
-
-    Frame start = frames[release];
-    if (jump) flight = 2*jumpV/g;
-    else vz += .16*impactV; // Residual from the loaded truck after wheel compliance.
-    run.boardVz = jump ? 0 : vz;
-    double turn = flip ? (trick == KICK ? -2 : 2)*pi : shove ? yawSign*pi : 0;
-    double width = .14*flight, brake = .73*flight;
-    run.spinArm = flip ? .094 : popX + guideX;
-    run.spinImpulse = turn*(flip ? rollI : yawI)/(run.spinArm*brake);
-    double rate = run.spinImpulse*run.spinArm/(flip ? rollI : yawI);
-    double pitchRate = -end*(omega*afterHit - guideImpulse*lead/pitchI);
-    double drag = (rough ? .046 : .014)*g;
-    for (int i = release+1; i < (int)(sizeof(frames)/sizeof(Frame)); i++) {
-        double t = (i-release)*dt;
-        Frame f = start;
-        f.left = f.right = 0;
-        f.x += dir*speed*t;
-        if (jump) {
-            f.speed -= drag*t;
-            f.x -= dir*drag*t*t/2;
-            Support b = support(f.x, rough);
-            f.y = b.y; f.pitch = b.pitch; f.roll = b.roll;
-        } else {
-            f.y += vz*t - g*t*t/2;
-            f.pitch += pitchRate*t;
-            double spin = rate*(response(t,width) - response(t-brake,width));
-            if (flip) f.roll += spin;
-            if (shove) f.yaw += spin;
+// One exported sample per ms. Force pulses end by time, never by orientation.
+EXPORT(simulate) double simulate(int count,int end) {
+    if (count<0 || count>16 || end<0 || end>1600) return -2;
+    Body b={initial.p,initial.v,initial.L,initial.q};
+    double strike=-1;
+    Grip grip={.vx=initial.v.x};
+    for (int step=0;step<=end*2;step++) {
+        double ms=step*.5;
+        Axes a=axes(b.q);
+        V position=add(b.p,mul(a.y,deck));
+        double left=0,right=0;
+        V pressure={0};
+        b.v.y-=initial.gravity*dt;
+        V airForce={0},airTorque={0};
+        air(&b,a,&airForce,&airTorque);
+        for (int i=0;i<count;i++) {
+            Pulse p=pulses[i];
+            if (p.onStrike && strike<0) continue;
+            double elapsed=ms+.25-p.start-(p.onStrike ? strike : 0);
+            if (elapsed<0 || elapsed>=p.duration) continue;
+            double factor=p.flat ? 1 : sin(pi*elapsed/p.duration);
+            V force=mul(p.force,factor);
+            V r=rotate(a,p.point);
+            impulse(&b,r,mul(force,dt));
+            pressure=add(pressure,mul(r,-force.y));
+            if (p.foot==0) left-=force.y; else right-=force.y;
         }
-        frames[i] = f;
-        double clearance = gap(f,rough);
-        if (jump ? t >= flight : (g*t > vz && clearance <= 0)) {
-            run.clearance = clearance;
-            run.land = i;
-            return i;
+        double gap;
+        int index=0;
+        grip.limit=initial.riderMass>0 && ms<initial.gripUntil ? .8*(left+right)*dt : 0;
+        if (grip.limit>0) grip.point=mul(pressure,1/(left+right));
+        double normal=contacts(&b,a,&gap,&index,&grip);
+        if (strike<0 && index>=4 && gap<=.00001 && normal>0) strike=ms;
+        if (step%2==0) {
+            frames[step/2]=(Frame){position,b.q,b.v,b.L,left,right,gap,index,normal,airForce,airTorque};
         }
+        b.p=add(b.p,mul(b.v,dt));
+        Q mid=advance(b.q,invI(a,b.L),dt/2);
+        b.q=advance(b.q,invI(axes(mid),b.L),dt);
     }
-    return -1;
+    return strike;
 }

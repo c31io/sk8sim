@@ -55,9 +55,9 @@ export async function createView(canvas, selectCamera) {
   function draw() {
     if (!current || !width || !height) return;
     current.at(time,frame);
-    const {x,y,pitch,roll,yaw} = frame;
+    const {x,y,z,pitch,yaw,qx,qy,qz,qw} = frame;
     board.position.y = y;
-    board.rotation.set(roll,yaw,pitch,'YZX');
+    board.quaternion.set(qx,qy,qz,qw);
     const airborne = Math.max(0,y-.082);
     const zoom = 1 + airborne*.69 + Math.abs(pitch)*.26;
     const scale = Math.max(1.005/width, .59/height)*zoom/2;
@@ -68,6 +68,7 @@ export async function createView(canvas, selectCamera) {
     camera.position.set(2*Math.sin(azimuth)*Math.cos(elevation),center+2*Math.sin(elevation),2*Math.cos(azimuth)*Math.cos(elevation));
     camera.lookAt(0,center,0);
     ground.position.x = -x % .12;
+    ground.position.z = -z % .12;
     ground.material.opacity = current.surface ? .99 : .68;
     shade.rotation.set(-Math.PI/2,yaw,0,'YXZ');
     shade.scale.set(1,1+airborne*3,1);
@@ -77,8 +78,7 @@ export async function createView(canvas, selectCamera) {
       spot.material.opacity = .61 * Math.max(0,1-Math.max(0,lift)*28);
     });
     soles.forEach((sole,i) => {
-      const pop = (i === 0 ? 1 : -1) === current.end;
-      const off = pop ? current.release : current.snap;
+      const off = current.feet[i].pop ? current.snap + 40 : current.snap;
       sole.visible = feet && time < off;
       sole.material.opacity = .93 * Math.min(1,(off-time)/26);
     });
@@ -86,7 +86,7 @@ export async function createView(canvas, selectCamera) {
     canvas.dataset.backend = 'webgpu';
   }
   function setView(name) {
-    azimuth = name === '3D' ? -.62 : 0;
+    azimuth = (current?.settings.hand === -1 ? 0 : Math.PI) + (name === '3D' ? .55 : 0);
     elevation = name === '3D' ? .64 : name === 'Side' ? .08 : Math.PI/2-.001;
     selectCamera(name);
     draw();
@@ -111,7 +111,11 @@ export async function createView(canvas, selectCamera) {
   setView('3D');
   return {
     setView,
-    setup(result) { current = result; place(result.feet); },
+    setup(result) {
+      if (current && current.settings.hand !== result.settings.hand) azimuth += Math.PI;
+      current = result;
+      place(result);
+    },
     showFeet(value) { feet = value; draw(); },
     seek(ms) { time = ms; draw(); },
   };
