@@ -19,12 +19,23 @@ function shade(name) {
   // Use bind height, not posed height, so the teal ends don't change
   // color when lifted by a jump.
   const tint=hair ? mix(vec3(.24,.54,.56),vec3(1),smoothstep(.72,1.45,positionGeometry.y)) : vec3(1);
-  const lit=materialColor.rgb.mul(tint).mul(mix(shadow,vec3(1.08,1.055,1.015),light));
+  let base=materialColor;
+  if (name==='肌' || name==='Cloth1') {
+    // Fitted shorts span the thigh skin and the sewn-in hip panel.
+    // Cut the cuffs in the bind pose so they stay put in a deep tuck.
+    const y=positionGeometry.y;
+    const covered=attribute('shorts','float').greaterThan(.5)
+      .and(y.greaterThanEqual(.69)).and(y.lessThan(.95));
+    const trim=smoothstep(.695,.697,y).sub(smoothstep(.703,.705,y));
+    const fabric=mix(vec3(.018,.024,.045),vec3(.10,.35,.32),trim);
+    base=covered.select(vec4(fabric,1),materialColor);
+  }
+  const lit=base.rgb.mul(tint).mul(mix(shadow,vec3(1.08,1.055,1.015),light));
   const facing=normalView.dot(positionViewDirection).abs();
   const edge=smoothstep(.035,.21,facing);
   const rim=smoothstep(.55,.84,facing.oneMinus()).mul(smoothstep(.25,.85,key));
   const color=lit.mul(mix(face ? .8 : .39,1,edge)).add(vec3(.9,1,.93).mul(rim).mul(hair ? .23 : .085));
-  return vec4(color,materialColor.a);
+  return vec4(color,base.a);
 }
 
 async function materials({materials,textures},geometry) {
@@ -61,16 +72,23 @@ async function materials({materials,textures},geometry) {
   }));
 }
 
-export function skin({vertices,faces}) {
+export function skin({vertices,faces,bones}) {
   const n=vertices.length, geometry=new T.BufferGeometry();
   const positions=new Float32Array(n*3), normals=new Float32Array(n*3), uv=new Float32Array(n*2);
   const indices=new Uint16Array(n*4), weights=new Float32Array(n*4);
+  // The dress shares Cloth1 with the hip panel but has its own bones.
+  const fitted=bones.map(b=>b.name==='下半身' || b.name==='左足D' || b.name==='右足D');
+  const shorts=new Float32Array(n);
   for (let i=0;i<n;i++) {
     const v=vertices[i];
     positions.set(v.position,3*i);
     normals.set(v.normal,3*i);
     uv.set(v.uv,2*i);
-    for (let j=0;j<v.skinIndices.length;j++) indices[4*i+j]=Math.max(0,v.skinIndices[j]);
+    for (let j=0;j<v.skinIndices.length;j++) {
+      const joint=v.skinIndices[j];
+      indices[4*i+j]=Math.max(0,joint);
+      if (v.skinWeights[j]>0 && fitted[joint]) shorts[i]=1;
+    }
     weights.set(v.skinWeights,4*i);
   }
   const triangles=new Uint16Array(3*faces.length);
@@ -81,6 +99,7 @@ export function skin({vertices,faces}) {
   geometry.setAttribute('uv',new T.BufferAttribute(uv,2));
   geometry.setAttribute('skinIndex',new T.BufferAttribute(indices,4));
   geometry.setAttribute('skinWeight',new T.BufferAttribute(weights,4));
+  geometry.setAttribute('shorts',new T.BufferAttribute(shorts,1));
   geometry.scale(unit,unit,unit);
   return geometry;
 }
