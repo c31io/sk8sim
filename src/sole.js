@@ -1,4 +1,5 @@
-import { Shape } from 'three/webgpu';
+import { Quaternion, Shape, Vector3 } from 'three/webgpu';
+import { halfWidth, profile } from './geometry.js';
 
 const outline = new Shape();
 outline.moveTo(120,9);
@@ -19,6 +20,48 @@ function support(a) {
   return {...point,a};
 }
 export const outside=support(0), forefoot=support(.18), toe=support(.85), heel=support(-.84);
+
+// Signed clearance along the deck normal. Include intersections with the
+// rail so a whole segment doesn't disappear as one vertex clears it.
+// Optionally return the lever from the ball to the active support point.
+const origin=new Vector3(), point=new Vector3(), previous=new Vector3(), crossing=new Vector3();
+const relative=new Quaternion();
+function separation(p) {
+  return p.y-profile(p.x,p.z)-.006;
+}
+export function rimClearance(position,rotation,inverse,deckY,scale,length,lever) {
+  origin.copy(position);
+  origin.y-=deckY;
+  origin.applyQuaternion(inverse);
+  relative.multiplyQuaternions(inverse,rotation);
+  let gap=separation(origin), inside;
+  if (lever) lever.set(0,0,0);
+  for (const p of rim) {
+    point.set(scale*p.x*length,0,p.z*length).applyQuaternion(relative).add(origin);
+    const onDeck=Math.abs(point.z)<=halfWidth(point.x);
+    let candidate=onDeck ? point : null;
+    if (inside!==undefined && inside!==onDeck) {
+      let a=0,b=1;
+      for (let n=0;n<12;n++) {
+        const mid=(a+b)/2;
+        crossing.lerpVectors(previous,point,mid);
+        if ((Math.abs(crossing.z)<=halfWidth(crossing.x))===inside) a=mid;
+        else b=mid;
+      }
+      if (!candidate || separation(crossing)<separation(candidate)) candidate=crossing;
+    }
+    if (candidate) {
+      const d=separation(candidate);
+      if (d<gap) {
+        gap=d;
+        if (lever) lever.subVectors(candidate,origin);
+      }
+    }
+    previous.copy(point);
+    inside=onDeck;
+  }
+  return gap;
+}
 
 // Projection of the farthest outboard point, measured from the ball.
 export function leadingEdge(angle) {

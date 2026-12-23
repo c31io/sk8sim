@@ -40,7 +40,8 @@ export function trajectory(params,last,tracks,dt) {
   // response time for the full-body solve and the other native poses.
   const rateScale=(6/dt)**2;
   const accelerationScale=12*rateScale**2;
-  function rotation({orientation,direction,joints,weight}) {
+  function rotation(track) {
+    const {orientation,direction,joints}=track;
     const size=joints.length;
     const axes=Array.from({length:3*size},()=>new Vector3());
     const offsets=axes.map((_,j)=>joints[j%size].index+(Math.floor(j/size)-2)*n);
@@ -60,13 +61,16 @@ export function trajectory(params,last,tracks,dt) {
         if (direction) axis.cross(direction);
       }
       if (start) {
+        const {weight}=track;
         if (direction) velocity.subVectors(direction,previous);
         else {
           turn.multiplyQuaternions(orientation,previous.invert());
           velocity.set(turn.x,turn.y,turn.z).multiplyScalar(turn.w<0 ? -2 : 2);
         }
-        row(start,size,velocity,rate,weight*rateScale);
-        if (start>=2*n) row(start,0,change.subVectors(velocity,lastVelocity),acceleration,weight*accelerationScale);
+        if (weight) {
+          row(start,size,velocity,rate,weight*rateScale);
+          if (start>=2*n) row(start,0,change.subVectors(velocity,lastVelocity),acceleration,weight*accelerationScale);
+        }
         lastVelocity.copy(velocity);
       }
       previous.copy(direction ?? orientation);

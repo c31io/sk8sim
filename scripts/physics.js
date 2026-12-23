@@ -985,16 +985,26 @@ function checkObstacle(m,id) {
       // Measure the actual hinge from the three joint centers, not yaw
       // in the rotating shoe frame, over a sliding 16 ms display frame.
       const history=Array.from({length:16},()=>[new Vector3(),new Vector3()]);
+      const sweep=[0,0];
       const axis=new Vector3(), thigh=new Vector3(), shin=new Vector3();
       for (let ms=m.snap;ms<m.land;ms++) {
         const legs=m.poseAt(joints,m.at(ms),ms).legs;
         for (let j=0;j<2;j++) {
           const {hip,knee,ankle}=legs[j], prev=history[ms%16][j];
           axis.crossVectors(thigh.subVectors(hip,knee),shin.subVectors(knee,ankle)).normalize();
-          if (ms>=m.snap+16) assert.ok(axis.angleTo(prev)<15/deg,`${id}: knee plane whips at ${ms} ms`);
+          if (ms>=m.snap+16) {
+            const change=axis.angleTo(prev)*deg;
+            const airborne=ms>=m.release+16;
+            assert.ok(change<(airborne ? 8.5 : 15),`${id}: knee plane whips at ${ms} ms`);
+            // Small reversals can accumulate even at a safe peak speed.
+            // Sum disjoint display frames so backtracking cannot cancel.
+            if (airborne && (ms-m.release)%16===0) sweep[j]+=change;
+          }
           prev.copy(axis);
         }
       }
+      for (const [j,turn] of sweep.entries())
+        assert.ok(turn<120,`${id}: knee ${j} swept ${turn.toFixed(1)}° in flight`);
       const body=checkBody(m,t), lead=body.legs[i], trail=body.legs[1-i];
       const opening=Math.atan2((trail.hip.z-lead.hip.z)*p.hand,(lead.hip.x-trail.hip.x)*-m.end);
       assert.ok(opening>15/deg && opening<40/deg,`${id}: open hips toward the extended shoe`);

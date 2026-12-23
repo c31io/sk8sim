@@ -1,7 +1,7 @@
 import { Matrix4, Quaternion, Vector3 } from 'three/webgpu';
 import { halfPelvis, shin, thigh } from './anthropometry.js';
-import { halfWidth, profile } from './geometry.js';
-import { forefoot, rim } from './sole.js';
+import { profile } from './geometry.js';
+import { forefoot, rimClearance } from './sole.js';
 
 const vec=()=>new Vector3();
 const X=new Vector3(1,0,0), Y=new Vector3(0,1,0), Z=new Vector3(0,0,1);
@@ -173,7 +173,6 @@ export function planFlight(model,grips,seed,constrain,body,feet) {
   const x=vec(), y=vec(), z=vec(), delta=vec(), axis=vec(), contact=vec(), target=vec();
   const ankle=new Vector3(0,.075,-.35*shoe);
   const board=new Quaternion(), inverse=new Quaternion(), normal=vec();
-  const previous=vec(), crossing=vec();
   const edge=pull && new Vector3(pull.foot ? -forefoot.x : forefoot.x,0,forefoot.z).multiplyScalar(shoe);
 
   function forward(l,foot,k) {
@@ -199,35 +198,8 @@ export function planFlight(model,grips,seed,constrain,body,feet) {
     thighQ.premultiply(turn.setFromUnitVectors(x,delta.subVectors(target,l.hip).normalize()));
     forward(l,foot,k);
   }
-  // A sole edge slides continuously across the rail. Dropping an entire
-  // segment as soon as one vertex clears it creates a step in knee speed.
-  function separation(p) {
-    return p.y-profile(p.x,p.z)-.006;
-  }
   function rimGap(foot,sign,f) {
-    const origin=z.copy(foot.position);
-    origin.y-=f.y;
-    origin.applyQuaternion(inverse);
-    turn.multiplyQuaternions(inverse,foot.quaternion);
-    let gap=separation(origin), inside;
-    for (const p of rim) {
-      delta.set(sign*p.x*shoe,0,p.z*shoe).applyQuaternion(turn).add(origin);
-      const onDeck=Math.abs(delta.z)<=halfWidth(delta.x);
-      if (onDeck) gap=Math.min(gap,separation(delta));
-      if (inside!==undefined && inside!==onDeck) {
-        let a=0,b=1;
-        for (let n=0;n<12;n++) {
-          const mid=(a+b)/2;
-          crossing.lerpVectors(previous,delta,mid);
-          if ((Math.abs(crossing.z)<=halfWidth(crossing.x))===inside) a=mid;
-          else b=mid;
-        }
-        gap=Math.min(gap,separation(crossing));
-      }
-      previous.copy(delta);
-      inside=onDeck;
-    }
-    return gap;
+    return rimClearance(foot.position,foot.quaternion,inverse,f.y,sign,shoe);
   }
   function support(l,foot,k,sign,f,guide,t) {
     const slack=1-smooth(Math.min(t-Math.ceil(leave),end-t)/45);

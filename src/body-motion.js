@@ -77,8 +77,9 @@ export function bodyMotion(model) {
   }
   const seed=sampler(null);
   if (model.trick!==1) return seed;
-  // The ollie projection locks the sole transforms. Locate the crossing
-  // from those tracks before solving the neck and trunk, not from airtime.
-  model.obstacle=obstacleClearance({...model,poseAt:seed});
-  return sampler(skeleton({...model,poseAt:seed}));
+  // Estimate gaze timing from the seed. Evaluate actual clearance only
+  // from the final skeleton, which can pivot the unloaded shoes.
+  const plan={...model,poseAt:seed};
+  plan.obstacle=obstacleClearance(plan);
+  return sampler(skeleton(plan));
 }

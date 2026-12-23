@@ -40,6 +40,7 @@ export function skeleton(model) {
       leg.flex=l.flex.value; leg.bank=-l.tilt.value; leg.bend=l.bend.value;
       leg.heel.copy(leg.ankle);
       leg.toe.copy(l.rig.toe).applyQuaternion(l.foot).add(leg.ankle);
+      soles[l.i].position.copy(l.ball);
       soles[l.i].quaternion.copy(l.foot);
     }
   };

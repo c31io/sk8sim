@@ -1,6 +1,7 @@
 import { Line3, Quaternion, Ray, Vector3 } from 'three/webgpu';
 import { poseEffort } from './actuation.js';
 import { trajectory } from './trajectory.js';
+import { rimClearance } from './sole.js';
 
 const X=new Vector3(1,0,0), Y=new Vector3(0,1,0), Z=new Vector3(0,0,1);
 // Same leg mass fractions as the dynamics. The remaining 67.8% is
@@ -35,6 +36,8 @@ export function balancePose(bind,legs) {
   const spin=new Quaternion(), q=new Quaternion(), plane=new Vector3(), along=new Vector3();
   const chest=new Quaternion(), pelvis=new Quaternion(), torso=new Vector3(), waistArm=new Vector3();
   const travel=new Quaternion(), forward=new Quaternion(), sightFrame=new Quaternion();
+  const deck=new Quaternion(), inverse=new Quaternion(), deckNormal=new Vector3();
+  let shoe;
 
   // Two ankle positions, two arm gaps, two hip envelopes and two
   // knee/ankle coordination preferences.
@@ -70,7 +73,8 @@ export function balancePose(bind,legs) {
     toe:angle(-35,35,.33),pitch:angle(-38,38,.5),roll:angle(-30,30,.2),
     bend:angle(-50,38,.35),tilt:angle(-30,30,.08),
     twist:angle(-60,60,.18),flex:angle(5,150,.5),foot:new Quaternion(),
-    offset:new Vector3(),thigh:new Vector3(),shin:new Vector3(),upper:new Quaternion(),lower:new Quaternion()}));
+    offset:new Vector3(),thigh:new Vector3(),shin:new Vector3(),upper:new Quaternion(),lower:new Quaternion(),
+    freedom:0,ball:new Vector3(),lever:new Vector3(),gap:0}));
   result.links=links;
   const trunk=[hinge,bank];
   for (const l of links) {
@@ -323,12 +327,21 @@ export function balancePose(bind,legs) {
         if (i) {
           l.bend.high=Math.min(l.bend.high,(38-88*extension**2)*rad);
           l.tilt.low=Math.max(l.tilt.low,(-30+15*bone)*rad);
+        } else {
+          // Straighten the guide ankle with the knee. Don't trade a
+          // steadier hinge for a shoe banked to its stop at full reach.
+          l.tilt.high=Math.min(l.tilt.high,(30-20*bone)*rad);
+          l.tilt.low=-l.tilt.high;
         }
       }
-      // Heel can swing about the ball only between release and catch.
-      l.toe.high=free*35*rad; l.toe.low=-l.toe.high;
-      l.roll.high=free*30*rad; l.roll.low=-l.roll.high;
-      l.pitch.high=free*38*rad; l.pitch.low=-l.pitch.high;
+      // A pressure stroke locks only its own shoe. In between, allow
+      // the heel to swing without changing the rim's deck clearance.
+      const swingRoom=ollie ? l.freedom : free;
+      l.toe.high=swingRoom*35*rad; l.toe.low=-l.toe.high;
+      l.roll.high=swingRoom*30*rad; l.roll.low=-l.roll.high;
+      l.pitch.high=swingRoom*38*rad; l.pitch.low=-l.pitch.high;
+      l.ball.copy(soles[i].position);
+      if (l.freedom) l.gap=rimClearance(l.ball,soles[i].quaternion,inverse,deckY,i?-1:1,shoe);
       if (seed) continue;
       l.toe.value=l.pitch.value=l.roll.value=0;
       foot.copy(soles[i].quaternion);
@@ -373,7 +386,12 @@ export function balancePose(bind,legs) {
         l.foot.multiply(spin.setFromAxisAngle(X,l.pitch.value));
         l.roll.axis.copy(Z).applyQuaternion(l.foot);
         l.foot.multiply(spin.setFromAxisAngle(Z,l.roll.value));
-        rig.ankle.copy(rig.offset).applyQuaternion(l.foot).add(soles[i].position);
+        if (l.freedom) {
+          const gap=rimClearance(soles[i].position,l.foot,inverse,deckY,i?-1:1,shoe,l.lever);
+          l.lever.applyQuaternion(deck);
+          l.ball.copy(soles[i].position).addScaledVector(deckNormal,l.gap-gap);
+        }
+        rig.ankle.copy(rig.offset).applyQuaternion(l.foot).add(l.ball);
         delta.copy(footOffset); if (i) delta.x*=-1;
         root.addScaledVector(delta.applyQuaternion(l.foot),-.0145/2);
         lower.copy(l.foot);
@@ -428,6 +446,8 @@ export function balancePose(bind,legs) {
         for (const p of l.boot) {
           legColumn(l,p);
           along.crossVectors(p.axis,delta.copy(l.rig.offset).applyQuaternion(l.foot));
+          // The ball rises by the normal motion lost at the active rim.
+          if (l.freedom) along.addScaledVector(deckNormal,-delta.crossVectors(p.axis,l.lever).dot(deckNormal));
           p.jac[3*l.i]-=along.x; p.jac[3*l.i+1]-=along.y; p.jac[3*l.i+2]-=along.z;
         }
         legColumn(l,l.bend); legColumn(l,l.tilt); legColumn(l,l.twist); legColumn(l,l.flex,true);
@@ -465,6 +485,7 @@ export function balancePose(bind,legs) {
   return (model,armMotion)=>{
     travel.setFromAxisAngle(Y,model.direction*Math.PI/2);
     ollie=model.trick===1 && model.strike>0;
+    shoe=model.settings.shoe;
     // Resolve the extension into the strike on the 5 ms half-step of
     // the inverse-dynamics stencil, including when the trucks are leaned.
     const dt=model.trick===1 ? 5 : 8, last=Math.ceil(model.finish/dt), n=params.length;
@@ -479,9 +500,14 @@ export function balancePose(bind,legs) {
     ];
     for (const l of links) {
       l.flex.rate=.001*dt*model.settings.kneeSpeed;
-      const chain=ollie ? [l.bend,l.tilt,l.twist,l.flex] : l.chain;
+      const chain=l.chain, shank=chain.slice(0,-1);
+      if (ollie) {
+        l.plane={direction:l.flex.axis,joints:shank,weight:0};
+        l.reach={direction:l.thigh,joints:chain,weight:0};
+        tracks.push(l.plane,l.reach,{orientation:l.foot,joints:l.boot,weight:.002});
+      }
       tracks.push({orientation:l.upper,joints:chain,weight:.003},
-        {orientation:l.lower,joints:chain.slice(0,-1),weight:.010});
+        {orientation:l.lower,joints:shank,weight:.010});
       const arm=armPose[l.i];
       tracks.push({direction:arm.upper,joints:[arm.swing,arm.reach,...steer[l.i]],weight:.004});
     }
@@ -495,9 +521,8 @@ export function balancePose(bind,legs) {
     const focus=Math.min(model.obstacle?.time ?? Infinity,(model.release+model.land)/2);
     const ease=t=>t<=0 ? 0 : t>=1 ? 1 : t*t*(3-2*t);
     const meet=model.catchTime??model.land;
-    // A dragged foot settles progressively onto its edge. Close the
-    // remaining pivot freedom with zero rate at the start of the pull.
     const free=t=>model.trick===1 ? 0 : clamp(Math.min((t-model.release)/65,ease((meet-t)/70)),0,1);
+    const strokes=model.drag ? [...model.pulses,...model.returns].filter(p=>p.strike) : [];
     const maxFold=meet+(model.drag ? model.returns[0].width/2 : 0);
     const {landing}=model;
     function poseAt(t,body,soles,seed,out,deckY,start) {
@@ -508,11 +533,34 @@ export function balancePose(bind,legs) {
       open.low=-open.high;
       const rise=landing ? ease((t-landing.rolling)/landing.rise) : 0;
       if (ollie) {
+        // In flight, penalize sweeping the knee around the hip and
+        // changing its hinge direction independently of flexion.
+        const flight=ease((t-model.release)/80)*ease((model.land-t)/80);
+        for (const l of links) {
+          l.plane.weight=.06*flight;
+          l.reach.weight=.08*flight;
+          // Time to the nearest loaded interval of this shoe, using
+          // the same quarter-sample pressure timing as the grip solver.
+          let slack=model.drag ? Math.min(t-model.release,model.drag[l.i].plant-t) : 0;
+          for (const p of strokes) if (p.foot===l.i) {
+            const u=t-model.strike-p.start+.25;
+            slack=Math.min(slack,Math.max(-u,u-p.width));
+          }
+          l.freedom=ease(slack/95);
+        }
+        if (links[0].freedom || links[1].freedom) {
+          if (deckY===undefined) deckY=model.at(t,frame).y;
+          deck.set(frame.qx,frame.qy,frame.qz,frame.qw);
+          inverse.copy(deck).invert();
+          deckNormal.copy(Y).applyQuaternion(deck);
+        }
         coordination=.10*ease((t-model.release)/160)*ease((model.land-t)/100);
         const distance=Math.abs(t-model.strike);
-        // Open the cone faster away from the strike. A tight straight-leg
-        // constraint too early forces the shoulders to compensate at toe-off.
-        extension=Math.max(0,1-Math.max(0,distance-1)*(1+distance/290)/(t<model.strike ? 140 : 155));
+        // Use the same terminal reach rate on approach and rebound.
+        // Open the cone faster farther from impact so the popping knee
+        // can start extending without a last-instant straightening burst.
+        const curvature=t<model.strike ? 160 : 290;
+        extension=Math.max(0,1-Math.max(0,distance-1)*(1+distance/curvature)/155);
         bone=model.drag ? 1-ease((Math.abs(t-maxFold)-5)/105) : 0;
       }
       const watch=.81*ease((t-model.snap)/Math.max(1,focus-model.snap))*(1-rise);
