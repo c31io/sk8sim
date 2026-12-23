@@ -28,20 +28,28 @@ try {
   const energy=page.locator('#energy');
   const readWork=async cells=>{
     const values=await cells.allTextContents();
-    assert.equal(values.length,3,'left, right and combined work');
-    for (const value of values) assert.match(value,/^(?:0|[+-]\d+\.\d) J$/);
+    assert.equal(values.length,3,'left, right and combined cost');
+    for (const value of values) assert.match(value,/^\d+\.\d J$/);
     const [left,right,total]=values.map(parseFloat);
-    assert.ok(Math.abs(left+right-total)<.16,'work adds with its sign');
+    assert.ok(Math.abs(left+right-total)<.16,'both sides contribute to the cost');
     return [left,right,total];
   };
-  const liveWork=()=>readWork(energy.locator('#curve-key b'));
+  const liveWork=async ()=>parseFloat(await energy.locator('#spent').textContent());
+  const liveForce=async ()=>{
+    const values=await energy.locator('#curve-key b').allTextContents();
+    for (const value of values) assert.match(value,/^\d+ N$/);
+    const [left,right,total]=values.map(parseFloat);
+    assert.ok(Math.abs(left+right-total)<=1,'combined downward push');
+    return [left,right,total];
+  };
   const phaseWork=name=>readWork(energy.getByRole('row').filter({
     has:page.getByRole('rowheader',{name,exact:true}),
   }).getByRole('cell'));
-  assert.ok(await energy.getByRole('img',{name:/work in joules/}).isVisible());
-  assert.deepEqual(await liveWork(),[0,0,0]);
-  assert.deepEqual(await page.locator('#pushes text:visible').allTextContents(),['L 0 J','R 0 J'],
-    'support at the starting pose is not work');
+  assert.ok(await energy.getByRole('img',{name:/force in newtons/}).isVisible());
+  assert.equal(await liveWork(),0);
+  const support=await liveForce();
+  assert.ok(Math.abs(support[2]-40*9.81)<1,'support body weight before driving');
+  assert.deepEqual(await page.locator('#pushes text:visible').allTextContents(),[`L ${support[0]} N`,`R ${support[1]} N`]);
   assert.equal(await capacity.innerText(),'Within joint limits');
   assert.equal(await page.locator('#sequence').getByText('Roll away').count(),1);
   await page.getByRole('button',{name:'Inputs & air',exact:true}).click();
@@ -52,7 +60,8 @@ try {
   await click('Energy');
   assert.equal(await energy.getByRole('rowheader',{name:'Landing'}).count(),0,'no absorption after an early stop');
   await page.fill('#time',String(lastValid));
-  assert.deepEqual(await liveWork(),await phaseWork('Takeoff'),'stop takeoff work at the last feasible pose');
+  assert.equal(await liveWork(),(await phaseWork('Takeoff'))[2],'stop at the last feasible pose');
+  assert.deepEqual(await phaseWork('Run total'),await phaseWork('Takeoff'));
   await click('Inputs & air');
   await capacity.click();
   assert.equal(await display.innerText(),'Legs');
@@ -176,15 +185,15 @@ try {
   const popTime=Number(await page.inputValue('#time'));
   const strikeStart=parseInt(await page.locator('#sequence button').filter({hasText:/^Strike/}).locator('time').innerText());
   await page.fill('#time',String(strikeStart));
-  assert.deepEqual(await liveWork(),takeoff,'flick begins at the end of takeoff');
+  assert.equal(await liveWork(),takeoff[2],'flick begins at the end of takeoff');
   await page.fill('#time',String(Math.round((popTime+strikeStart)/2)));
   const sliding=await pixels();
   assert.ok(sliding.purpleX<ready.purpleX-25 && sliding.orange>800,'front sole slides up the grip as the back foot pops');
   await phase('Strike');
   assert.equal(await arrows.count(),1);
   const flickBadge=await page.locator('#pushes text:visible').textContent();
-  assert.match(flickBadge,/^L .* J$/);
-  assert.equal(parseFloat(flickBadge.slice(1)),(await liveWork())[0]);
+  assert.match(flickBadge,/^L \d+ N$/);
+  assert.equal(parseFloat(flickBadge.slice(1)),(await liveForce())[0]);
   const flick=await pixels();
   const pin=await page.locator('#pushes .pin:visible').boundingBox();
   const toeX=pin.x+pin.width/2-(await stage.boundingBox()).x;
@@ -198,7 +207,8 @@ try {
   await page.fill('#time',String(flightTime));
   const airborneWork=await liveWork(), flickWork=await phaseWork('Flick');
   assert.notEqual(flickWork[0],0,'the guide foot works during the flick');
-  assert.ok(airborneWork.every((n,i)=>Math.abs(n-takeoff[i]-flickWork[i])<.16),'flick work excludes the jump');
+  assert.deepEqual(await liveForce(),[0,0,0]);
+  assert.ok(airborneWork>takeoff[2]+flickWork[2],'flight effort is separate from the jump and flick');
   await stage.screenshot({path:'.playwright/flick.png'});
   await click('Legs');
   await click('Side');
@@ -233,7 +243,8 @@ try {
   await page.fill('#time',String(flightTime+45));
   assert.notEqual(await stats.innerText(),airStats,'moving rider position and velocity');
   assert.equal(await page.locator('#rider-plot .axes').innerText(),riderL,'no rider torque in free flight');
-  assert.deepEqual(await liveWork(),airborneWork,'no work without contact');
+  assert.deepEqual(await liveForce(),[0,0,0]);
+  assert.ok(await liveWork()>airborneWork,'moving the limbs in flight has a cost without a foot push');
   await phase('Catch');
   assert.notEqual(await page.locator('#rider-plot .axes').innerText(),riderL,'catch changes angular momentum');
   await page.fill('#time',String(flightTime));
@@ -360,21 +371,25 @@ try {
   assert.ok(drive.length===2 && drive.every(n=>n>0));
   await phase('Transfer');
   const atTransfer=await driveLabels();
-  assert.ok(atTransfer.every((n,i)=>n>drive[i]),'both shoes add work before the transfer');
-  assert.deepEqual(atTransfer,(await liveWork()).slice(0,2));
+  assert.ok(atTransfer[0]<drive[0] && atTransfer[1]>drive[1],'transfer the load to the popping foot');
+  assert.deepEqual(atTransfer,(await liveForce()).slice(0,2));
   const transferX=await cursor();
   await energy.screenshot({path:'.playwright/drive.png'});
   await phase('Pop');
-  assert.match(await page.locator('#pushes text:visible').textContent(),/^R .* J$/);
+  assert.match(await page.locator('#pushes text:visible').textContent(),/^R \d+ N$/);
   await phase('Landing');
   await energy.screenshot({path:'.playwright/impact.png'});
   const impactX=await cursor();
   const impactTime=Number(await page.inputValue('#time'));
   const atImpact=await liveWork(), absorbed=await phaseWork('Landing');
-  assert.ok(absorbed.every(n=>n<0),'landing absorption is negative for both shoes');
+  assert.ok(absorbed.every(n=>n>0),'braking costs energy on both sides');
   await phase('Roll away');
   const atBottom=await liveWork();
-  assert.ok(atBottom.every((n,i)=>Math.abs(n-atImpact[i]-absorbed[i])<.16),'landing work excludes both takeoff and standing back up');
+  assert.ok(Math.abs(atBottom-atImpact-absorbed[2])<.16,'landing cost excludes both takeoff and standing back up');
+  const totals=await phaseWork('Run total');
+  const phases=await energy.locator('tbody tr:not(.part) td:last-child').allTextContents();
+  assert.ok(Math.abs(phases.reduce((sum,s)=>sum+parseFloat(s),0)-totals[2])<.051*(phases.length+1),
+    'every interval billed once');
   assert.ok(jumpX<transferX && transferX<impactX && impactX<await cursor(),'one increasing elapsed-time axis');
   const finish=Number(await page.locator('#time').getAttribute('max'));
   async function scrub(t) {
@@ -391,7 +406,7 @@ try {
   assert.ok(rollingWidth>0 && rollingWidth<driveWidth/2,'steady pressure compresses only on the plot');
   assert.ok(transferWidth>driveWidth && transferWidth>absorptionWidth,'20 ms transfer stays wider than 100 ms of buildup or absorption');
   assert.equal(await scrub(290),transferX,'reverse seek restores the transfer cursor');
-  assert.deepEqual(await driveLabels(),atTransfer,'reverse seek restores work without replaying');
+  assert.deepEqual(await driveLabels(),atTransfer,'reverse seek restores force without replaying');
   await click('Top');
   await phase('Bone');
   const boneOffset=(await page.locator('#description').innerText()).match(/(\d+) mm (toe|heel) side of COM/);

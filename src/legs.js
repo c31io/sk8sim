@@ -5,8 +5,8 @@ import { thigh, shin, halfPelvis } from './anthropometry.js';
 // Segment mass fractions are per leg; the rest includes the pelvis,
 // trunk, head and both arms.
 export const shinShare=.0465, footShare=.0145;
-const thighShare=.10;
-const upperShare=1-2*(thighShare+shinShare+footShare);
+export const thighShare=.10;
+export const upperShare=1-2*(thighShare+shinShare+footShare);
 const rad=Math.PI/180;
 const reach=flex=>Math.sqrt(thigh**2+shin**2+2*thigh*shin*Math.cos(flex*rad));
 const shortest=reach(150), longest=reach(5);

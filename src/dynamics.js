@@ -7,11 +7,11 @@ const fields = ['x','y','z','qx','qy','qz','qw','vx','vy','vz','lx','ly','lz',
   'leftForceX','leftForceZ','rightForceX','rightForceZ',
   'riderX','riderY','riderZ','riderVx','riderVy','riderVz','riderLx','riderLy','riderLz',
   'tailLean','tailRate','noseLean','noseRate','tailLoad','noseLoad','maxLean','groundX','groundY','groundZ',
-  'leftTwist','rightTwist','leftWork','rightWork'];
+  'leftTwist','rightTwist'];
 
 const loads = fields.indexOf('left');
 const shear = fields.indexOf('leftForceX');
-// Views expire on the next run. Units: m, s, kg, N, J; timeline in milliseconds.
+// Views expire on the next run. Units: m, s, kg, N; timeline in milliseconds.
 export async function dynamics(bytes) {
   const { instance } = await WebAssembly.instantiate(bytes,{math:Math});
   const wasm = instance.exports;

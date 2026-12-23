@@ -38,16 +38,9 @@ static Q advance(Q q,V w,double t) {
     double s=q.w-t*dot(w,v)/2, n=1/sqrt(dot(r,r)+s*s);
     return (Q){r.x*n,r.y*n,r.z*n,s*n};
 }
-typedef struct { V linear,angular; } ShoeImpulse;
-static void accumulate(ShoeImpulse *shoe,V j,V moment) {
-    shoe->linear=add(shoe->linear,j);
-    shoe->angular=add(shoe->angular,moment);
-}
-static void impulse(Body *b,V r,V j,ShoeImpulse *shoe) {
-    V moment=cross(r,j);
+static void impulse(Body *b,V r,V j) {
     b->v=add(b->v,mul(j,1/mass));
-    b->L=add(b->L,moment);
-    if (shoe) accumulate(shoe,j,moment);
+    b->L=add(b->L,cross(r,j));
 }
 
 typedef struct { V center; double radius; } Probe;
@@ -109,7 +102,6 @@ typedef struct {
 // Whole-body state, independent of how the rider distributes mass between
 // limbs. L is about the rider's moving COM, expressed in world axes.
 typedef struct { V p,v,L; } Rider;
-typedef struct { double foot[2]; } Work;
 typedef struct {
     V position; Q q; V velocity, momentum;
     double left,right,gap,contact,normalImpulse;
@@ -121,13 +113,10 @@ typedef struct {
     Rider rider;
     Trucks trucks;
     double leftTwist,rightTwist; // shoe moments about grip normal, N m
-    Work work; // signed joules up to the pose time, before this step's kick
 } Frame;
 static Pulse pulses[16];
 static Initial initial;
 static Frame frames[3201];
-// Resume starts one half-step past the displayed time, after its kick.
-static Work afterKick[3201];
 static double curves[2][3200];
 EXPORT(curve) double *curve(int foot) { return curves[foot]; }
 EXPORT(inputs) Pulse *inputs(void) { return pulses; }
@@ -155,7 +144,7 @@ static void gripShoe(Body *b,Axes a,Grip *rider,Shoe *shoe) {
     double norm=sqrt(jx*jx+jz*jz);
     if (norm>limit) { jx*=limit/norm; jz*=limit/norm; }
     V change={jx-x->value,0,jz-z->value};
-    impulse(b,shoe->point,change,0); // count only the converged traction below
+    impulse(b,shoe->point,change);
     rider->vx-=change.x/initial.riderMass;
     rider->vz-=change.z/initial.riderMass;
     x->value=jx;
@@ -357,13 +346,11 @@ EXPORT(simulate) double simulate(int count,int end,int resume) {
     Rider rider={add(initial.p,initial.riderOffset),initial.v,{0}};
     Grip grip={.vx=initial.v.x,.vz=initial.v.z};
     Trucks trucks={0};
-    Work work={0};
     double strike=-1;
     double forward=1,sideways=0;
     double tailHalf=0,noseHalf=0;
     if (resume) {
         Frame f=frames[resume];
-        work=afterKick[resume];
         Axes a=axes(f.q);
         b=(Body){sub(f.position,mul(a.y,deck)),f.velocity,f.momentum,f.q};
         drift(&b,a);
@@ -378,12 +365,9 @@ EXPORT(simulate) double simulate(int count,int end,int resume) {
         Axes a=axes(b.q);
         V position=add(b.p,mul(a.y,deck));
         double left=0,right=0;
-        V pressure={0},footPressure[2]={0},push[2]={0};
+        V pressure={0},push[2]={0};
         double twist[2]={0};
         Shoe shoes[2]={0};
-        ShoeImpulse kicks[2]={0};
-        int active=0;
-        V v0=b.v,u0=rider.v,L0=b.L;
         b.v.y-=initial.gravity*dt;
         V airForce={0},airTorque={0};
         air(&b,a,&airForce,&airTorque);
@@ -400,7 +384,6 @@ EXPORT(simulate) double simulate(int count,int end,int resume) {
             if (p.onStrike && strike<0) continue;
             double elapsed=ms+.25-p.start-(p.onStrike ? strike : 0);
             if (elapsed<0 || elapsed>=p.duration) continue;
-            active=1;
             int side=p.foot==0 ? 0 : 1;
             double factor=p.shape==2 ? curves[side][(int)(elapsed*2)] :
                           p.shape==1 ? 1 : sin(pi*elapsed/p.duration);
@@ -425,7 +408,7 @@ EXPORT(simulate) double simulate(int count,int end,int resume) {
             push[side]=add(push[side],force);
             if (resume) continue;
             V j=mul(force,dt);
-            impulse(&b,r,j,&kicks[side]);
+            impulse(&b,r,j);
             if (initial.riderMass>0) react(&rider,add(b.p,r),j);
             // A planted forefoot can oppose spin without a net sideways
             // push. Limit the couple by normal load and never reverse spin.
@@ -434,13 +417,10 @@ EXPORT(simulate) double simulate(int count,int end,int resume) {
                 double spin=clamp(-dot(b.L,a.y),-limit,limit);
                 V couple=mul(a.y,spin);
                 b.L=add(b.L,couple);
-                kicks[side].angular=add(kicks[side].angular,couple);
                 if (initial.riderMass>0) rider.L=sub(rider.L,couple);
                 twist[side]+=spin/dt;
             }
-            V weighted=mul(r,-force.y);
-            pressure=add(pressure,weighted);
-            footPressure[side]=add(footPressure[side],weighted);
+            pressure=add(pressure,mul(r,-force.y));
             if (p.foot==0) left-=force.y; else right-=force.y;
         }
         double gap;
@@ -458,7 +438,7 @@ EXPORT(simulate) double simulate(int count,int end,int resume) {
             for (int i=0;i<2;i++) {
                 push[i].y=-shoes[i].load;
                 V j=mul(push[i],dt);
-                impulse(&b,shoes[i].point,j,&kicks[i]);
+                impulse(&b,shoes[i].point,j);
                 react(&rider,add(b.p,shoes[i].point),j);
             }
             grip.vx=rider.v.x;
@@ -468,17 +448,11 @@ EXPORT(simulate) double simulate(int count,int end,int resume) {
         if (resume) {
             for (int i=0;i<2;i++) {
                 V j={shoes[i].x.value,0,shoes[i].z.value};
-                accumulate(&kicks[i],j,cross(shoes[i].point,j));
                 react(&rider,add(b.p,shoes[i].point),j);
             }
         } else if (grip.limit>0) {
             V j={grip.impulse,0,grip.side};
             react(&rider,add(b.p,grip.point),j);
-            // Split traction by pressure, retaining each loaded point's
-            // moment even when several pulses act on the same shoe.
-            V perLoad=mul(j,1/(left+right));
-            for (int i=0;i<2;i++)
-                accumulate(&kicks[i],mul(perLoad,shoes[i].load),cross(footPressure[i],perLoad));
         }
         if (strike<0 && index>=4 && gap<=.00001 && normal>0) strike=ms;
         for (int i=0;i<2;i++) {
@@ -509,21 +483,9 @@ EXPORT(simulate) double simulate(int count,int end,int resume) {
             V offset=mul(a.y,deck);
             frames[step/2]=(Frame){position,b.q,b.v,b.L,left,right,gap,index,normal,airForce,airTorque,
                 sub(shoes[0].point,offset),sub(shoes[1].point,offset),
-                push[0].x,push[0].z,push[1].x,push[1].z,rider,trucks,twist[0],twist[1],work};
+                push[0].x,push[0].z,push[1].x,push[1].z,rider,trucks,twist[0],twist[1]};
             trucks.maxLean=0;
         }
-        if (active) {
-            // J·(v + ω×r − u) + couple·ω, using common midpoint velocities
-            // for all simultaneous contacts. The pressure point can slide;
-            // its travel is not velocity of the board material under it.
-            V v=add(v0,b.v);
-            if (initial.riderMass>0) v=sub(v,add(u0,rider.v));
-            v=mul(v,.5);
-            V w=invI(a,mul(add(L0,b.L),.5));
-            for (int i=0;i<2;i++)
-                work.foot[i]+=dot(kicks[i].linear,v)+dot(kicks[i].angular,w);
-        }
-        if (!(step%2)) afterKick[step/2]=work;
         moveTrucks(&trucks);
         if (initial.riderMass>0) rider.p=add(rider.p,mul(rider.v,dt));
         drift(&b,a);

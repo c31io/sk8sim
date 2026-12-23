@@ -5,6 +5,7 @@ import { loadModel, preset, tricks, stances, modes, supportMargin } from '../src
 import { dynamics } from '../src/dynamics.js';
 import { inputs } from '../src/loads.js';
 import { channels, inverseDynamics } from '../src/actuation.js';
+import { activeEnergy, energyIntegrator, motionSample } from '../src/metabolism.js';
 import { axleX, boltOffset, halfWidth, innerBolt, mount, outerBolt, profile, railWidth } from '../src/geometry.js';
 import { Quaternion, Vector3 } from 'three/webgpu';
 import { footMotion } from '../src/foot-motion.js';
@@ -300,24 +301,35 @@ assert.ok(!feasible.joints.first && feasible.landing && feasible.finish>feasible
 const delayed=attempt(0,0,{...preset(0,0),ankleTorque:30});
 assert.ok(delayed.finish>=feasible.land && delayed.joints.first && !delayed.landing,'failure during absorption cannot count as a roll-away');
 
+// A loaded isometric hold has a cost. Equal and opposite movements at
+// different joints both consume energy, even with zero net joint work.
+near(activeEnergy(0,0,14,1),0);
+const hold=activeEnergy(20,0,14,.5);
+assert.ok(hold>0);
+near(activeEnergy(20,0,14,1),2*hold);
+const brake=activeEnergy(20,-5,14,.5);
+assert.ok(hold<brake && brake<activeEnergy(20,5,14,.5));
+{
+  const cost=energyIntegrator();
+  const start={motion:motionSample(),flex:1}, end={motion:motionSample(),flex:.99};
+  for (const {motion} of [start,end]) {
+    motion.extension=10;
+    motion.shoulder.moment.set(0,0,-10);
+    motion.shoulder.local.set(1,0,0);
+  }
+  const holding=cost(start,start);
+  end.motion.shoulder.local.set(Math.cos(.01),Math.sin(.01),0);
+  near(cost(start,end)-holding,.1*(1.283+.423));
+  end.motion.shoulder.local.copy(start.motion.shoulder.local);
+  end.motion.shoulder.rotation.setFromAxisAngle(new Vector3(0,0,1),1);
+  near(cost(start,end)-holding,.1*1.283); // shoulder moving with torso
+}
+
 // No trick presets in these tests. Independently check F=ma, r×J, conservation,
 // aerodynamics and contact response using isolated initial-value problems.
 const free = {position:[0,2,0],velocity:[3,0,0],duration:250,density:0};
-// Same impulse over different times. With no gravity, wind or ground,
-// shoe work is the kinetic energy gained by the two translating masses.
-for (const width of [10,80]) {
-  const pulses=[{foot:1,point:[0,0,0],force:[0,-4000/width,0],start:0,width,flat:true}];
-  const run=solve({...free,riderMass:40,gravity:0,velocity:[3,1,0],pulses});
-  near(run.at(0).rightWork,0);
-  near(run.at(width).rightWork,8*(1/2.25+1/40));
-  near(run.at(width).leftWork,0);
-  const stopped=run.at(250).rightWork;
-  run.integrate(pulses,250,width/2);
-  near(run.at(250).rightWork,stopped);
-}
 const fall = solve(free);
 near(fall.at(250).x,.75);
-near(fall.at(250).rightWork,0);
 near(fall.at(250).vy-fall.at(0).vy,-9.81*.25);
 near(fall.at(250).y,2.018-9.81*.25**2/2,.001);
 const tumbling = solve({...free,momentum:[.1,.3,-.25]});
@@ -330,7 +342,6 @@ for (const sign of [-1,1]) {
   const pulse={point:[sign*.2,0,0],force:[0,-450,0],start:0,width:.5,flat:true};
   const f=solve({...free,gravity:0,pulses:[pulse]}).at(200);
   near(f.vy,-.1); near(f.lz,-sign*.045); near(f.lx,0);
-  near(f.leftWork,.5*(2.25*f.vy**2+f.lz**2/.115));
 }
 // Rotate the application point with the deck, not the world-space push.
 const half=Math.SQRT1_2;
@@ -367,7 +378,6 @@ for (const spin of [-.1,.1,.0001]) {
   const run=solve({...free,gravity:0,momentum:[0,spin,0],riderMass:65,riderOffset:[0,.75,0],
     pulses:[{point:[0,.024,0],force:[0,-200,0],start:0,width:.5,flat:true,brakeRadius:.02}]});
   const f=run.at(0);
-  near(run.at(1).leftWork,.005*(1/2.25+1/65)+(f.ly**2-spin**2)/.248);
   near(f.ly,Math.sign(spin)*Math.max(0,Math.abs(spin)-.0016));
   near(f.leftTwist*.0005,f.ly-spin);
   near(f.riderLy+f.ly,spin);
@@ -1030,8 +1040,13 @@ for (const [trick,name] of tricks.entries()) for (const [stance,rider] of stance
   const absorb=landing.rolling-m.land;
   assert.ok(absorb*(-f.riderVy)/2000<=f.riderY-f.y-.54 && bottom.riderY-bottom.y>.535,
     `${id}: absorb the drop without bottoming out in a deep tuck`);
-  assert.ok(f.leftWork+f.rightWork>0 && bottom.leftWork+bottom.rightWork<f.leftWork+f.rightWork &&
-    exit.leftWork+exit.rightWork>bottom.leftWork+bottom.rightWork,`${id}: launch, absorb, then do work to stand`);
+  for (const i of [0,1]) {
+    const spent=t=>m.joints.energy(t,i);
+    near(spent(0),0);
+    assert.ok(spent(m.land)>0 && spent(landing.rolling)>spent(m.land) && spent(m.finish)>spent(landing.rolling),
+      `${id}: jumping, absorbing the impact and standing up each cost energy`);
+    if (!trick) assert.ok(spent(m.land)>spent(m.release),`${id}: tucking without board contact costs energy`);
+  }
   const peak=m.at(m.land+Math.floor(absorb/2)), late=m.at(landing.rolling-10);
   assert.ok(peak.left+peak.right>late.left+late.right && late.left+late.right>weight,`${id}: brake then unload`);
   const halfSinePeak=weight-40*f.riderVy*Math.PI*500/absorb;
@@ -1072,6 +1087,8 @@ for (const [trick,name] of tricks.entries()) for (const [stance,rider] of stance
     }
     for (let i=0;i<2;i++) {
       m.joints.read(t,i,joint);
+      const spent=m.joints.energy(t,i);
+      assert.ok(Number.isFinite(spent) && (!t || spent>=m.joints.energy(t-1,i)),`${id}: metabolic cost at ${t} ms`);
       peakTorque=Math.max(peakTorque,joint.ankleTorque);
     }
     if (t<m.snap+m.popWidth) {

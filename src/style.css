@@ -107,7 +107,7 @@ canvas:active { cursor:grabbing; }
 #pushes>g+g { color:#ef6b23; }
 #pushes .axial path { stroke-width:2.5; stroke-linecap:round; }
 #pushes .axial circle:last-child { fill:white; stroke:none; }
-#pushes .work rect { fill:white; stroke:currentColor; stroke-width:1.5; }
+#pushes .load rect { fill:white; stroke:currentColor; stroke-width:1.5; }
 #pushes text { fill:#202138; stroke:none; font-size:12px; font-weight:680; font-variant-numeric:tabular-nums; text-anchor:middle; }
 .title { position:absolute; top:28px; left:30px; right:356px; pointer-events:none; }
 h1 { font-size:clamp(30px,2.5vw,38px); line-height:1.15; letter-spacing:-1.5px; font-weight:720; }
@@ -177,6 +177,8 @@ small { margin-left:auto; font-size:11px; font-weight:550; letter-spacing:0; col
 #work-table .part { color:var(--muted); font-size:11px; }
 #work-table .part th { padding-left:12px; }
 #work-table .part:has(+ tr:not(.part)) { border-bottom:1px solid var(--line); }
+#work-table tfoot { border-top:1px solid var(--line); color:var(--accent); }
+#energy h3 small { float:right; font-variant-numeric:tabular-nums; }
 .estimate { margin-top:5px; font-size:12px; }
 .foot-label { gap:9px; }
 .foot-label b { display:grid; place-items:center; background:var(--color); color:white; width:19px; height:19px; font-size:11px; font-weight:700; border-radius:50%; }

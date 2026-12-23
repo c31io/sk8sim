@@ -19,7 +19,7 @@
       <section class="player panel" aria-label="Board simulation">
         <div class="stage">
           <canvas aria-label="3D skateboard. Drag to orbit."></canvas>
-          <svg id="pushes" role="img" aria-label="Foot push directions and net work since the start in joules"></svg>
+          <svg id="pushes" role="img" aria-label="Foot push directions and downward force in newtons"></svg>
           <svg id="rider-overlay" role="img" aria-label="Skater and board centers of mass, velocity and angular momentum vectors" hidden>
             <clipPath id="trail-area"><rect y="75" width="100%" height="100%"/></clipPath>
             <polyline class="trajectory" clip-path="url(#trail-area)"/>
@@ -33,7 +33,7 @@
           <div class="title"><h1></h1><p id="description"></p></div>
           <div class="tools">
             <div id="display" class="group" role="group" aria-label="Rider view"></div>
-            <button id="vectors" title="Show or hide push directions and work since start (J)" aria-label="Foot push directions" aria-pressed="true"><i data-lucide="arrow-down-to-line"></i></button>
+            <button id="vectors" title="Show or hide push directions and downward forces (N)" aria-label="Foot push directions" aria-pressed="true"><i data-lucide="arrow-down-to-line"></i></button>
             <button id="feet" title="Show or hide foot motion" aria-label="Foot placement" aria-pressed="true"><i data-lucide="footprints"></i></button>
             <button id="expand" title="Fullscreen" aria-label="Fullscreen"><i data-lucide="maximize"></i></button>
             <div id="display-status" role="status"></div>
@@ -101,16 +101,18 @@
         <section class="analysis">
           <div class="group" id="panes" role="group" aria-label="Analysis panel"></div>
           <div id="energy">
-            <h2><i data-lucide="activity"></i>Mechanical work</h2>
-            <p>Positive adds energy. Negative absorbs it.</p>
-            <table id="work-table" aria-label="Net foot work per phase in joules">
-              <thead><tr><th>Phase</th><th>Left</th><th>Right</th><th>Total</th></tr></thead>
-              <tbody></tbody>
-            </table>
+            <h2><i data-lucide="activity"></i>Foot force</h2>
             <div id="chart"></div>
-            <div class="legend">Work since start (J) <span>Elapsed time (ms)</span></div>
+            <div class="legend">Downward push (N) <span>Elapsed time (ms)</span></div>
             <div id="curve-key"></div>
             <div class="scale-key"><span id="handoff"></span><span id="compressed">Compressed time</span></div>
+            <h3>Skater energy <small id="spent"></small></h3>
+            <p>Estimated metabolic cost of moving, holding and braking with the legs and shoulders.</p>
+            <table id="work-table" aria-label="Estimated skater energy by phase in joules">
+              <thead><tr><th>Phase</th><th>Left</th><th>Right</th><th>Total</th></tr></thead>
+              <tbody></tbody>
+              <tfoot></tfoot>
+            </table>
             <h3 id="position-label"></h3>
             <div id="estimates"></div>
           </div>
@@ -131,7 +133,7 @@
             <h3>Joint limits · per leg</h3>
             <div id="capacity-controls"></div>
             <h3>Push inputs</h3>
-            <p>Left drive share splits the shared push. Other percentages scale the preset inputs, not work.</p>
+            <p>Left drive share splits the shared push. Other percentages scale the preset inputs, not energy.</p>
             <div id="push-inputs"></div>
             <p>Approach lean shifts both pressure points toward the toes (+) or heels (−).</p>
             <label class="check"><input type="checkbox" id="air" checked> Air · 1.225 kg/m³</label>
@@ -172,11 +174,12 @@
     <p>On flips, the toe or heel pushes forward and down off the pocket. The popping foot meets the rising rail when the remaining roll matches the estimated braking distance at the current rotation speed. The guide foot can join when that rail comes within 6 mm of level after the first push. Change the flick or Catch scale to see how the timing changes.</p>
     <p>The shoes aim for the catch instead of following the spinning deck. The model allows up to 20° of sole tilt from horizontal at interception and budgets 10 radians per second for flattening the shoe afterward. These are motion assumptions, not measured ankle limits. The pressure can move under a planted foot without the whole shoe sliding.</p>
     <p>Stance sets the rider’s natural front foot: left for Regular, right for Goofy. Either stance can ride all four modes. Normal rolls nose-first and pops the tail. Switch rolls tail-first and pops the nose. Fakie rolls tail-first and pops the tail. Nollie rolls nose-first and pops the nose. A hippie jump has no pop, so modes with the same rolling direction can give identical results.</p>
-    <h3>Foot energy and push directions</h3>
-    <p>Work measures energy transferred, in joules (1 J = 1 N·m). Positive work adds mechanical energy; negative work absorbs it. A foot can support weight and do no work if nothing moves along the push and the shoe applies no turning work. On landing a downward push can absorb energy as the skater sinks.</p>
-    <p>For each foot, the solver multiplies its push on the board by the velocity of the board at contact relative to the skater’s COM, counting only motion along the push. It also multiplies the shoe’s twisting torque by the board’s angular velocity along that torque. It sums both rates over time using the motion of the board material, not the speed at which pressure moves across it. This estimates work between the skater’s COM and the board, not board energy alone, total muscle work or calories. Opposite contributions can cancel.</p>
-    <p>Each row shows the change during that phase. Indented rows split takeoff into jump, transfer and pop. Strike starts the guide stroke, flick or shove. The catch or return runs through touchdown. Landing covers absorption only; Roll away includes standing back up. Stopped runs include only the time reached. The graph and arrow badges show net work since 0 ms, not just the current phase. Gray bands mark compressed time on the plots; playback and the scrubber stay linear.</p>
-    <p>Arrows show the direction of each foot’s push, not the direction of work. A cross in a circle points away from you, a dot points toward you. During the two-foot push and after landing, the display averages grip direction over up to 90 ms on each side of the current time. This smoothing does not change the work calculation. Pop, scoop and flick directions are instantaneous.</p>
+    <h3>Foot force and skater energy</h3>
+    <p>The graph and shoe labels show how hard each foot pushes down on the board in newtons. Total is the sum of the downward components. Gray bands compress time only on the plots. Playback and the scrubber stay linear.</p>
+    <p>Arrows show each push’s full direction, including sideways and forward components. A cross in a circle points away from you, a dot toward you. During the shared drive and after landing, grip direction is averaged over up to 90 ms on either side. The graph, loads and energy calculation are not smoothed this way.</p>
+    <p>Skater energy estimates active metabolic expenditure in joules, not energy delivered to the board. Each side includes the shoulder, hip, knee and ankle. Holding a crouch costs energy even at zero speed; braking costs energy rather than refunding the jump. The rider can also spend energy tucking and reaching in free flight.</p>
+    <p>The estimate combines joint moments and relative motion with maintenance and movement heat, adapted from <a href="https://pmc.ncbi.nlm.nih.gov/articles/PMC6750598/">Kim and Roberts (equations 6–8)</a>. For a consistent comparison across tricks it uses fixed <a href="https://pmc.ncbi.nlm.nih.gov/articles/PMC5260637/">sport speed scales (Tables 2–3)</a> instead of fitting each trial’s peaks. It uses the simulated limbs, not the optional costume. It excludes resting metabolism, separate spinal and head effort, co-contraction and tendon energy storage. It is not calibrated against skateboarding measurements.</p>
+    <p>The badge counts energy spent up to the cursor. Rows cover the whole run or the portion reached before a stop. Indented phases split takeoff without counting it twice. Flight includes the tuck and approach to the catch. Landing covers compression; roll-away includes standing back up.</p>
     <h3>Obstacle clearance</h3>
     <p>The deck is 8″ wide and 31.69″ long, with a 14″ wheelbase between the inner mounting holes. The trucks put the axles 17″ apart. Each deck on edge adds 20.32 cm. Ollies cross four, flips and shove-its three. For a hippie jump the board rolls under a bar 81.28 cm high. Select the clearance to inspect the closest pass.</p>
     <p>For each run the simulator compares possible fixed obstacle positions near the apex and shows the best crossing. It sweeps samples of both deck faces, wheels and shoes through the obstacle. A negative gap means the attempt clips. This is a clearance measurement, not an impact simulation; the obstacle does not apply a force.</p>

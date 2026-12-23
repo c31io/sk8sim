@@ -5,7 +5,6 @@ import { createIcons, UserRound, Info, Footprints, Maximize, Orbit, Play, Pause,
 import { loadModel, preset, tricks, stances, modes } from './model.js';
 import { leadingEdge } from './sole.js';
 import { createView } from './view.js';
-import { joules } from './pushes.js';
 import { momentumPlots } from './rider.js';
 import { channels } from './actuation.js';
 import { proofLoad, stockStiffness, steering } from './trucks.js';
@@ -88,25 +87,28 @@ function anklePeaks(model,skip) {
   if (model.finish>model.land) phase('Landing',model.land+1,model.finish);
 }
 
-function drawWork(model) {
+const joules=n=>`${n.toFixed(1)} J`;
+const newtons=n=>`${Math.round(n)} N`;
+
+function drawEffort(model) {
   const {snap,overlap,land,finish}=model;
   const strike=Math.round(model.strike);
   const takeoff=Math.min(land,!model.end ? model.release : strike>=0 ? strike : snap+model.popWidth);
   // A joint stop can cut absorption short. Only use the plan to locate
-  // the phase boundary; read work from the accepted trajectory.
+  // the phase boundary; never include expenditure past the stop.
   const landing=model.landing ?? model.requested?.landing;
   const rolling=finish>land ? Math.min(finish,landing.rolling) : land;
   const stroke=model.trick===1 ? 'Guide' : model.trick>=4 ? 'Shove' : 'Flick';
   const recovery=model.trick===1 ? 'Return' : 'Catch';
   const caught=model.catchTime===null ? land : Math.min(land,Math.round(model.catchTime));
-  const sample={};
+  const sample={}, {energy}=model.joints;
   let rows='';
+  function cells(start,end) {
+    const a=energy(end,0)-energy(start,0), b=energy(end,1)-energy(start,1);
+    return `<td>${joules(a)}</td><td>${joules(b)}</td><td>${joules(a+b)}</td>`;
+  }
   function phase(name,start,end,part=false) {
-    const {leftWork,rightWork}=model.at(start,sample);
-    model.at(end,sample);
-    const a=sample.leftWork-leftWork, b=sample.rightWork-rightWork;
-    rows+=`<tr title="${start}–${end} ms"${part?' class="part"':''}><th scope="row">${name}</th>
-      <td>${joules(a)}</td><td>${joules(b)}</td><td>${joules(a+b)}</td></tr>`;
+    rows+=`<tr title="${start}–${end} ms"${part?' class="part"':''}><th scope="row">${name}</th>${cells(start,end)}</tr>`;
   }
   phase('Takeoff',0,takeoff);
   const transfer=model.end ? Math.max(0,Math.min(overlap,takeoff-snap)) : 0;
@@ -115,23 +117,32 @@ function drawWork(model) {
     phase('Transfer',snap,snap+transfer,true);
     if (takeoff>snap+transfer) phase('Pop',snap+transfer,takeoff,true);
   }
-  if (strike>=0 && strike<caught) phase(stroke,strike,caught);
+  let airborne=takeoff;
+  if (strike>=0 && strike<caught) {
+    for (const p of model.pulses) if (p.strike) {
+      airborne=Math.max(airborne,Math.min(caught,Math.round(model.strike+p.start+p.width)));
+    }
+    if (airborne>takeoff) phase(stroke,takeoff,airborne);
+  }
+  if (caught>airborne) phase('Flight',airborne,caught);
   if (caught<land) phase(recovery,caught,land);
   if (rolling>land) phase('Landing',land,rolling);
   if (finish>rolling) phase('Roll away',rolling,finish);
   $('#work-table tbody').innerHTML=rows;
+  $('#work-table tfoot').innerHTML=`<tr><th scope="row">Run total</th>${cells(0,finish)}</tr>`;
+  const spent=$('#spent');
   $('#handoff').hidden=!transfer;
   if (transfer) $('#handoff').textContent=`${transfer} ms transfer`;
   const labels=['Left','Right','Total'];
   $('#curve-key').innerHTML=labels.map((label,i)=>`<span style="color:${colors[i]}">${label}<b></b></span>`).join('');
   const [left,right,total]=$('#curve-key').querySelectorAll('b');
-  // Preserve every change in either shoe's work. A run of identical
+  // Preserve every change in either shoe's load. A run of identical
   // samples needs just its endpoints, including at the end of roll-away.
   const values=new Float64Array((finish+1)*3);
   let low=0, high=0, count=0, flat=false;
   for (let t=0;t<=finish;t++) {
     model.at(t,sample);
-    const a=sample.leftWork, b=sample.rightWork;
+    const a=sample.left, b=sample.right;
     const same=count>0 && a===values[count-2] && b===values[count-1];
     if (flat && same) count-=3;
     values[count++]=t;
@@ -218,14 +229,15 @@ function drawWork(model) {
   paths.forEach((path,i)=>{
     svg+=`<path d="${path}" fill="none" stroke="${colors[i]}" stroke-width="${i===2?1.7:2.2}" stroke-linejoin="round" stroke-dasharray="${i===1?'5 3':'none'}"/>`;
   });
-  if (!finish) svg+=`<circle cx="${x(0)}" cy="${y(0)}" r="3" fill="${colors[2]}"/>`;
-  $('#chart').innerHTML = `<svg role="img" aria-label="Cumulative foot work in joules over elapsed milliseconds" viewBox="0 -13 340 149">${svg}<path id="cursor" d="M0 5V111" stroke="#55546a" stroke-dasharray="3 2"/></svg>`;
+  if (!finish) svg+=`<circle cx="${x(0)}" cy="${y(values[1]+values[2])}" r="3" fill="${colors[2]}"/>`;
+  $('#chart').innerHTML = `<svg role="img" aria-label="Downward foot force in newtons over elapsed milliseconds" viewBox="0 -13 340 149">${svg}<path id="cursor" d="M0 5V111" stroke="#55546a" stroke-dasharray="3 2"/></svg>`;
   const cursor = $('#cursor');
   return {x,bands,ticks,seek(t,f) {
     cursor.setAttribute('transform',`translate(${x(t)},0)`);
-    left.textContent=joules(f.leftWork);
-    right.textContent=joules(f.rightWork);
-    total.textContent=joules(f.leftWork+f.rightWork);
+    left.textContent=newtons(f.left);
+    right.textContent=newtons(f.right);
+    total.textContent=newtons(f.left+f.right);
+    spent.textContent=`${joules(energy(t,0)+energy(t,1))} so far`;
   }};
 }
 
@@ -297,9 +309,8 @@ function breakdown(m, seek) {
         }
       } else {
         const action=m.trick===2 ? 'flicks off the toe' : m.trick===3 ? 'flicks off the heel' : 'slides up the kick on its outside edge';
-        const key=guide.side+'Work';
-        const work=m.at(Math.min(m.land,m.strike+pulse.width))[key]-m.at(m.strike)[key];
-        phases.push([Math.round(m.strike),'Strike',`The ${guide.side} foot ${action} · ${joules(work)} during the stroke.`,Math.round(m.strike+pulse.width/2)]);
+        const peak=Math.round(m.strike+pulse.width/2);
+        phases.push([Math.round(m.strike),'Strike',`The ${guide.side} foot ${action} · ${newtons(m.at(peak)[guide.side])} down at mid-stroke.`,peak]);
       }
       if (m.catchTime!==null) {
         const t=Math.round(m.catchTime);
@@ -369,7 +380,7 @@ function breakdown(m, seek) {
   });
   $('#marks').innerHTML = phases.filter(([t])=>t>0 && t<m.finish).map(([t]) => `<b style="left:${100*t/m.finish}%"></b>`).join('');
   const last = m.at(m.land);
-  $('#run-info').textContent = `${tricks[m.trick]} · ${stances[m.stance]} · ${modes[m.mode]} · Smooth. ${m.direction === 1 ? 'Nose' : 'Tail'} first, ${Math.abs(last.x).toFixed(2)} m along track, ${Math.hypot(last.vx,last.vz).toFixed(2)} m/s horizontal speed at ${m.land} ms. Net foot work through ${m.land} ms: ${joules(last.leftWork+last.rightWork)}.`;
+  $('#run-info').textContent = `${tricks[m.trick]} · ${stances[m.stance]} · ${modes[m.mode]} · Smooth. ${m.direction === 1 ? 'Nose' : 'Tail'} first, ${Math.abs(last.x).toFixed(2)} m along track, ${Math.hypot(last.vx,last.vz).toFixed(2)} m/s horizontal speed at ${m.land} ms. Estimated skater effort through ${m.land} ms: ${joules(m.joints.energy(m.land,0)+m.joints.energy(m.land,1))}.`;
   let previous=-1;
   return (ms,f) => {
     trucks(f);
@@ -607,7 +618,7 @@ async function init() {
     $('#duration').textContent = (model.finish/1000).toFixed(2);
     slider.max = model.finish;
     view.setup(model);
-    curve = drawWork(model);
+    curve = drawEffort(model);
     momenta=null;
     if (!panel.hidden) prepareRider();
     phase = breakdown(model,skip);
