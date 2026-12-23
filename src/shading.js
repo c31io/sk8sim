@@ -6,8 +6,8 @@ import { attribute, bitangentView, cameraViewMatrix, lightTargetDirection, mater
 // Visual reference: https://studio.warfarin.wiki/char?id=chr_0036_jsspsi
 // D is sRGB. The auxiliary PMX maps are data, including the response
 // curves (RD), highlight tables (RS) and packed surface channels (P).
-function detail(map,strength) {
-  const normal=normalMap(texture(map),vec2(strength,-strength));
+function detail(sample,strength) {
+  const normal=normalMap(sample,vec2(strength,-strength));
   normal.unpackNormalMode=NormalRGPacking;
   return normal;
 }
@@ -57,7 +57,7 @@ export function studioShading(load,head,safetyPants,key) {
 
   async function body() {
     const [n,rd]=await Promise.all([actor('body_01_N'),common('body_01_RD')]);
-    const incidence=detail(n,.65).dot(light);
+    const incidence=detail(texture(n),.65).dot(light);
     const lit=incidence.mul(.55).add(.48).saturate().mul(visibility);
     const diffuse=ramp(rd,lit.mul(.44).add(.41));
     const skin=base.mul(vec3(1.61,1.63,1.68)).mul(diffuse.mul(.65).add(.35));
@@ -65,20 +65,29 @@ export function studioShading(load,head,safetyPants,key) {
   }
 
   async function hair() {
-    const [n,p,rd,rs]=await Promise.all([actor('hair_01_HN'),actor('hair_01_P'),
-      common('hair_03_RD'),actor('hair_01_RS')]);
-    const normal=detail(n,.8), mask=texture(p);
-    const lit=normal.dot(light).mul(.48).add(.52).saturate().mul(visibility);
-    const diffuse=ramp(rd,lit.mul(.56).add(.45)).mul(.92).add(.18);
-    // Only the long locks darken towards their ends. The specular band
-    // runs across the strands and turns with the deformed UV frame.
-    const ends=mask.r.mul(smoothstep(.7,1.45,positionGeometry.y).oneMinus());
-    const tint=mix(vec3(1.48,1.36,1.26),vec3(.53,.86,.91),ends);
-    const along=bitangentView.dot(halfway).add(mask.a.sub(.5).mul(.32));
-    const sheen=texture(rs,vec2(normal.dot(halfway).saturate(),along.abs().oneMinus())).rgb;
-    const gleam=sheen.dot(vec3(.16,.22,.08)).mul(mask.g.mul(.7).add(.3)).mul(lit);
-    return base.mul(tint).mul(diffuse).mul(mask.b.mul(.48).add(.52))
-      .add(vec3(1,.98,.82).mul(gleam));
+    const [n,p,st,rd,rs,line]=await Promise.all([actor('hair_01_HN'),actor('hair_01_P'),
+      actor('hair_01_ST'),common('hair_03_RD'),actor('hair_01_RS'),common('hairline_03_M')]);
+    // HN stores two tangent-space normals. BA rounds each lock; RG is
+    // the finer fibre relief. Don't let the glint flatten the entire cap.
+    const hn=texture(n), mask=texture(p);
+    const lock=detail(vec4(hn.ba,0,1),.82);
+    const fibre=detail(hn,.9);
+    const incidence=lock.dot(light).mul(.7).add(fibre.dot(light).mul(.3));
+    const lit=incidence.mul(.58).add(.44).saturate().mul(visibility.mul(.76).add(.24));
+    const diffuse=ramp(rd,lit.mul(.57).add(.43)).mul(.92).add(.13);
+    const tint=mix(vec3(1.32,1.39,1.16),vec3(.49,.81,.83),mask.r);
+    const groove=mask.b.mul(mask.b).mul(.68).add(.32);
+    const albedo=base.mul(tint).mul(diffuse).mul(groove);
+    // The shine mask follows the parting, the buns and each trailing
+    // lock. Shift its lobe along the strand rather than across the head.
+    const along=bitangentView.dot(halfway).add(mask.a.sub(.5).mul(.24));
+    const sheen=texture(rs,vec2(fibre.dot(halfway).saturate(),along.abs().oneMinus())).rgb;
+    const strands=texture(line).r;
+    const band=mask.g.mul(texture(st).r.mul(.56).add(.44)).mul(lit);
+    const glint=sheen.dot(vec3(.12,.13,.035)).mul(band);
+    const shine=base.mul(vec3(1,.97,.76)).mul(glint.add(strands.mul(band).mul(.18)));
+    const color=albedo.add(shine).add(rim.mul(vec3(.10,.14,.14)).mul(mask.b));
+    return vec4(color,1);
   }
 
   async function cloth(name) {
@@ -86,7 +95,7 @@ export function studioShading(load,head,safetyPants,key) {
     const id=tail ? 'cloth_04' : ribbon ? 'cloth_02' : 'cloth_01';
     const [n,p,e,rd,rs]=await Promise.all([actor(id+'_N'),actor(id+'_P'),tail ? null : actor(id+'_E'),
       common('cloth_04_RD'),common('cloth_04_RS')]);
-    const normal=detail(n,.83), surface=texture(p);
+    const normal=detail(texture(n),.83), surface=texture(p);
     const metal=surface.r, occlusion=surface.b.mul(.46).add(.54);
     const lit=normal.dot(light).mul(.48).add(.52).saturate().mul(visibility);
     const diffuse=ramp(rd,lit.mul(.76).add(.23));
@@ -104,10 +113,10 @@ export function studioShading(load,head,safetyPants,key) {
     let color;
     if (name==='面') color=await face();
     else if (name==='肌') color=await body();
-    else if (name==='发') color=await hair();
+    else if (name==='发') return hair();
     else if (name.startsWith('Cloth') || name==='尾鬃') color=await cloth(name);
     else return vec4(base.mul(name.startsWith('目') ? 1.75 : 1.15),1);
-    const highlight=vec3(.9,.98,1).mul(rim).mul(skin ? .08 : name==='发' ? .33 : .19);
+    const highlight=vec3(.9,.98,1).mul(rim).mul(skin ? .08 : .19);
     return vec4(color.add(highlight),1);
   };
 }

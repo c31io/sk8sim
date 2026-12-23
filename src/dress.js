@@ -1,4 +1,4 @@
-import { BufferAttribute, DynamicDrawUsage, Quaternion, Vector3 } from 'three/webgpu';
+import { Quaternion, Vector3 } from 'three/webgpu';
 
 const point=()=>new Vector3();
 const up=new Vector3(0,1,0);
@@ -9,10 +9,8 @@ const saturate=x=>Math.min(1,Math.max(0,x));
 // the PMX geometry: split normals, UVs, skin weights and indices stay intact.
 function fabric(mesh) {
   const {geometry,skeleton}=mesh;
-  const {position,skinIndex,skinWeight}=geometry.attributes;
+  const {position,skinIndex,skinWeight,drape:offset}=geometry.attributes;
   const skirt=skeleton.bones.map(b=>b.name.startsWith('裙子_'));
-  const offset=new BufferAttribute(new Float32Array(position.count*3),3).setUsage(DynamicDrawUsage);
-  geometry.setAttribute('drape',offset);
   const sewn=new Map(), samples=new Map(), particles=[], edges=[];
   let first=position.count,last=0;
   for (let i=0;i<position.count;i++) {

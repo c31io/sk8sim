@@ -1,6 +1,7 @@
 import * as T from 'three/webgpu';
-import { attribute, cameraProjectionMatrix, modelViewMatrix, modelViewProjection, normalLocal,
-  positionLocal, screenDPR, screenSize, vec4 } from 'three/tsl';
+import { attribute, cameraProjectionMatrix, lightTargetDirection, mix, modelViewMatrix,
+  modelViewProjection, normalLocal, normalViewGeometry, positionLocal, screenDPR, screenSize,
+  smoothstep, texture, vec3, vec4 } from 'three/tsl';
 import { MMDParser } from '@noname0310/mmd-parser';
 import { height } from './anthropometry.js';
 import { studioShading } from './shading.js';
@@ -31,15 +32,24 @@ async function materials({materials,textures},{mesh,bones},safetyPants,key) {
     // The neutral expression has a hidden decal. The hair shadow is
     // untextured black (its normal-map entry isn't a diffuse texture).
     const shaded=r+g+b>0 && opacity>0 && m.textureIndex>=0;
+    // The PMX preview texture flattens the fringe over the eyebrows.
+    // The original has the same RGB, with coverage in the alpha channel.
+    const hair=m.name==='发';
     const [map,colorNode]=shaded ? await Promise.all([
-      load(textures[m.textureIndex],true),shade(m.name)
+      load(hair ? 'other tex/T_actor_jsspsi_hair_01_D.png' : textures[m.textureIndex],true),shade(m.name)
     ]) : [null,null];
-    // The visible PMX diffuse maps have no cutouts. Keep the color
-    // shader out of the depth-only pass that supplies its own shadows.
+    // Alpha-to-coverage keeps the overlapping locks depth-sorted without
+    // sending the lit color shader through its own shadow pass.
     const material=new T.MeshBasicNodeMaterial({name:m.name,map,color:new T.Color(r,g,b),
       side:m.flag&1 ? T.DoubleSide : T.FrontSide,visible:opacity>0,
       opacity,transparent:opacity<1,depthWrite:opacity===1});
     material.colorNode=colorNode;
+    if (hair) {
+      // Let a hint of the brow show through the fringe, not the full
+      // cheek through a transparent lock. Ink must use the same coverage.
+      material.alphaToCoverage=true;
+      material.opacityNode=mix(.75,1,smoothstep(.16,.72,texture(map).a));
+    }
     // The correction is in posed mesh space, after PMX skinning.
     if (m.name==='Cloth1' || m.name==='Cloth1Alpha') {
       material.positionNode=positionLocal.add(attribute('drape','vec3'));
@@ -76,28 +86,65 @@ export function skin({vertices,faces,bones}) {
   geometry.setAttribute('skinIndex',new T.BufferAttribute(indices,4));
   geometry.setAttribute('skinWeight',new T.BufferAttribute(weights,4));
   geometry.setAttribute('shorts',new T.BufferAttribute(shorts,1));
+  geometry.setAttribute('drape',new T.BufferAttribute(new Float32Array(n*3),3).setUsage(T.DynamicDrawUsage));
   geometry.scale(unit,unit,unit);
   return geometry;
 }
 
-// An inverted hull draws ink outside the silhouette, including where a
-// limb overlaps the torso. The PMX edge flag omits eye and mouth detail.
-function outline(mesh,materials) {
+// Each lock is split into UV islands with different normals on its front
+// and back. Extruding those separately opens cracks down the length of the
+// lock. Join directions at coincident vertices only for the ink shell.
+function inkGeometry(source,hair) {
+  const geometry=new T.BufferGeometry();
+  geometry.setIndex(source.index);
+  geometry.groups=source.groups;
+  const {position,normal}=source.attributes;
+  const joined=normal.clone();
+  geometry.attributes={...source.attributes,normal:joined};
+  const seams=new Map(), vertices=new Map();
+  const p=new T.Vector3();
+  for (let j=hair.start;j<hair.start+hair.count;j++) {
+    const i=source.index.getX(j);
+    if (vertices.has(i)) continue;
+    p.fromBufferAttribute(position,i).multiplyScalar(1e5).round();
+    const key=`${p.x},${p.y},${p.z}`;
+    let axis=seams.get(key);
+    if (!axis) seams.set(key,axis=new T.Vector3());
+    axis.add(p.fromBufferAttribute(normal,i));
+    vertices.set(i,axis);
+  }
+  for (const [i,axis] of vertices) {
+    if (axis.lengthSq()>.0001) joined.setXYZ(i,axis.x,axis.y,axis.z);
+  }
+  return geometry;
+}
+
+function outline(mesh,materials,key) {
   const normal=modelViewMatrix.mul(vec4(normalLocal,0)).xyz.normalize();
   const pixel=screenDPR.mul(2).div(screenSize);
-  // Recess the shell slightly so the backs of thin, double-sided panels
-  // don't paint over their own surface. This camera is orthographic.
-  const recess=cameraProjectionMatrix.mul(vec4(0,0,-.004,0)).z;
+  const light=lightTargetDirection(key);
   const ink=materials.map((m,i)=>{
     if (!(m.flag&16) || m.diffuse[3]!==1) return;
     const color=new T.Color().fromArray(m.edgeColor).convertSRGBToLinear();
     const material=new T.MeshBasicNodeMaterial({color,side:T.BackSide});
     material.positionNode=mesh.material[i].positionNode;
-    const offset=normal.xy.mul(pixel).mul(2*m.edgeSize);
+    // The separation between the fringe and the next lock is often
+    // sub-millimetre. A cloth-sized depth bias erases the inner lines.
+    const hair=m.name==='发';
+    const recess=cameraProjectionMatrix.mul(vec4(0,0,hair ? -.00016 : -.004,0)).z;
+    const offset=normal.xy.mul(pixel).mul((hair ? 1.05 : 1.6)*m.edgeSize);
+    if (hair) {
+      const tint=texture(mesh.material[i].map);
+      const lit=normalViewGeometry.dot(light).mul(.5).add(.5);
+      material.alphaToCoverage=true;
+      material.opacityNode=mesh.material[i].opacityNode;
+      material.colorNode=vec4(tint.rgb.mul(mix(vec3(.022,.038,.044),vec3(.19,.21,.16),lit)),1);
+    }
     material.vertexNode=modelViewProjection.add(vec4(offset,recess,0));
     return material;
   });
-  const hull=new T.SkinnedMesh(mesh.geometry,ink);
+  const hair=mesh.geometry.groups[materials.findIndex(m=>m.name==='发')];
+  const hull=new T.SkinnedMesh(inkGeometry(mesh.geometry,hair),ink);
   hull.bind(mesh.skeleton,mesh.bindMatrix);
   hull.frustumCulled=false;
   mesh.add(hull);
@@ -114,7 +161,7 @@ export async function loadSkin(safetyPants,key) {
   const rig=bindSkeleton(pmx,mesh);
   mesh.material=await materials(pmx,rig,safetyPants,key);
   mesh.castShadow=true;
-  outline(mesh,pmx.materials);
+  outline(mesh,pmx.materials,key);
   return rig;
 }
 

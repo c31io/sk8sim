@@ -162,7 +162,7 @@ export async function createView(canvas, selectCamera) {
       // Orbit with the viewer, but keep the key above the rider even
       // in plan view. The source and its target aren't scene children.
       key.target.position.set(dx,frame.riderY,dz);
-      key.position.set(-2*Math.sin(azimuth-.38),1.65,-2*Math.cos(azimuth-.38)).add(key.target.position);
+      key.position.set(-2*Math.sin(azimuth+.48),1.65,-2*Math.cos(azimuth+.48)).add(key.target.position);
       key.target.updateMatrixWorld();
       key.updateMatrixWorld();
     }
