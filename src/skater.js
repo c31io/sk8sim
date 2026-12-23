@@ -12,6 +12,41 @@ export async function createSkater() {
   return animateSkater(await loadSkin());
 }
 
+// Use the bind knuckles to mirror the palm and each digit's hinge.
+function handPose(bones,bind,side) {
+  const wrist=bones.get(side+'手首');
+  const forward=bind.get(side+'中指１').clone().sub(bind.get(wrist.name)).normalize();
+  const radial=bind.get(side+'人指１').clone().sub(bind.get(side+'小指１'));
+  const palm=forward.clone().cross(radial).normalize().multiplyScalar(side==='左' ? 1 : -1);
+  const flex=forward.clone().cross(palm).normalize();
+  const towardLittle=radial.cross(forward).normalize();
+  const joints=[];
+  function curl(name,toward,angle) {
+    const bone=bones.get(side+name);
+    const axis=bone.children[0].position.clone().cross(toward).normalize();
+    joints.push({bone,axis,angle:angle*Math.PI/180});
+  }
+  // A relaxed hand closes progressively from index to little finger.
+  for (const [i,name] of ['人指','中指','薬指','小指'].entries()) {
+    curl(name+'１',palm,16+4*i);
+    curl(name+'２',palm,24+5*i);
+    curl(name+'３',palm,12+3*i);
+  }
+  curl('親指０',palm,16);
+  curl('親指１',forward,14);
+  curl('親指２',forward,11);
+  const turn=new Quaternion();
+  return (upper,fore)=>{
+    // Open the fingers and let the wrist drop slightly on a balancing
+    // reach. Each hand follows its own arm, including on reverse seeks.
+    const reach=Math.min(1,1+.5*(upper.y+fore.y));
+    wrist.quaternion.setFromAxisAngle(flex,.20*reach-.09)
+      .multiply(turn.setFromAxisAngle(towardLittle,.09));
+    const relaxed=1-.62*reach;
+    for (const {bone,axis,angle} of joints) bone.quaternion.setFromAxisAngle(axis,angle*relaxed);
+  };
+}
+
 export function animateSkater({mesh,bind,bones,locks}) {
   const center=bones.get('センター'), origin=center.position.clone();
   const chest=bones.get('上半身'), hips=bones.get('下半身');
@@ -34,7 +69,7 @@ export function animateSkater({mesh,bind,bones,locks}) {
     const arm=bones.get(side+'腕'), elbow=bones.get(side+'ひじ');
     const humerus=bind.get(elbow.name).clone().sub(bind.get(arm.name)).normalize();
     const forearm=bind.get(side+'手首').clone().sub(bind.get(elbow.name)).normalize();
-    return {arm,elbow,humerus,forearm};
+    return {arm,elbow,humerus,forearm,hand:handPose(bones,bind,side)};
   });
   const balance=balancePose(bind,legs);
   const dress=dressMotion(mesh,bones,hipCenter);
@@ -60,12 +95,13 @@ export function animateSkater({mesh,bind,bones,locks}) {
     head.quaternion.copy(neck.quaternion);
 
     for (let i=0;i<2;i++) {
-      const {arm,elbow,humerus,forearm}=arms[i];
+      const {arm,elbow,humerus,forearm,hand}=arms[i];
       const {upper,fore}=pose.arms[i];
       delta.copy(upper).applyQuaternion(inverse);
       arm.quaternion.setFromUnitVectors(humerus,delta);
       delta.copy(fore).applyQuaternion(inverse).applyQuaternion(lower.copy(arm.quaternion).invert());
       elbow.quaternion.setFromUnitVectors(forearm,delta);
+      hand(upper,fore);
     }
     inverse.copy(pose.pelvis).invert();
     for (const link of pose.links) {

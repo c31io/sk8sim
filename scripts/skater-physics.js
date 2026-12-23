@@ -108,6 +108,7 @@ export async function checkSkater(attempt) {
       a:new Vector3(), b:new Vector3(), c:new Vector3(), d:new Vector3(),
       reach:new Vector3(), upper:new Vector3(), min:Infinity, max:0
     }));
+    const reachCurl=[0,0];
     let lastTime=0;
     for (const t of [...times].sort((a,b)=>a-b)) {
       const frame=model.at(t), body=model.moveFeet(soles,frame,t);
@@ -195,6 +196,17 @@ export async function checkSkater(attempt) {
         const hip=position(side+'足D'), knee=position(side+'ひざD'), ankle=position(side+'足首D');
         const toe=position(side+'足先EX');
         const {a,b,c,reach,upper:previous}=armLinks[i];
+        if (t===model.obstacle.time || t===model.finish) {
+          const finger=position(side+'中指１').sub(c).normalize();
+          const palm=finger.clone().cross(position(side+'人指１').sub(position(side+'小指１')))
+            .normalize().multiplyScalar(i ? -1 : 1);
+          const curl=name=>position(side+name+'３').sub(position(side+name+'１')).normalize().dot(palm);
+          const middle=curl('中指');
+          assert.ok(middle>0 && middle<.85,`${tricks[k]}: ${side} fingers must curl toward the palm`);
+          if (t===model.obstacle.time) reachCurl[i]=middle;
+          else assert.ok(middle>reachCurl[i] && curl('小指')>curl('人指'),
+            `${tricks[k]}: ${side} hand should relax after the balancing reach`);
+        }
         axis.subVectors(b,a);
         relative.subVectors(c,a);
         if (t) assert.ok(Math.max(previous.angleTo(axis),reach.angleTo(relative))<.025*(t-lastTime),
