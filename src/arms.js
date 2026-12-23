@@ -54,14 +54,13 @@ export function armMotion(model) {
   const pose={right,left,across,up};
   const rotation=new Quaternion(), turn=new Euler(0,0,0,'YXZ');
   return (time,body)=>{
-    // Follow the stance heading, not the spinning deck or the hip hike.
-    // Aim the spine through the solved upper mass, limiting forward fold.
-    const a=body.legs[0].hip, b=body.legs[1].hip;
-    across.subVectors(a,b).setY(0).normalize();
-    up.copy(body.upper).addScaledVector(a,-.5).addScaledVector(b,-.5);
-    up.addScaledVector(across,-up.dot(across));
-    up.y=Math.max(up.y,.6*Math.hypot(up.x,up.z));
-    up.normalize();
+    // The upper mass includes both arms; it isn't a point on the spine.
+    // Hinge a fifth of the mean knee bend (up to 30° at full tuck).
+    // Use the level hip heading so hiking one hip doesn't tip the chest.
+    const [a,b]=body.legs;
+    across.subVectors(a.hip,b.hip).setY(0).normalize();
+    const hinge=.10*(a.flex+b.flex), forward=Math.sin(hinge);
+    up.set(-across.z*forward,Math.cos(hinge),across.x*forward);
     const weight=recovery(model,time), open=spread(model.snap,time,weight);
     const out=Math.sin(open), down=-Math.cos(open);
     left.copy(across).multiplyScalar(out).setY(down);

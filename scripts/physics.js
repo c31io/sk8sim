@@ -801,18 +801,25 @@ function checkArms(m) {
     const pose=sample(t,body);
     for (const v of Object.values(pose)) near(v.length(),1);
     near(pose.across.dot(pose.up),0);
-    assert.ok(pose.up.y>0 && pose.across.x*hand>0,'shoulder frame must stay upright and on the anatomical side');
+    assert.ok(pose.up.y>Math.cos(50/deg) && pose.across.x*hand>0,
+      `excessive torso tilt or reversed shoulders at ${t} ms`);
     return pose;
   }
-  // The two-foot jump has a level hip line. Reversing the leading push
-  // reverses the shoulder bank and the relative rise of the two hands.
-  const drive=seek(120);
-  assert.ok(drive.across.y*hand*m.direction>0 && (drive.left.y-drive.right.y)*hand*m.direction>0,
-    'shoulders and arms must take up the staggered drive impulse');
+  const crouch=seek(0).up.y;
+  assert.ok(crouch>Math.cos(35/deg) && crouch<Math.cos(10/deg),'moderate forward hinge in the crouch');
+  assert.ok(seek(m.snap+m.overlap).up.y>crouch,'chest rises as the knees extend');
+  if (!m.trick) {
+    // The two-foot jump has a level hip line. Reversing the leading push
+    // reverses the shoulder bank and the relative rise of the two hands.
+    const drive=seek(120);
+    assert.ok(drive.across.y*hand*m.direction>0 && (drive.left.y-drive.right.y)*hand*m.direction>0,
+      'shoulders and arms must take up the staggered drive impulse');
+  }
   const middle=Math.round((m.release+m.land)/2);
   const open=seek(middle);
   assert.ok(open.left.dot(open.right)<-.8,'spread the arms in flight');
   const before=open.right.clone();
+  seek(m.land);
   for (const t of [m.landing.rolling,0]) {
     const rest=seek(t);
     assert.ok(rest.left.y<-.6 && rest.right.y<-.6,'arms settle as the knees absorb the landing');
@@ -962,7 +969,7 @@ for (const [trick,name] of tricks.entries()) for (const [stance,rider] of stance
   near(m.at(m.trucks.time).clearance,m.trucks.clearance);
   tightest=Math.min(tightest,m.trucks.clearance);
   checkMotion(m,id);
-  if (!trick && mode<2) checkArms(m);
+  checkArms(m);
   const exit=m.at(m.finish);
   assert.ok((exit.x-f.x)*m.direction>1 && exit.vx*m.direction>0,`${id}: no forward roll-away (${exit.x-f.x} m, ${exit.vx} m/s)`);
   assert.ok(exit.contact<4 && Math.abs(exit.gap)<.004 && 1-2*(exit.qx**2+exit.qz**2)>.98,`${id}: unstable roll-away (${exit.gap} m gap)`);
