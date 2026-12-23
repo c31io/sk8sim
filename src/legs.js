@@ -1,10 +1,9 @@
 import { Quaternion, Vector3 } from 'three/webgpu';
 import { profile } from './geometry.js';
+import { thigh, shin, halfPelvis } from './anthropometry.js';
 
-// Reduced 1.70 m rider. Hip, knee and ankle are joint centers, not
-// skin markers. Segment mass fractions are per leg; the rest includes
-// the pelvis, trunk, head and both arms.
-const thigh=.42, shin=.43, halfPelvis=.095;
+// Segment mass fractions are per leg; the rest includes the pelvis,
+// trunk, head and both arms.
 export const shinShare=.0465, footShare=.0145;
 const thighShare=.10;
 const upperShare=1-2*(thighShare+shinShare+footShare);
@@ -16,9 +15,9 @@ const shortest=reach(150), longest=reach(5);
 // These tune posture, not the launch impulse or the time of impact.
 const drivePose=[
   null,
-  {forward:.32, side:-.18, from:.88, to:-.34, lead:-.31},
+  {forward:.32, side:-.18, from:.88, to:-.34, lead:-.25},
   {forward:.301, side:-.203, from:.93, to:-.281, lead:-.348},
-  {forward:.45, side:-.03, from:.84, to:-.27, lead:-.055},
+  {forward:.45, side:-.03, from:.84, to:-.27, lead:-.02},
 ];
 const transfer=t=>t<=-2 ? 0 : t<2 ? (t+2)**2/8 : t;
 const clamp=(v,min,max)=>Math.max(min,Math.min(max,v));
@@ -53,7 +52,7 @@ export function bodyFrame() {
 // Solve in shoe coordinates. The knee lies on the intersection circle of
 // two spheres about hip and ankle. Choose the forward, slightly splayed
 // solution, then enforce flexion and side bend relative to the shin.
-export function legSolver({settings,trick,snap,end,strike,overlap,catchTime},supports) {
+export function legSolver({settings,trick,snap,end,strike,overlap,catchTime,landing},supports) {
   const {hand,shoe}=settings;
   // Stance-independent posture controls, fitted against the knee and
   // ankle envelope. The high jump hikes the leading hip while the rear
@@ -155,7 +154,7 @@ export function legSolver({settings,trick,snap,end,strike,overlap,catchTime},sup
       // Swivelling about hip–ankle keeps both lengths and the edge contact
       // fixed. This is a preference; the anatomical stops still apply.
       const flex=Math.acos((d*d-thigh*thigh-shin*shin)/(2*thigh*shin));
-      const targetBend=.5*flex-33*rad+returning*(.25*flex-42*rad);
+      const targetBend=.5*flex-33*rad+returning*(.25*flex-37*rad);
       const error=targetBend-Math.atan2(tibia.z,tibia.y);
       tibia.applyAxisAngle(axis,sign*(1.25+.55*returning)*fold*error);
     }
@@ -218,6 +217,8 @@ export function legSolver({settings,trick,snap,end,strike,overlap,catchTime},sup
     const l=feet[0].position, r=feet[1].position;
     const soleHeight=(l.y+r.y)/2;
     pelvis(body.pelvis,f,hand,soleHeight);
+    // Sit into the wider popped stance before extending through the drive.
+    if (end) body.pelvis.y-=.029*(1-ease(time/170));
     const t=time-snap;
     // Unwind for the snap. Once the shoes have left their setup,
     // face the midpoint of their reach relative to the rider, biased
@@ -236,7 +237,7 @@ export function legSolver({settings,trick,snap,end,strike,overlap,catchTime},sup
     facing.set(hand*Math.sin(yaw),0,hand*Math.cos(yaw));
     let tilt=0;
     if (end && t>-115 && t<265) {
-      const drive=ease((t+115)/105)*(1-ease((t-90)/175));
+      const drive=ease((t+115)/105)*(1-ease((t-(bone ? 66 : 90))/175));
       const reach=Math.exp(-(((t-66)/39)**2));
       arm.set(end*shift*reach,-.153-extend*reach,-hand*(.192-.041*reach));
       // Rotate the drive about the midsole at ankle height. Translating
@@ -259,12 +260,12 @@ export function legSolver({settings,trick,snap,end,strike,overlap,catchTime},sup
     let fold=0;
     if (bone) {
       // Keep the knee tucked out over the rear shoe until the pull back.
-      if (catchTime!==null) returning=ease((time-catchTime-22)/38);
+      if (catchTime!==null) returning=ease((time-catchTime-10)/40);
       const rearHeight=body.center.y-(end*hand>0 ? l.y : r.y);
       const reach=-end*hand*ahead;
       fold=follow*ease(reach/.08)*ease((.89-rearHeight)/.30);
       const stretch=follow*ease((reach-.045)/.13)*ease((.94-rearHeight)/.39);
-      tilt-=end*hand*.52*stretch;
+      tilt-=end*hand*.48*stretch;
       body.pelvis.x+=end*.061*stretch;
       body.pelvis.y+=(.080+.038*ease((.68-body.center.y+f.y)/.10))*stretch;
     }
@@ -287,7 +288,7 @@ export function legSolver({settings,trick,snap,end,strike,overlap,catchTime},sup
     // up over that ankle, hiking the opposite hip as the guide rides
     // up the kick, then let the rising legs fold under the rider.
     const dt=time-strike;
-    const press=trick>=4 && strike>0 ? ease(1+dt/150)*(1-ease(dt/145)) : 0;
+    const press=trick>=4 && strike>0 ? ease(1+dt/150)*(1-ease(dt/155)) : 0;
     if (press) {
       const start=snap+overlap-2;
       const v=(transfer(time-start)-transfer(dt-3))/(strike+3-start);
@@ -298,7 +299,7 @@ export function legSolver({settings,trick,snap,end,strike,overlap,catchTime},sup
       const foot=feet[pop];
       target.copy(ankleOffset).applyQuaternion(foot.quaternion).add(foot.position);
       target.x-=end*.23;
-      target.y+=.70;
+      target.y+=.65;
       target.z-=hand*.245;
       target.addScaledVector(hipAxis,pop ? 1 : -1);
       body.pelvis.lerp(target,press);
@@ -328,7 +329,14 @@ export function legSolver({settings,trick,snap,end,strike,overlap,catchTime},sup
       const tuck=1-ease((f.riderY-soleHeight-.48)/.37);
       body.pelvis.z-=hand*.14*catchLoad*tuck*ease((.1+hand*f.roll)/.28);
     }
-    const extension=drive ? (dt<0 ? ease(1+dt/132) : (1-ease(dt/170))**2) : 0;
+    if (landing && time>landing.rolling) {
+      // Bring the hips over the ankles as the legs extend. Release the
+      // trick-specific landing hinge without moving either planted ball.
+      const u=ease((time-landing.rolling)/landing.rise);
+      body.pelvis.y+=u*(body.center.y-.083-body.pelvis.y);
+      body.pelvis.z+=u*(body.center.z-hand*.12-body.pelvis.z);
+    }
+    const extension=drive ? (dt<0 ? ease(1+dt/(kick ? 132 : 172)) : (1-ease(dt/(kick ? 170 : 191)))**2) : 0;
     body.upper.copy(body.center);
     for (let j=0;j<2;j++) {
       const i=j ? 1-pop : pop;

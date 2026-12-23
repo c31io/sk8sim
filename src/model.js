@@ -8,11 +8,12 @@ import { canPlant } from './legs.js';
 import { capacities, jointDemand } from './actuation.js';
 import { takeoff, snap, popWidth, overlap } from './takeoff.js';
 import { stockStiffness, steering } from './trucks.js';
+import { riderMass } from './anthropometry.js';
 
 export const tricks = ['Hippie jump', 'Ollie', 'Kickflip', 'Heelflip', 'FS pop shove-it', 'BS pop shove-it'];
 export const stances = ['Regular', 'Goofy'];
 export const modes = ['Normal', 'Switch', 'Fakie', 'Nollie'];
-const weight = 65*9.81;
+const weight = riderMass*9.81;
 
 // Ball markers and centers of pressure are distinct. On a heelflip the
 // rear ball sits heel-side and the guide toes hang over the opposite rail.
@@ -20,7 +21,10 @@ const ballOffset=[.035,.035,-.005,.070,.033,.033];
 const rearOffset=[0,0,0,-.040,-.025,.025];
 // Fitted net drive impulse per kg, not launch velocity. Lower the drive
 // and peak snap together, leaving room for the catch and wheel clearance.
-const obstacleSpeed=[2.57,2.83,2.76,2.69,2.33,2.33];
+const obstacleSpeed=[2.57,2.875,2.76,2.69,2.435,2.435];
+// Use the outside of the forefoot for leverage on the shorter tail.
+// The ball marker stays at the chosen setup position.
+const tailPressure=[0,.020,.016,.005,.024,.024];
 
 // Ball-of-foot locations in deck coordinates. Angles are measured
 // from across the deck toward the end closest to the shoe. Not universal fits.
@@ -80,16 +84,18 @@ function experiment(trick,mode,settings) {
     if (trick===1) push.brakeRadius=.29*settings.shoe;
     list.push(push);
   }
-  const jumpImpulse=65*obstacleSpeed[trick];
+  const jumpImpulse=riderMass*obstacleSpeed[trick];
   const force=pop<0 ? 0 : commands.snapForce*popScale;
   // With no pop the foot leading in the direction of travel goes first.
   const lead=pop<0 ? Number(direction!==hand) : 1-pop;
   const loads=takeoff(weight,jumpImpulse,share,lead,force,trick);
   for (const [foot,curve] of loads.entries()) {
-    const {x,z,pop}=feet[foot];
+    const {z,pop}=feet[foot];
+    const x=feet[foot].x-(pop && end<0 ? tailPressure[trick] : 0);
     // On the heel setup, load the back toes opposite the guide midsole.
     // Equal drive impulses balance across the deck over the shared push.
-    const offset=trick===3 ? (pop ? .03 : -.06) : pop ? -rearOffset[trick] : -ballOffset[trick];
+    const offset=trick===3 ? (pop ? .04-commands.balance : commands.balance-.07) :
+      pop ? -rearOffset[trick] : -ballOffset[trick];
     const center=Math.max(-.09,Math.min(.09,z+hand*offset));
     pulses.push({foot,start:0,width:curve.length/2,point:[x,.024+profile(x,center),center],force:[0,-1,0],curve});
   }
@@ -174,7 +180,7 @@ function experiment(trick,mode,settings) {
   return {trick,pulses,returns,direction,end,lead,jumpImpulse,travel,snap,overlap,popWidth:pop<0 ? overlap : popWidth,duration:snap+1110,
     // In a loaded squat the hips sit low but the trunk still carries
     // most of the mass. Measure the start from the deck center.
-    riderMass:65,riderOffset:[(feet[0].x+feet[1].x)/2,.018+.52,(pulses[0].point[2]+pulses[1].point[2])/2],
+    riderMass,riderOffset:[(feet[0].x+feet[1].x)/2,.018+(trick ? .55 : .48),(pulses[0].point[2]+pulses[1].point[2])/2],
     gripUntil:snap,velocity:[direction*3.6,0,0],stiffness:settings.stiffness,carve:hand*settings.carve,
     wind:[direction*wind,0,hand*crosswind],density:air ? 1.225 : 0};
 }
@@ -418,8 +424,8 @@ function rideAway(run,result,settings,paths,returns,catchTime) {
   // For a symmetric stop the COM drops v*T/2. Use the available stroke
   // above a deep tuck, up to 300 ms. Air and deck motion remain integrated.
   const speed=Math.max(0,-contact.riderVy);
-  const travel=contact.riderY-contact.y-.41;
-  const ramp=40, duration=900;
+  const travel=contact.riderY-contact.y-.38;
+  const ramp=40;
   const absorb=speed ? Math.min(300,Math.floor(2000*travel/speed)) : 300;
   if (absorb<2*ramp) return null;
   // The saved touchdown frame already includes that substep's forces.
@@ -447,12 +453,22 @@ function rideAway(run,result,settings,paths,returns,catchTime) {
   // For fixed smooth engagement/release ramps a constant middle is
   // the lowest possible peak for this impulse. The two half-area ramps
   // cost one ramp of effective duration. Each shoe supplies half.
-  const braking=new Float64Array(2*absorb);
-  const peak=500*65*speed/(absorb-ramp);
-  braking.fill(peak);
+  const rise=850, duration=absorb+rise+150;
+  const effort=new Float64Array(2*(absorb+rise));
+  const peak=500*riderMass*speed/(absorb-ramp);
+  effort.fill(peak,0,2*absorb);
   for (let j=0;j<2*ramp;j++) {
     const u=(j+.5)/(2*ramp);
-    braking[j]=braking[braking.length-1-j]=peak*u*u*(3-2*u);
+    effort[j]=effort[2*absorb-1-j]=peak*u*u*(3-2*u);
+  }
+  // Aim for a soft-knee cruising height, not a locked-out leg. Each
+  // foot supplies half of m * d²/dt² of a minimum-jerk rise. The two
+  // lobes cancel in impulse; air and contact forces still act throughout.
+  const bottom=contact.riderY-contact.y-speed*absorb/2000;
+  const scale=30*riderMass*(.922-bottom)/(rise*.001)**2;
+  for (let j=0;j<2*rise;j++) {
+    const u=(j+.5)/(2*rise);
+    effort[2*absorb+j]=scale*u*(1-u)*(1-2*u);
   }
   // Load just behind the ball to shorten the ankle lever. After a
   // half-turn the planted balls already straddle the board centerline.
@@ -461,7 +477,7 @@ function rideAway(run,result,settings,paths,returns,catchTime) {
     z-=midsole;
     const point=[x,.024+profile(x,z),z];
     pulses.push({foot:i,point,start:resume,width:duration+.5,force:[0,-weight/2,0],flat:true});
-    pulses.push({foot:i,point,start:resume,width:absorb,force:[0,-1,0],curve:braking});
+    pulses.push({foot:i,point,start:resume,width:absorb+rise,force:[0,-1,0],curve:effort});
   });
   let finish=land+duration;
   let noseTouch=contact.noseLoad>0 ? land : null, tailTouch=contact.tailLoad>0 ? land : null;
@@ -484,7 +500,7 @@ function rideAway(run,result,settings,paths,returns,catchTime) {
       break;
     }
   }
-  return {hand,feet,finish,noseTouch,tailTouch,rolling:Math.min(finish,land+absorb),distance:Math.hypot(last.x-contact.x,last.z-contact.z),
+  return {hand,feet,finish,noseTouch,tailTouch,rise,rolling:Math.min(finish,land+absorb),distance:Math.hypot(last.x-contact.x,last.z-contact.z),
     speed:Math.hypot(last.vx,last.vz)};
 }
 

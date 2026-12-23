@@ -1,9 +1,10 @@
 import * as T from 'three/webgpu';
 import { MMDParser } from '@noname0310/mmd-parser';
+import { height } from './anthropometry.js';
 
 const root='/.skater/';
-// Match the bind-pose thigh (4.88 PMX units) to the 42 cm femur.
-const unit=.42/4.88;
+// Sole to crown in the bind pose, excluding hair and head ornaments.
+const unit=height/20.04432;
 
 async function materials({materials,textures},geometry) {
   const loader=new T.TextureLoader().setPath(root);
@@ -32,16 +33,7 @@ async function materials({materials,textures},geometry) {
   }));
 }
 
-// The simulation drives world-space joints directly. Collapse the PMX IK,
-// twist and decoration chains to their nearest animated ancestor, retaining
-// the vertex weights and bind offsets without running a second IK solver.
-function skin(pmx,joints) {
-  const {vertices,faces,bones}=pmx;
-  const drivers=new Map(joints.map((joint,i)=>[joint.name,i]));
-  const index=bones.map(b=>{
-    while (b && !drivers.has(b.name)) b=bones[b.parentIndex];
-    return b ? drivers.get(b.name) : 0;
-  });
+function skin({vertices,faces}) {
   const n=vertices.length, geometry=new T.BufferGeometry();
   const positions=new Float32Array(n*3), normals=new Float32Array(n*3), uv=new Float32Array(n*2);
   const indices=new Uint16Array(n*4), weights=new Float32Array(n*4);
@@ -50,7 +42,7 @@ function skin(pmx,joints) {
     positions.set(v.position,3*i);
     normals.set(v.normal,3*i);
     uv.set(v.uv,2*i);
-    for (let j=0;j<v.skinIndices.length;j++) indices[4*i+j]=index[v.skinIndices[j]];
+    for (let j=0;j<v.skinIndices.length;j++) indices[4*i+j]=Math.max(0,v.skinIndices[j]);
     weights.set(v.skinWeights,4*i);
   }
   const triangles=new Uint16Array(3*faces.length);
@@ -65,23 +57,30 @@ function skin(pmx,joints) {
   return geometry;
 }
 
-export async function loadSkin(names) {
+export async function loadSkin() {
   const response=await fetch(root+'祀.pmx');
   if (response.status===404 || response.headers.get('content-type')?.includes('text/html')) {
     throw Object.assign(new Error('Missing local model'),{code:'MODEL_MISSING'});
   }
   if (!response.ok) throw new Error(`PMX request failed (${response.status})`);
   const pmx=MMDParser.parsePmx(await response.arrayBuffer(),true);
+  const geometry=skin(pmx);
+  const mesh=new T.SkinnedMesh(geometry,await materials(pmx,geometry));
+  return bindSkeleton(pmx,mesh);
+}
+
+export function bindSkeleton(pmx,mesh) {
   const bind=new Map(pmx.bones.map(b=>[b.name,new T.Vector3().fromArray(b.position).multiplyScalar(unit)]));
-  const joints=names.map(name=>{
+  // PMX pivots are absolute. Keep the full index space, including twist,
+  // deformation and cloth joints, and convert to local bind offsets once.
+  const joints=pmx.bones.map(({name,parentIndex})=>{
     const bone=new T.Bone();
     bone.name=name;
     bone.position.copy(bind.get(name));
+    if (parentIndex>=0) bone.position.sub(bind.get(pmx.bones[parentIndex].name));
     return bone;
   });
-  const geometry=skin(pmx,joints);
-  const mesh=new T.SkinnedMesh(geometry,await materials(pmx,geometry));
-  mesh.add(...joints);
+  pmx.bones.forEach(({parentIndex},i)=>(parentIndex<0 ? mesh : joints[parentIndex]).add(joints[i]));
   mesh.bind(new T.Skeleton(joints));
   // A rest-pose bounding sphere does not follow the moving skater.
   mesh.frustumCulled=false;

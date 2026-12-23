@@ -1,4 +1,5 @@
 import { Euler, Quaternion, Vector3 } from 'three/webgpu';
+import { height } from './anthropometry.js';
 
 const ease=t=>t<=0 ? 0 : t>=1 ? 1 : t*t*(3-2*t);
 const recovery=({landing,land},t)=>landing ? 1-ease((t-land)/(landing.rolling-land)) : 1;
@@ -17,10 +18,10 @@ function excursions(model) {
   const count=Math.ceil(stop/step);
   const angles=new Float32Array(3*(count+1));
   const frame={}, feet=[0,1].map(()=>({position:new Vector3(),quaternion:new Quaternion()}));
-  // Same upper mass as legs.js: a .34 × .73 × .22 m trunk/head box
-  // plus two .68 m rods, each 5% of body mass. Approximate principal
-  // axes in the upright stance (±X across, Y up, ±Z forward).
-  const arms=.10*model.riderMass, core=.578*model.riderMass/12;
+  // Scale all reference moments by stature²: a .34 × .73 × .22 m
+  // trunk/head box and two .68 m arms at 1.70 m, each arm 5% of mass.
+  const inertia=model.riderMass*(height/1.70)**2;
+  const arms=.10*inertia, core=.578*inertia/12;
   const pitch=core*(.73**2+.22**2), yaw=core*(.34**2+.22**2), bank=core*(.34**2+.73**2);
   // Integrate L/I with postural return (220 ms). Limit angular speed
   // smoothly so a brief contact spike can't whip the arms around.
@@ -61,7 +62,9 @@ export function armMotion(model) {
     across.subVectors(a.hip,b.hip).setY(0).normalize();
     const hinge=.10*(a.flex+b.flex), forward=Math.sin(hinge);
     up.set(-across.z*forward,Math.cos(hinge),across.x*forward);
-    const weight=recovery(model,time), open=spread(model.snap,time,weight);
+    const weight=recovery(model,time);
+    const relax=model.landing ? ease((time-model.landing.rolling)/model.landing.rise) : 0;
+    const open=spread(model.snap,time,weight)-.25*relax;
     const out=Math.sin(open), down=-Math.cos(open);
     left.copy(across).multiplyScalar(out).setY(down);
     right.copy(across).multiplyScalar(-out).setY(down);

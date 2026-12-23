@@ -1,0 +1,237 @@
+import { Quaternion, Vector3 } from 'three/webgpu';
+
+const X=new Vector3(1,0,0), Y=new Vector3(0,1,0), Z=new Vector3(0,0,1);
+// Same leg mass fractions as the dynamics. The remaining 67.8% is
+// trunk (hip midpoint to neck), head, and two shoulder-to-wrist links.
+// First moments include every distal segment carried by that link.
+// Estimate trunk COM at 54% of the hip-to-neck span; the head mass
+// follows the neck joint rotation to the PMX head pivot.
+const head=.081, arms=.10, neckLoad=.497*.54+head, waistLoad=neckLoad+arms;
+const thighLoad=.10/2+.0465+.0145, shinLoad=.0465/2+.0145;
+const rad=Math.PI/180;
+const clamp=(x,l,h)=>Math.min(h,Math.max(l,x));
+
+// The root is not a free translation: eliminate it using the mass of
+// every segment. Solve both ankle targets together in that COM frame.
+export function balancePose(bind,legs) {
+  const mid=bind.get('左足').clone().lerp(bind.get('右足'),.5);
+  const waist=bind.get('下半身'), pivot=waist.clone().sub(mid);
+  const chestMoment=bind.get('首').clone().sub(waist).multiplyScalar(neckLoad);
+  const headOffset=bind.get('頭').clone().sub(bind.get('首'));
+  const footOffset=bind.get('左足先EX').clone().sub(bind.get('左足首'));
+  const wrist=bind.get('左手首'), elbow=bind.get('左ひじ'), shoulder=bind.get('左腕');
+  const armLength=shoulder.distanceTo(elbow)+elbow.distanceTo(wrist);
+  chestMoment.addScaledVector(shoulder.clone().lerp(bind.get('右腕'),.5).sub(waist),arms);
+  const half=bind.get('左足').distanceTo(mid);
+  const root=new Vector3(), mass=new Vector3(), delta=new Vector3();
+  const spin=new Quaternion(), q=new Quaternion(), plane=new Vector3(), along=new Vector3();
+  const chest=new Quaternion(), pelvis=new Quaternion(), torso=new Vector3(), waistArm=new Vector3();
+
+  const params=[], r=new Float64Array(6), A=new Float64Array(42);
+  function angle(low,high,weight) {
+    const p={low:low*rad,high:high*rad,weight,value:0,step:0,blocked:false,axis:new Vector3(),jac:new Float64Array(6)};
+    params.push(p);
+    return p;
+  }
+  // Prefer opening the arms as planned. In particular, don't balance a
+  // low tuck by folding both straight arms down through the knees.
+  const swing=angle(-18,58,.3), reach=angle(-40,40,.8);
+  const hands=new Vector3(), leftAim=new Vector3(), rightAim=new Vector3();
+  const result={root,chest,pelvis,left:leftAim,right:rightAim};
+  const tuck=angle(-18,32,1);
+  const swivel=angle(-28,28,.9), open=angle(-26,26,.7);
+  const hinge=angle(0,60,.26), bank=angle(-28,28,.42), hike=angle(-34,34,.55);
+  const links=legs.map((rig,i)=>({rig,i,
+    pitch:angle(-24,24,.22),roll:angle(-20,20,.05),bend:angle(-50,38,1),tilt:angle(-30,30,.8),
+    twist:angle(-60,60,.45),flex:angle(5,150,1),foot:new Quaternion(),
+    offset:new Vector3(),thigh:new Vector3(),shin:new Vector3(),upper:new Quaternion(),lower:new Quaternion()}));
+  result.links=links;
+  const trunk=[hinge,bank];
+  for (const l of links) l.boot=[l.pitch,l.roll];
+
+  function column(p,a,b,leg=-1) {
+    const v=p.jac;
+    for (let i=0;i<2;i++) {
+      const sign=leg<0 ? (i?-1:1) : +(i===leg);
+      v[3*i]=sign*a.x-b.x; v[3*i+1]=sign*a.y-b.y; v[3*i+2]=sign*a.z-b.z;
+    }
+  }
+  function legColumn(l,p,knee=false) {
+    delta.crossVectors(p.axis,l.thigh);
+    mass.copy(delta).multiplyScalar(thighLoad);
+    if (!knee) {
+      along.crossVectors(p.axis,l.shin);
+      delta.add(along); mass.addScaledVector(along,.0465/2+.0145);
+    }
+    column(p,delta,mass,l.i);
+  }
+  // Damped least squares on the six Cartesian errors. Each column is
+  // the derivative of the ankle minus the derivative of the centroid.
+  function step() {
+    for (const p of params) p.blocked=p.low===p.high;
+    for (;;) {
+      A.fill(0);
+      for (let i=0;i<6;i++) { A[8*i]=.002; A[7*i+6]=-r[i]; }
+      for (const p of params) {
+        if (p.blocked) continue;
+        const v=p.jac;
+        for (let i=0;i<6;i++) for (let j=0;j<6;j++) A[7*i+j]+=p.weight*v[i]*v[j];
+      }
+      for (let i=0;i<6;i++) for (let j=i+1;j<6;j++) {
+        const t=A[7*j+i]/A[8*i];
+        for (let k=i+1;k<7;k++) A[7*j+k]-=t*A[7*i+k];
+      }
+      for (let i=5;i>=0;i--) {
+        let x=A[7*i+6];
+        for (let j=i+1;j<6;j++) x-=A[7*i+j]*A[7*j+6];
+        A[7*i+6]=x/A[8*i];
+      }
+      let clipped=false, largest=.28;
+      for (const p of params) {
+        if (p.blocked) continue;
+        let d=0;
+        for (let j=0;j<6;j++) d+=p.jac[j]*A[7*j+6];
+        if (d>0 && p.value>=p.high || d<0 && p.value<=p.low) {
+          p.blocked=true; clipped=true;
+        } else {
+          p.step=d*p.weight;
+          largest=Math.max(largest,Math.abs(p.step));
+        }
+      }
+      if (clipped) continue;
+      for (const p of params) if (!p.blocked) p.value=clamp(p.value+.28/largest*p.step,p.low,p.high);
+      return;
+    }
+  }
+  function solve(body,soles,upper,neutral,free,seed,out) {
+    const [left,right]=body.legs;
+    delta.subVectors(left.hip,right.hip).normalize();
+    const yaw=Math.atan2(-delta.z,delta.x);
+    hike.value=clamp(Math.asin(delta.y),hike.low,hike.high);
+    const facing=Math.atan2(-upper.across.z,upper.across.x);
+    spin.setFromAxisAngle(Y,-facing);
+    delta.copy(upper.up).applyQuaternion(spin);
+    hinge.value=clamp(Math.atan2(delta.z,delta.y),0,hinge.high);
+    bank.value=clamp(Math.asin(upper.across.y),bank.low,bank.high);
+    tuck.value=swivel.value=open.value=swing.value=reach.value=0;
+    for (const l of links) {
+      const {i,foot}=l, leg=body.legs[i];
+      // Heel can swing about the ball only between release and catch.
+      l.roll.high=free*20*rad; l.roll.low=-l.roll.high;
+      l.pitch.high=free*24*rad; l.pitch.low=-l.pitch.high;
+      if (seed) continue;
+      l.pitch.value=l.roll.value=0;
+      foot.copy(soles[i].quaternion);
+      l.flex.value=leg.flex; l.bend.value=clamp(leg.bend, l.bend.low,l.bend.high); l.tilt.value=-leg.bank;
+      q.copy(foot).multiply(spin.setFromAxisAngle(X,l.bend.value)).multiply(spin.setFromAxisAngle(Z,l.tilt.value)).invert();
+      plane.crossVectors(delta.subVectors(leg.hip,leg.knee),along.subVectors(leg.knee,leg.ankle)).applyQuaternion(q);
+      l.twist.value=clamp(Math.atan2(-plane.z,plane.x),l.twist.low,l.twist.high);
+    }
+    if (seed) for (let i=0;i<params.length;i++) params[i].value=clamp(seed[i],params[i].low,params[i].high);
+    for (let iter=0;;iter++) {
+      pelvis.setFromAxisAngle(Y,yaw+open.value);
+      swing.axis.copy(Z).applyQuaternion(pelvis);
+      reach.axis.copy(Y);
+      q.setFromAxisAngle(swing.axis,swing.value).multiply(spin.setFromAxisAngle(Y,reach.value));
+      leftAim.copy(upper.left).applyQuaternion(q);
+      q.setFromAxisAngle(swing.axis,-swing.value).multiply(spin.setFromAxisAngle(Y,-reach.value));
+      rightAim.copy(upper.right).applyQuaternion(q);
+      hands.addVectors(leftAim,rightAim).multiplyScalar(arms/4*armLength);
+      delta.subVectors(leftAim,rightAim).multiplyScalar(arms/4*armLength);
+      column(swing,mass.set(0,0,0),along.crossVectors(swing.axis,delta));
+      column(reach,mass,along.crossVectors(Y,delta));
+      hike.axis.copy(Z).applyQuaternion(pelvis);
+      pelvis.multiply(spin.setFromAxisAngle(Z,hike.value));
+      tuck.axis.copy(X).applyQuaternion(pelvis);
+      pelvis.multiply(spin.setFromAxisAngle(X,tuck.value));
+      chest.setFromAxisAngle(Y,facing+swivel.value);
+      hinge.axis.copy(X).applyQuaternion(chest);
+      chest.multiply(spin.setFromAxisAngle(X,hinge.value));
+      bank.axis.copy(Z).applyQuaternion(chest);
+      chest.multiply(spin.setFromAxisAngle(Z,bank.value));
+      waistArm.copy(pivot).applyQuaternion(pelvis);
+      torso.copy(chestMoment).applyQuaternion(chest);
+      root.copy(body.center).sub(hands).addScaledVector(waistArm,-waistLoad).sub(torso);
+      q.copy(chest).slerp(neutral,.5);
+      root.addScaledVector(delta.copy(headOffset).applyQuaternion(q),-head);
+      for (const l of links) {
+        const {i,rig,lower,upper,shin,thigh,offset}=l;
+        offset.copy(X).applyQuaternion(pelvis).multiplyScalar(i?-half:half);
+        l.pitch.axis.copy(X).applyQuaternion(soles[i].quaternion);
+        l.foot.copy(soles[i].quaternion).multiply(spin.setFromAxisAngle(X,l.pitch.value));
+        l.roll.axis.copy(Z).applyQuaternion(l.foot);
+        l.foot.multiply(spin.setFromAxisAngle(Z,l.roll.value));
+        rig.ankle.copy(rig.offset).applyQuaternion(l.foot).add(soles[i].position);
+        delta.copy(footOffset); if (i) delta.x*=-1;
+        root.addScaledVector(delta.applyQuaternion(l.foot),-.0145/2);
+        lower.copy(l.foot);
+        l.bend.axis.copy(X).applyQuaternion(lower);
+        lower.multiply(spin.setFromAxisAngle(X,l.bend.value));
+        l.tilt.axis.copy(Z).applyQuaternion(lower);
+        lower.multiply(spin.setFromAxisAngle(Z,l.tilt.value));
+        l.twist.axis.copy(Y).applyQuaternion(lower);
+        lower.multiply(spin.setFromAxisAngle(Y,l.twist.value));
+        l.flex.axis.copy(X).applyQuaternion(lower).negate();
+        upper.copy(lower).multiply(spin.setFromAxisAngle(X,-l.flex.value));
+        shin.copy(Y).applyQuaternion(lower).multiplyScalar(-rig.lower);
+        thigh.copy(Y).applyQuaternion(upper).multiplyScalar(-rig.upper);
+        root.addScaledVector(thigh,-thighLoad).addScaledVector(shin,-shinLoad);
+      }
+      let error=0;
+      for (const l of links) {
+        delta.copy(root).add(l.offset).add(l.thigh).add(l.shin).sub(l.rig.ankle);
+        delta.toArray(r,3*l.i);
+        error+=delta.lengthSq();
+      }
+      if (error<1e-9 || iter===48) {
+        if (out) for (let i=0;i<params.length;i++) out[i]=params[i].value;
+        return result;
+      }
+      for (const p of trunk) column(p,delta.set(0,0,0),mass.crossVectors(p.axis,torso));
+      column(tuck,delta.set(0,0,0),mass.crossVectors(tuck.axis,waistArm).multiplyScalar(waistLoad));
+      column(swivel,delta.set(0,0,0),mass.crossVectors(Y,torso));
+      column(open,delta.crossVectors(Y,links[0].offset),mass.crossVectors(Y,waistArm).multiplyScalar(waistLoad));
+      column(hike,delta.crossVectors(hike.axis,links[0].offset),mass.crossVectors(hike.axis,waistArm).multiplyScalar(waistLoad));
+      for (const l of links) {
+        for (const p of l.boot) {
+          legColumn(l,p);
+          along.crossVectors(p.axis,delta.copy(l.rig.offset).applyQuaternion(l.foot));
+          p.jac[3*l.i]-=along.x; p.jac[3*l.i+1]-=along.y; p.jac[3*l.i+2]-=along.z;
+        }
+        legColumn(l,l.bend); legColumn(l,l.tilt); legColumn(l,l.twist); legColumn(l,l.flex,true);
+      }
+      step();
+    }
+  }
+
+  // Project a smoothed trajectory, not the previous displayed pose. A seek
+  // gets the same bend plane as playback, and the projection at display
+  // time preserves the mass and contacts even between the 8 ms knots.
+  return (model,armMotion,neutral)=>{
+    const dt=8, last=Math.ceil(model.finish/dt), n=params.length;
+    const frame={}, feet=legs.map(()=>({position:new Vector3(),quaternion:new Quaternion()}));
+    const seed=new Float64Array(n);
+    let path=new Float64Array((last+1)*n), next=new Float64Array(path.length);
+    const free=t=>clamp(Math.min((t-model.release)/65,((model.catchTime??model.land)-t)/30),0,1);
+    for (let pass=0;pass<3;pass++) {
+      for (let i=0;i<=last;i++) {
+        const t=Math.min(i*dt,model.finish);
+        const body=model.moveFeet(feet,model.at(t,frame),t);
+        if (pass) {
+          seed.fill(0);
+          for (let j=i-5;j<=i+5;j++) {
+            const start=clamp(j,0,last)*n;
+            for (let k=0;k<n;k++) seed[k]+=path[start+k]/11;
+          }
+        }
+        solve(body,feet,armMotion(t,body),neutral,free(t),pass ? seed : null,next.subarray(i*n,(i+1)*n));
+      }
+      const previous=path; path=next; next=previous;
+    }
+    return (body,soles,time)=>{
+      const s=Math.min(time/dt,last), i=Math.floor(s), j=Math.min(last,i+1);
+      for (let k=0;k<n;k++) seed[k]=path[i*n+k]*(1-s+i)+path[j*n+k]*(s-i);
+      return solve(body,soles,armMotion(time,body),neutral,free(time),seed);
+    };
+  };
+}

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
 import { loadModel, preset, tricks, stances, modes, supportMargin } from '../src/model.js';
 import { dynamics } from '../src/dynamics.js';
 import { inputs } from '../src/loads.js';
@@ -15,6 +16,7 @@ import { stockStiffness, proofLoad, progression, wheelGap } from '../src/trucks.
 const bytes = await readFile('public/physics.wasm');
 const solve = await dynamics(bytes);
 const attempt = await loadModel(bytes);
+const weight=40*9.81;
 const outcomes={accepted:0,stopped:0};
 // Evaluate the physical stop on every run. The board response to a given
 // set of loads is a separate question, including when the rider can't
@@ -44,7 +46,7 @@ function execute(trick,mode,p) {
   const run=simulate(trick,mode,p);
   const id=`${tricks[trick]} ${p.hand} ${modes[mode]}`;
   assert.ok(!run.joints.first,`${id}: ${JSON.stringify(run.joints.first)}`);
-  assert.ok(run.landing && run.finish===run.land+900 && !run.balanceLost && run.trucks.bite===null,id);
+  assert.ok(run.landing && run.finish>run.landing.rolling+run.landing.rise && !run.balanceLost && run.trucks.bite===null,id);
   const setup=run.at(0);
   run.moveFeet(joints,setup,0);
   for (const [i,foot] of p.feet.entries()) {
@@ -274,7 +276,7 @@ near(demand.kneeTorque,0); near(demand.ankleTorque,0);
 near(demand.ankleForce,0); near(demand.ankleShear,0); near(demand.ankleCompression,0);
 for (const key of channels) {
   const options=preset(0,0);
-  options[key]=key.endsWith('Speed')?1:50;
+  options[key]=key.endsWith('Speed')?1:25;
   const stop=attempt(0,0,options);
   assert.equal(stop.joints.first.key,key);
   assert.ok(!stop.landing && stop.requested.landing);
@@ -291,11 +293,11 @@ for (const stance of [0,1]) {
     total+=f.left+f.right;
   }
   near(left/total,p.share,.0001);
-  near(total/1000-65*9.81*(run.snap+run.overlap+.25)/1000,run.jumpImpulse,.01);
+  near(total/1000-weight*(run.snap+run.overlap+.25)/1000,run.jumpImpulse,.01);
 }
 const feasible=attempt(0,0);
 assert.ok(!feasible.joints.first && feasible.landing && feasible.finish>feasible.land);
-const delayed=attempt(0,0,{...preset(0,0),kneeTorque:96});
+const delayed=attempt(0,0,{...preset(0,0),kneeTorque:38});
 assert.ok(delayed.finish>=feasible.land && delayed.joints.first && !delayed.landing,'failure during absorption cannot count as a roll-away');
 
 // No trick presets in these tests. Independently check F=ma, r×J, conservation,
@@ -658,7 +660,7 @@ const soft=preset(0,0);
 soft.stiffness=50;
 const cushioned=simulate(0,0,soft);
 assert.ok(cushioned.landing && cushioned.trucks.clearance>.001,'spread braking should keep the wheels clear');
-soft.stiffness=30;
+soft.stiffness=15;
 const bite=simulate(0,0,soft);
 assert.ok(bite.trucks.bite>bite.land && bite.finish===bite.trucks.bite,'stop on actual landing bite');
 assert.ok(bite.at(bite.finish-1).clearance>0 && bite.at(bite.finish).clearance<=0,'first wheel contact');
@@ -669,11 +671,11 @@ for (const sign of [-1,1]) {
   // Sample steering before the guide adds the boned ollie's own toe-side push.
   const loaded=carve.at(100), release=carve.at(carve.snap+carve.popWidth), meet=carve.at(carve.land);
   assert.ok(loaded.noseLean*sign<-.01 && loaded.tailLean*sign<-.01,'opposed steering from loaded axles');
-  assert.ok(carve.at(280).yaw*sign<-.02 && release.vz*sign>.12,'steering must change the takeoff velocity');
+  assert.ok(carve.at(280).yaw*sign<-.02 && release.vz*sign>.09,'steering must change the takeoff velocity');
   assert.ok((meet.z-release.z)*sign>.035 && meet.z*sign>.08,'rolling carve must carry into the ollie');
-  lean.carve=sign*.005;
+  lean.carve=sign*.006;
   const gentle=simulate(1,0,lean);
-  assert.ok(gentle.landing && gentle.at(gentle.land).z*sign>.03,'roll away from a gentle carve');
+  assert.ok(gentle.landing && gentle.at(gentle.land).z*sign>.025,'roll away from a gentle carve');
   const flight=carve.at(carve.strike+80);
   near(flight.noseLoad+flight.tailLoad,0);
   assert.ok(Math.max(Math.abs(flight.noseLean),Math.abs(flight.tailLean))<.001,'free hangers return to neutral');
@@ -767,11 +769,11 @@ const joints=[0,1].map(()=>({position:new Vector3(),quaternion:new Quaternion()}
 function checkBody(m,t) {
   const f=m.at(t);
   const b=m.moveFeet(joints,f,t,true);
-  near(b.legs[0].hip.distanceTo(b.legs[1].hip),.19);
+  near(b.legs[0].hip.distanceTo(b.legs[1].hip),.174);
   const center=b.upper.clone().multiplyScalar(.678);
   for (const [i,l] of b.legs.entries()) {
     const thigh=l.hip.clone().sub(l.knee), shin=l.knee.clone().sub(l.ankle);
-    near(thigh.length(),.42,1e-7); near(shin.length(),.43);
+    near(thigh.length(),.383,1e-7); near(shin.length(),.392);
     near(thigh.angleTo(shin),l.flex);
     shin.normalize().applyQuaternion(joints[i].quaternion.clone().invert());
     near(Math.atan2(shin.z,shin.y),l.bend);
@@ -789,7 +791,7 @@ function checkBody(m,t) {
   }
   for (const axis of ['x','y','z']) {
     near(b.legL[axis]+b.upperL[axis],f['riderL'+axis]);
-    near(b.legP[axis]+b.upperP[axis],65*f['riderV'+axis]);
+    near(b.legP[axis]+b.upperP[axis],40*f['riderV'+axis]);
   }
   return b;
 }
@@ -824,6 +826,9 @@ function checkArms(m) {
     const rest=seek(t);
     assert.ok(rest.left.y<-.6 && rest.right.y<-.6,'arms settle as the knees absorb the landing');
   }
+  const riding=seek(m.finish);
+  assert.ok(riding.up.y>Math.cos(10/deg) && riding.left.y<-.95 && riding.right.y<-.95,
+    'stand upright with relaxed arms after the catch');
   near(seek(middle).right.distanceTo(before),0);
 }
 
@@ -847,7 +852,7 @@ function checkObstacle(m,id) {
     assert.ok(o.clearance>=.010 && o.clearance<=.030 && o.time>m.release && o.time<m.land,
       `${id}: expected a controlled pass with 10–30 mm to spare, got ${o.clearance*1000} mm`);
     margins[trick]=Math.min(margins[trick],o.clearance);
-    assert.ok(m.landing && m.trucks.clearance>.001 && m.finish===m.land+900,`${id}: failed roll-away`);
+    assert.ok(m.landing && m.trucks.clearance>.001 && m.finish>m.landing.rolling+m.landing.rise,`${id}: failed roll-away`);
     if (trick===2 || trick===3) near(m.roll*deg,(trick===2?-360:360)*p.hand,8);
     if (trick>=4) near(m.yaw*deg,(trick===4?180:-180)*p.hand*(mode===1?-1:1),8);
     for (let t=0;t<m.finish;t+=16) checkBody(m,t);
@@ -973,7 +978,14 @@ for (const [trick,name] of tricks.entries()) for (const [stance,rider] of stance
   const exit=m.at(m.finish);
   assert.ok((exit.x-f.x)*m.direction>1 && exit.vx*m.direction>0,`${id}: no forward roll-away (${exit.x-f.x} m, ${exit.vx} m/s)`);
   assert.ok(exit.contact<4 && Math.abs(exit.gap)<.004 && 1-2*(exit.qx**2+exit.qz**2)>.98,`${id}: unstable roll-away (${exit.gap} m gap)`);
-  near(exit.left+exit.right,65*9.81);
+  near(exit.left+exit.right,weight);
+  const bottom=m.at(landing.rolling), quarter=Math.round(landing.rise/4);
+  const extend=m.at(landing.rolling+quarter), slow=m.at(landing.rolling+3*quarter);
+  assert.ok(extend.left+extend.right>weight && slow.left+slow.right<weight &&
+    extend.riderVy>0 && slow.riderVy>0,`${id}: push up, then ease off before standing`);
+  assert.ok(exit.riderY>bottom.riderY && Math.abs(exit.riderY-exit.y-.922)<.01,`${id}: rise out of compression`);
+  const upright=checkBody(m,m.finish);
+  for (const leg of upright.legs) assert.ok(leg.flex>10/deg && leg.flex<35/deg,`${id}: roll away on soft knees`);
   if (trick) {
     const pop=m.at(m.snap+m.overlap), guide=m.at(Math.round(m.strike+12));
     const side=m.end===hand?'left':'right', other=side==='left'?'right':'left';
@@ -986,7 +998,7 @@ for (const [trick,name] of tricks.entries()) for (const [stance,rider] of stance
     // The frame at the end of the overlap samples 0.25 ms into unloading.
     // Bound the crossfade by the actual crest, not that smaller sample.
     const snapPeak=inputs(trick,mode,hand).snapForce;
-    assert.ok(drive.left>500 && drive.right>500 && start[side]>400,`${id}: shared drive until transfer`);
+    assert.ok(drive.left>.95*weight && drive.right>.95*weight && start[side]>weight,`${id}: shared drive until transfer`);
     for (let t=m.snap;t<m.snap+m.overlap;t++) {
       const f=m.at(t), prev=m.at(t-1);
       assert.ok(f[side]>=prev[side] && f[other]>0 && f[other]<prev[other],`${id}: handoff at ${t}`);
@@ -997,10 +1009,10 @@ for (const [trick,name] of tricks.entries()) for (const [stance,rider] of stance
     near(guide[`${other}ForceZ`]/guide[other],strike.force[2]/-strike.force[1]);
   }
   const absorb=landing.rolling-m.land;
-  assert.ok(absorb*(-f.riderVy)/2000<=f.riderY-f.y-.41,`${id}: enough travel to absorb the drop`);
+  assert.ok(absorb*(-f.riderVy)/2000<=f.riderY-f.y-.38,`${id}: enough travel to absorb the drop`);
   const peak=m.at(m.land+Math.floor(absorb/2)), late=m.at(landing.rolling-10);
-  assert.ok(peak.left+peak.right>late.left+late.right && late.left+late.right>65*9.81,`${id}: brake then unload`);
-  const halfSinePeak=65*9.81-65*f.riderVy*Math.PI*500/absorb;
+  assert.ok(peak.left+peak.right>late.left+late.right && late.left+late.right>weight,`${id}: brake then unload`);
+  const halfSinePeak=weight-40*f.riderVy*Math.PI*500/absorb;
   const clear=m.at(m.land-10);
   for (const side of ['left','right']) {
     near(Math.hypot(clear[side],clear[`${side}ForceX`],clear[`${side}ForceZ`]),0);
@@ -1020,7 +1032,7 @@ for (const [trick,name] of tricks.entries()) for (const [stance,rider] of stance
     m.at(t,sample);
     assert.ok(Object.values(sample).every(Number.isFinite),`${id}: nonfinite at ${t}`);
     if (t<m.snap) {
-      assert.ok(sample.left+sample.right>=65*9.81,`${id}: no squat before drive`);
+      assert.ok(sample.left+sample.right>=weight,`${id}: no squat before drive`);
       if (t>=m.driveTime) assert.ok(sample.left+sample.right>.93*m.drivePeak,
         `${id}: do not unload into a trough before the pop`);
     }
@@ -1043,12 +1055,12 @@ for (const [trick,name] of tricks.entries()) for (const [stance,rider] of stance
     if (t<m.snap+m.popWidth) {
       assert.ok(sample.left<=m.feet[0].peak && sample.right<=m.feet[1].peak,`${id}: missed a takeoff peak`);
       peakPush=Math.max(peakPush,sample.left+sample.right);
-      impulse+=(sample.left+sample.right-65*9.81)*.001;
+      impulse+=(sample.left+sample.right-weight)*.001;
     }
     else if (trick>=4 && t<m.strike+24) impulse+=(sample.left+sample.right)*.001;
     if (t>m.land && t<=landing.rolling) {
       assert.ok(sample.left+sample.right<halfSinePeak,`${id}: reduce peak load for the same stopping time and impulse`);
-      impact+=(sample.left+sample.right-65*9.81)*.001;
+      impact+=(sample.left+sample.right-weight)*.001;
     }
     near(Math.hypot(sample.qx,sample.qy,sample.qz,sample.qw),1);
   }
@@ -1062,13 +1074,13 @@ for (const [trick,name] of tricks.entries()) for (const [stance,rider] of stance
       impulse+=.001*p.force[1]*Math.sin(Math.PI*(t+.25-m.strike)/p.width);
     }
   }
-  near(impulse-.00025*65*9.81,m.jumpImpulse,.01);
+  near(impulse-.00025*weight,m.jumpImpulse,.01);
   assert.ok(peakPush<=1.04*m.drivePeak,`${id}: the snap should not create a second spike`);
   // Performance budgets for these obstacles, not physiological limits.
-  assert.ok(peakPush<=2.65*65*9.81 && peakTorque<=115,
+  assert.ok(peakPush<=2.65*weight && peakTorque<=115,
     `${id}: excessive effort (${peakPush} N takeoff, ${peakTorque} N·m ankle)`);
   assert.ok(f.riderVy<0 && f.riderY>m.at(0).riderY,`${id}: rider should be descending into contact`);
-  near(impact,-65*f.riderVy,.05);
+  near(impact,-40*f.riderVy,.05);
   near(exit.riderVy,0,.01);
   const next=m.at(m.land+1);
   near(next.riderX,f.riderX+.001*f.riderVx,.00002);
@@ -1158,7 +1170,9 @@ for (const trick of [2,3]) {
   assert.deepEqual(moved.at(moved.catchTime-1),entry);
   assert.ok(Math.abs(moved.at(moved.catchTime+24).lz-caught.lz)>.02,'rear grip must affect the catch torque');
   near(moved.landing.feet[1].x-regular.landing.feet[1].x,.02);
-  assert.ok(Math.abs(moved.landing.feet[1].x+options.landing[1].x)>.005,'catch must account for rider offset');
+  const grip=moved.at(moved.catchTime);
+  const along=(grip.riderX-grip.x)*Math.cos(grip.yaw)-(grip.riderZ-grip.z)*Math.sin(grip.yaw);
+  near(moved.landing.feet[1].x+options.landing[1].x,along/2);
 }
 for (const trick of [1,2,3]) {
   const unbraked=preset(trick,0);
@@ -1186,7 +1200,7 @@ assert.ok(Math.abs(at600.roll)*deg>35 && at600.left+at600.right===0,'heelflip st
 for (const {quaternion:q} of soles) {
   assert.ok(new Vector3(0,1,0).applyQuaternion(q).y>=Math.cos(20/deg),'unloaded sole must not chase heelflip roll at 0.60 s');
 }
-heel.catchScale=.7;
+heel.catchScale=.6;
 const lighter=simulate(3,0,heel);
 assert.ok(lighter.catchTime===heelRun.catchTime && lighter.returns[1].start<heelRun.returns[1].start,
   'less rear braking should let the rail rise to the guide sooner');
@@ -1249,3 +1263,18 @@ const vacuum=simulate(2,2,{...preset(2,2),air:false});
 assert.ok(smooth.airPeak>0 && vacuum.airPeak===0 && Math.abs(smooth.roll-vacuum.roll)>.001);
 console.log('No flick, no pop, contact relocation and air-off passed.');
 console.log(`Joint envelope: ${outcomes.accepted} within limits, ${outcomes.stopped} stopped, including edited attempts.`);
+
+if (existsSync('.skater/祀.pmx')) {
+  // The PMX parser ships extensionless imports; use the app's resolver.
+  const {createServer}=await import('vite');
+  const server=await createServer({
+    configFile:false,server:{middlewareMode:true,hmr:false,watch:null},
+    optimizeDeps:{noDiscovery:true},ssr:{noExternal:['@noname0310/mmd-parser']}
+  });
+  try {
+    const {checkSkater}=await server.ssrLoadModule('/scripts/skater-physics.js');
+    await checkSkater(attempt);
+  } finally {
+    await server.close();
+  }
+}

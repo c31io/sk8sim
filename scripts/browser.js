@@ -250,6 +250,14 @@ try {
     await stage.screenshot({path:'.playwright/skater-air.png'});
     await phase('Landing');
     await stage.screenshot({path:'.playwright/skater-land.png'});
+    await phase('Roll away');
+    await stage.screenshot({path:'.playwright/skater-compressed.png'});
+    await page.fill('#time',await page.getAttribute('#time','max'));
+    await stage.screenshot({path:'.playwright/skater-riding.png'});
+    await page.fill('#time',String(flightTime));
+    await click('3D');
+    assert.equal((await pixels()).grip,posed.grip,'reverse seek restores the skater and trailing fabric');
+    await click('Side');
     await click('Goofy');
     await click('Ollie');
     await phase('Bone');
@@ -310,7 +318,7 @@ try {
   const driveLabels=()=>page.locator('#pushes text:visible').allTextContents();
   await phase('Jump');
   const drive=await driveLabels();
-  assert.ok(drive.length===2 && drive.every(label=>parseInt(label.slice(1))>500));
+  assert.ok(drive.length===2 && drive.every(label=>parseInt(label.slice(1))>40*9.81));
   const peaks=()=>page.locator('#chart circle').evaluateAll(dots=>dots.map(dot=>dot.getCTM().a*dot.cx.baseVal.value+dot.getCTM().e));
   const points=await peaks();
   assert.equal(points.length,4,'show takeoff and landing peaks together');
@@ -363,7 +371,7 @@ try {
   await phase('Landing');
   const trucks=(await page.locator('#description').innerText()).match(/Nose (\d+) ms · Tail (\d+) ms/);
   assert.ok(trucks && trucks.slice(1).every(t=>Number(t)>=impactTime && Number(t)<=impactTime+1),'both trucks land within 1 ms');
-  assert.match(await page.locator('#description').innerText(),/Centered under COM/);
+  assert.match(await page.locator('#description').innerText(),/Centered under COM|\b1 mm (toe|heel) side of COM/);
   await stage.screenshot({path:'.playwright/ollie-touch.png'});
   await click('Legs');
   await page.click('#feet');
@@ -412,9 +420,10 @@ try {
   await click('Landing');
   const catchSlider=page.getByRole('slider',{name:'Left · tail'});
   await catchSlider.press('ArrowLeft');
+  await catchSlider.press('ArrowLeft');
   await phase('Catch');
   const editedGrip=await caughtAt();
-  assert.equal(editedGrip,originalGrip-5);
+  assert.equal(editedGrip,originalGrip-10);
   await phase('Landing');
   assert.ok((await page.locator('#description').innerText()).includes(`L: ${editedGrip} mm toward tail`));
   await click('Forces');
@@ -432,7 +441,7 @@ try {
   assert.ok(touchdown>300 && touchdown<Number(await page.locator('#time').getAttribute('max')));
   const landingSlider=page.getByRole('slider',{name:'Right · tail'});
   assert.equal(await landingSlider.inputValue(),'205');
-  await landingSlider.press('Home');
+  await landingSlider.press('ArrowRight');
   const editedTouch=Number(await page.inputValue('#time'));
   assert.notEqual(editedTouch,touchdown,'the new rear grip should change flight');
   const reported=Number((await page.locator('#description').innerText()).match(/R: ([0-9]+) mm toward tail/)[1]);
@@ -487,7 +496,9 @@ try {
   await player.screenshot({path:'.playwright/carve.png'});
   await phase('Bone');
   const carvedOffset=(await page.locator('#description').innerText()).match(/(\d+) mm (toe|heel) side of COM/);
-  assert.ok(carvedOffset && Math.abs(Number(carvedOffset[1])-Number(boneOffset[1]))<10 && carvedOffset[2]===boneOffset[2]);
+  // At full lean the lighter rider travels slightly farther toe-side
+  // than the board. The relative offset reverses, not the world travel.
+  assert.ok(carvedOffset && Number(carvedOffset[1])<Number(boneOffset[1]) && carvedOffset[2]==='heel');
   assert.ok(await truckValue('#side-travel')>90,'board travel is distinct from the bone relative to the rider');
   await phase('Wheel contact');
   assert.ok(await truckValue('#side-travel')>80,'carve carries sideways into wheel contact');

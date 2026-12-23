@@ -1,3 +1,5 @@
+import { height, riderMass } from './anthropometry.js';
+
 // SI units. Steering is opposite at the two ends. Use the full cylindrical
 // wheel envelope against the lowest plane of the wood: ignore any extra
 // relief from rounded shoulders and concave. The axle is 55 mm below the
@@ -11,10 +13,10 @@ export function wheelGap(lean) {
 }
 
 // Proof load: put a truck's entire share of a two-truck landing on ONE
-// wheel. Use the jump's takeoff speed as the descent speed and the same
-// half-sine absorption as the rider. Select the lightest 5 N·m/rad step
+// wheel. Use the jump's takeoff speed as the descent speed in a 160 ms
+// half-sine proof pulse. Select the lightest 5 N·m/rad step
 // with 1 mm reserve at peak load, not a hard stop on simulated travel.
-export const proofLoad=65/2*(9.81+Math.sqrt(2*9.81*1.70*.15)*Math.PI/(2*.160));
+export const proofLoad=riderMass/2*(9.81+Math.sqrt(2*9.81*height*.15)*Math.PI/(2*.160));
 function proofStiffness() {
   let low=0, high=.5;
   for (let i=0;i<24;i++) {

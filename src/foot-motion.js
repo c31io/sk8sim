@@ -141,7 +141,7 @@ export function footMotion(model) {
       if (foot.pop) {
         // Plantarflex into the rebound. Do not drive the entire ankle
         // through the kick's pitch change when the wood hits the floor.
-        const rise=shove ? smooth((time-snap+75)/88) : smooth((time-snap+60)/102);
+        const rise=shove ? smooth((time-snap+82)/95) : smooth((time-snap+60)/102);
         // Bank toward the loaded toe and raise the heel over it. Shorten
         // the ankle's moment arm without moving the board pressure point.
         const bank=-frame.pitch*(path ? .32 : .55)-end*.09*rise;
@@ -283,7 +283,7 @@ export function footMotion(model) {
             moving.z=mix(moving.z,pull.point[2],bankIn);
           }
         }
-        const turn=foot.pop ? 0 : sign*.33*reach*(1-smooth((time-path.start)/145));
+        const turn=foot.pop ? 0 : sign*.35*reach*(1-smooth((time-path.start)/145));
         const heading=mix(initial,finalHeading,reach)+turn;
         planted(out,frame,mix(startX,moving.x,reach),mix(startZ,moving.z,reach),heading);
         if (foot.pop) {
@@ -390,8 +390,8 @@ export function footMotion(model) {
       // tail later, sometimes already on the side it needs to clear.
       const x0=from.position.x+startX, z0=from.position.z+startZ;
       const outside=check && sweep*z0>0;
-      const crest=check ? (outside ? .36 : .66) : .53;
-      const peak=to.position.y+(check ? .24 : .34)*shoe;
+      const crest=check ? (outside ? .36 : .68) : .53;
+      const peak=to.position.y+(check ? .22 : .34)*shoe;
       const track=meet-30, travel=track-free;
       let reachX,reachZ;
       if (check && travel>0) {
@@ -410,7 +410,7 @@ export function footMotion(model) {
         incoming(track-1);
         // A toe-side release already outside the rider has room for a
         // longer turn. Otherwise leave most of the flight for the crossing.
-        const turn=travel*(outside && trick===5 ? .375 : .12);
+        const turn=travel*(outside && trick===5 ? .375 : .10);
         reachX=glide(travel,turn,x0,x1,vx,x1-shift.x);
         reachZ=glide(travel,turn,z0,z1,vz,z1-shift.z);
       }
@@ -427,7 +427,7 @@ export function footMotion(model) {
         if (check) {
           if (time<track) {
             // Splay the knee for heel clearance, unwinding before tracking.
-            out.position.x=frame.riderX-frame.x+reachX(dt)+end*.065*fold*(1-smooth(dt/travel));
+            out.position.x=frame.riderX-frame.x+reachX(dt)+end*.055*fold*(1-smooth(dt/travel));
             out.position.z=frame.riderZ-frame.z+reachZ(dt);
           } else {
             out.position.x=shift.x;
@@ -458,7 +458,7 @@ export function footMotion(model) {
     // Follow the outside toe past the heel-side corner before drawing
     // it back over the rising rail. Reach is relative to the rider.
     const sideReach = (kick ? .175 : .12)*flick+sweep;
-    const alongReach = (kick ? -.215 : -.275)*end*Math.abs(flick);
+    const alongReach = (kick ? -.22 : -.275)*end*Math.abs(flick);
     const ankleFlick = (kick ? -.36 : -.24)*hand*flick+.025*scoop;
     const bankFlick = trick===3 ? -.45*end*flick : twist;
     return (out,frame,time)=>{

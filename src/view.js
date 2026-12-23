@@ -109,7 +109,7 @@ export async function createView(canvas, selectCamera) {
       body=current.moveFeet(soles,frame,Math.round(time),showRider);
       lift = Math.max(0,soles[0].position.y-y,soles[1].position.y-y);
     }
-    if (full) skater.pose(body,soles,time);
+    const crown=full ? skater.pose(body,soles,time) : 0;
     // Height changes don't change scale in plan view. Keep the bolts a stable
     // distance apart as the feet slide, with room for the board to turn.
     const side = Math.cos(elevation);
@@ -117,12 +117,12 @@ export async function createView(canvas, selectCamera) {
     const verticalSpan = .59 + (1-side)*(current.trick>=4 ? .46 : .30);
     const dx=showRider ? frame.riderX-x : 0, dz=showRider ? frame.riderZ-z : 0;
     const separation=Math.hypot(dx,dz);
-    const top=full ? body.pelvis.y+.93 : showRider ? Math.max(body.upper.y,frame.riderY) : y+lift;
+    const top=full ? crown : showRider ? Math.max(body.upper.y,frame.riderY) : y+lift;
     const crossing=current.obstacle ? 1-T.MathUtils.smoothstep(Math.abs(current.obstacle.x-x),.55,1.4) : 0;
-    const framing=full ? Math.max((2.20+separation)/width,(2.05+side*Math.max(0,top-1.26)+separation)/height)
+    const framing=full ? Math.max((1.88+separation)/width,(1.87+side*Math.max(0,top-1.5)+separation)/height)
       : showRider ? Math.max((1.48+separation)/width,(1.45+side*Math.max(.75,top-.38)+separation)/height)
       : Math.max(1.005/width,verticalSpan/height)*zoom;
-    const scale=Math.max(framing,crossing*Math.max(1.64/width,(1.28+side*Math.max(.56,top-.14))/height))/2;
+    const scale=(full ? framing : Math.max(framing,crossing*Math.max(1.64/width,(1.28+side*Math.max(.56,top-.14))/height)))/2;
     camera.left = -width*scale; camera.right = -camera.left;
     camera.top = height*scale; camera.bottom = -camera.top;
     camera.updateProjectionMatrix();

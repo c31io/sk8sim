@@ -294,11 +294,11 @@ static void react(Rider *r,V point,V j) {
 }
 
 static void riderFlight(Rider *r) {
-    // Estimated upright Cd*A of 0.50 m². Apply drag through the COM:
-    // no assumed aerodynamic moment without a body posture model.
+    // Estimated upright Cd*A of 0.416 m² (area scales with height²).
+    // Apply at the COM; no assumed aerodynamic moment.
     if (initial.density>0) {
         V flow=sub(initial.wind,r->v);
-        double drag=.5*initial.density*.50*sqrt(dot(flow,flow));
+        double drag=.5*initial.density*.416*sqrt(dot(flow,flow));
         r->v=add(r->v,mul(flow,drag*dt/initial.riderMass));
     }
     r->v.y-=initial.gravity*dt;
