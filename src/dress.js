@@ -1,5 +1,6 @@
 import { MathUtils, Quaternion, Vector3 } from 'three/webgpu';
 import { hipSurface } from './hip-skin.js';
+import { dressLayers } from './dress-layers.js';
 
 const point=()=>new Vector3();
 const up=new Vector3(0,1,0);
@@ -47,15 +48,15 @@ function fabric(mesh) {
     const key=Math.min(a.id,b.id)*particles.length+Math.max(a.id,b.id);
     if (used.has(key)) continue;
     used.add(key);
-    edges.push({a:a.p,b:b.p,length:1.15*a.rest.distanceTo(b.rest)});
+    edges.push({i:a.id,j:b.id,a:a.p,b:b.p,length:1.15*a.rest.distanceTo(b.rest)});
   }
-  return {particles,edges,samples,auxiliary,offset,first,last};
+  return {...dressLayers(particles,edges),samples,auxiliary,offset,first,last};
 }
 
 // Sixteen continuous columns, not the almost unweighted *_skirtA/B/C
 // controls. Each can swing from its waistband pivot without stretching.
 export function dressMotion(mesh,bones,hipCenter) {
-  const {particles,edges,samples,auxiliary,offset,first,last}=fabric(mesh);
+  const {lining,edges,drape,samples,auxiliary,offset,first,last}=fabric(mesh);
   const panels=Array.from({length:16},(_,i)=>{
     const joints=Array.from({length:12},(_,j)=>bones.get(`裙子_${j}_${i}`));
     return {root:joints[0],axis:joints[1].position.clone().normalize(),
@@ -75,15 +76,25 @@ export function dressMotion(mesh,bones,hipCenter) {
   }));
   // Press the skirt in toward the hips rather than pushing a fold
   // through to the other side of a closing hand.
-  function clearHands(p) {
+  function clearHands(p,stack=false) {
     for (const {start,axis,length,inward} of hands) {
       delta.subVectors(p,start);
       delta.addScaledVector(axis,-Math.max(0,Math.min(length,delta.dot(axis))));
       const d2=delta.lengthSq();
       if (d2>.10**2) continue;
       const depth=delta.dot(inward);
-      const compression=Math.max(0,.052-depth);
+      const compression=stack ? .7*Math.max(0,.068-depth) : Math.max(0,.052-depth);
       p.addScaledVector(inward,compression*saturate((.10**2-d2)/(.10**2-.062**2)));
+    }
+  }
+
+  function clearLegs(p,radius) {
+    for (const {start,axis} of legs) {
+      delta.subVectors(p,start);
+      const t=delta.dot(axis);
+      delta.addScaledVector(axis,-Math.max(0,Math.min(.376,t)));
+      const r=radius-.038*saturate((t-.12)/.26), d=delta.length();
+      if (d<r && d>0) p.addScaledVector(delta,r/d-1);
     }
   }
 
@@ -173,7 +184,7 @@ export function dressMotion(mesh,bones,hipCenter) {
       mesh.applyBoneTransform(i,skin.fromBufferAttribute(position,i));
       particle.anchor.copy(skin);
     }
-    for (const particle of particles) {
+    for (const particle of lining) {
       const {rest,anchor,rear}=particle;
       if (rear) {
         // Carry the seat with the pelvis. Below it the free hem hangs
@@ -196,18 +207,12 @@ export function dressMotion(mesh,bones,hipCenter) {
         delta.multiplyScalar(.48*(1-length/d));
         a.sub(delta); b.add(delta);
       }
-      for (const particle of particles) {
+      for (const particle of lining) {
         const {p,anchor,rear}=particle;
         p.lerp(anchor,pin*particle.pin+.12*rear);
         support(particle);
         clearHands(p);
-        for (const {start,axis} of legs) {
-          delta.subVectors(p,start);
-          const t=delta.dot(axis);
-          delta.addScaledVector(axis,-Math.max(0,Math.min(.376,t)));
-          const r=.113-.038*saturate((t-.12)/.26), d=delta.length();
-          if (d<r && d>0) p.addScaledVector(delta,r/d-1);
-        }
+        clearLegs(p,.113);
       }
     }
     // At the coarser hem, both endpoints can clear while the edge cuts
@@ -236,8 +241,9 @@ export function dressMotion(mesh,bones,hipCenter) {
       }
       if (!contact) break;
     }
+    drape(side,forward,clearLegs,clearHands);
     for (const [i,{particle,skin}] of samples) {
-      delta.subVectors(particle.p,skin);
+      delta.subVectors(particle.surface,skin);
       offset.setXYZ(i,delta.x,delta.y,delta.z);
     }
     offset.addUpdateRange(first*3,(last-first+1)*3);

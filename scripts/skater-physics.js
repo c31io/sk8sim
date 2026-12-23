@@ -6,6 +6,7 @@ import { bindSkeleton, skin } from '../src/pmx.js';
 import { animateSkater } from '../src/skater.js';
 import { modes, preset, stances, tricks } from '../src/model.js';
 import { hipGeometry } from './hip-geometry.js';
+import { dressGeometry } from './dress-geometry.js';
 
 export async function checkSkater(attempt) {
   const soles=[0,1].map(()=>({position:new Vector3(),quaternion:new Quaternion()}));
@@ -40,6 +41,7 @@ export async function checkSkater(attempt) {
   assert.ok(rearPanel.some(i=>vertex.getX(i)>0) && rearPanel.some(i=>vertex.getX(i)<0));
   const checkGeometry=hipGeometry(rig,pmx);
   const panels=pmx.faces.filter(f=>f.indices.every(i=>cloth.has(i))).map(f=>f.indices.map(i=>cloth.get(i)));
+  const checkLayers=dressGeometry(panels,vertex,cloth);
   const sleeves=new Map();
   for (const [i,v] of pmx.vertices.entries()) {
     if (v.skinIndices.some((n,j)=>v.skinWeights[j]>0 && pmx.bones[n].name.includes('sleeveD'))) sleeves.set(i,new Vector3());
@@ -178,10 +180,16 @@ export async function checkSkater(attempt) {
             `${sample}: ${end} swung across the stance at setup`);
         }
       }
-      if (t%24===0 || t>=model.release && t<=model.land || t===rolling) {
-        rig.mesh.updateMatrixWorld(true);
-        checkGeometry(sample);
+      const airborne=t>=model.release && t<=model.land;
+      const layers=t%24===0 || airborne && t%8===0 || t===rolling || t===model.catchTime ||
+        t===model.obstacle.time || t===model.finish || t===model.land;
+      if (layers || detailed || airborne) rig.mesh.updateMatrixWorld(true);
+      if (layers || airborne) checkGeometry(sample);
+      if (detailed || layers) for (const [id,v] of cloth) {
+        rig.mesh.applyBoneTransform(id,v.fromBufferAttribute(vertex,id));
+        v.add(offset.fromBufferAttribute(drape,id));
       }
+      if (layers) checkLayers(sample);
       for (const arm of armLinks) {
         arm.shoulder.getWorldPosition(arm.a);
         arm.elbow.getWorldPosition(arm.b);
@@ -275,11 +283,6 @@ export async function checkSkater(attempt) {
       rig.bones.get('首').getWorldQuaternion(relativeTurn);
       assert.ok(chest.angleTo(relativeTurn)<41*Math.PI/180 && relativeTurn.angleTo(rotation)<41*Math.PI/180,
         `${tricks[k]}: excessive neck or head correction at ${t} ms`);
-      for (const [id,v] of cloth) {
-        rig.mesh.applyBoneTransform(id,v.fromBufferAttribute(vertex,id));
-        v.add(offset.fromBufferAttribute(drape,id));
-      }
-      rig.mesh.updateMatrixWorld(true);
       for (const [id,v] of sleeves) rig.mesh.applyBoneTransform(id,v.fromBufferAttribute(vertex,id));
       const hips=position('左足D').lerp(position('右足D'),.5);
       rig.bones.get('下半身').getWorldQuaternion(rotation);
