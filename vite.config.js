@@ -1,11 +1,12 @@
 import sirv from 'sirv';
 
-// The author permits personal display, not redistribution. Keep the model
-// outside public/ so a static build never includes the PMX or its textures.
-function localModel(server) {
-  server.middlewares.use('/_skater',sirv('.skater',{dev:true}));
-}
-
+// Dev serves the installed directory directly. Mount the same URL in
+// preview without copying the author's assets into the distributable build.
 export default {
-  plugins:[{name:'local-skater',configureServer:localModel,configurePreviewServer:localModel}],
+  plugins:[{
+    name:'local-skater',
+    configurePreviewServer(server) {
+      server.middlewares.use('/.skater',sirv('.skater',{dev:true}));
+    },
+  }],
 };

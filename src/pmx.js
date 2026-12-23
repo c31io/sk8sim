@@ -1,7 +1,7 @@
 import * as T from 'three/webgpu';
 import { MMDParser } from '@noname0310/mmd-parser';
 
-const root='/_skater/';
+const root='/.skater/';
 // Match the bind-pose thigh (4.88 PMX units) to the 42 cm femur.
 const unit=.42/4.88;
 
