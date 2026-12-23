@@ -87,7 +87,7 @@ export async function createView(canvas, selectCamera) {
   }
   const poseTail = truckView(tail), poseNose = truckView(nose);
   let azimuth, elevation, width, height, current, time;
-  let skater, loading, angle, showFeet=true;
+  let skater, key, loading, angle, showFeet=true;
   const pants=document.querySelector('#safety-pants');
   const safetyPants=uniform(pants.checked);
   pants.onchange=()=>{
@@ -96,7 +96,19 @@ export async function createView(canvas, selectCamera) {
   };
   async function loadSkater() {
     const {createSkater}=await import('./skater.js');
-    skater=await createSkater(safetyPants);
+    // Only the skater samples this light. Leaving it out of the scene
+    // keeps the board and obstacle lighting identical in all three views.
+    key=new T.DirectionalLight();
+    key.castShadow=true;
+    key.shadow.mapSize.set(1024,1024);
+    Object.assign(key.shadow.camera,{left:-1.4,right:1.4,top:1.4,bottom:-1.4,near:.2,far:6});
+    key.shadow.camera.updateProjectionMatrix();
+    key.shadow.normalBias=.003;
+    key.shadow.bias=-.0003;
+    key.shadow.radius=1.5;
+    skater=await createSkater(safetyPants,key);
+    renderer.shadowMap.enabled=true;
+    renderer.shadowMap.type=T.PCFShadowMap;
     skater.mesh.visible=false;
     scene.add(skater.mesh);
   }
@@ -146,6 +158,14 @@ export async function createView(canvas, selectCamera) {
     const distance=full ? -2 : 2;
     camera.position.set(dx/2+distance*Math.sin(azimuth)*side,center+2*Math.sin(elevation),centerZ+distance*Math.cos(azimuth)*side);
     camera.lookAt(dx/2,center,centerZ);
+    if (full) {
+      // Orbit with the viewer, but keep the key above the rider even
+      // in plan view. The source and its target aren't scene children.
+      key.target.position.set(dx,frame.riderY,dz);
+      key.position.set(-2*Math.sin(azimuth-.38),1.65,-2*Math.cos(azimuth-.38)).add(key.target.position);
+      key.target.updateMatrixWorld();
+      key.updateMatrixWorld();
+    }
     ground.position.x = -x % .12;
     ground.position.z = -z % .12;
     shade.rotation.set(-Math.PI/2,yaw,0,'YXZ');

@@ -12,4 +12,6 @@ npm run dev
 
 Select **Skater**. The installer verifies the archive and extracts it into `.skater/`. The local Vite development and preview servers serve the files directly. **Legs** and **Feet** work without the download.
 
+The Skater view uses [Warfarin Studio’s Si viewer](https://studio.warfarin.wiki/char?id=chr_0036_jsspsi) as its lighting reference (Shading, Rim lights and Shadows on). Keep the archive’s `other tex/` folder alongside `textures/` for the material maps. No network connection to the viewer is needed.
+
 The author's `.skater/ReadMe.txt` governs use: personal, noncommercial display only. Do not redistribute the model or extract parts for other models. Do not expose the local server publicly. The assets are ignored by Git and excluded from `dist/`.

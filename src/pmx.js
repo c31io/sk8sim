@@ -1,69 +1,44 @@
 import * as T from 'three/webgpu';
-import { attribute, materialColor, mix, normalView, normalWorld, positionGeometry, positionLocal, positionViewDirection, smoothstep, vec3, vec4 } from 'three/tsl';
+import { attribute, positionLocal } from 'three/tsl';
 import { MMDParser } from '@noname0310/mmd-parser';
 import { height } from './anthropometry.js';
+import { studioShading } from './shading.js';
 
 const root='/.skater/';
 // Sole to crown in the bind pose, excluding hair and head ornaments.
 const unit=height/20.04432;
 
-// Studio reference: https://studio.warfarin.wiki/char?id=chr_0036_jsspsi
-// A broad two-tone key, soft face fill and a narrow, lit rim. Keep the
-// board's physical lighting independent of the operator's shading.
-function shade(name,safetyPants) {
-  const face=name==='面' || name.startsWith('目') || name==='睫眉' || name==='口内';
-  const hair=name==='发';
-  const key=normalWorld.y.mul(.7).add(normalView.dot(vec3(-.36,.24,.48)));
-  const light=smoothstep(-.09,.09,key);
-  const shadow=face ? vec3(.88,.75,.77) : hair ? vec3(.48,.64,.64) : vec3(.48,.51,.62);
-  // Use bind height, not posed height, so the teal ends don't change
-  // color when lifted by a jump.
-  const tint=hair ? mix(vec3(.24,.54,.56),vec3(1),smoothstep(.72,1.45,positionGeometry.y)) : vec3(1);
-  let base=materialColor;
-  if (name==='肌' || name==='Cloth1') {
-    // Fitted shorts span the thigh skin and the sewn-in hip panel.
-    // Cut the cuffs in the bind pose so they stay put in a deep tuck.
-    const y=positionGeometry.y;
-    const covered=safetyPants.and(attribute('shorts','float').greaterThan(.5))
-      .and(y.greaterThanEqual(.69)).and(y.lessThan(.95));
-    const trim=smoothstep(.695,.697,y).sub(smoothstep(.703,.705,y));
-    const fabric=mix(vec3(.78,.90,.89),vec3(.30,.60,.56),trim);
-    base=covered.select(vec4(fabric,1),materialColor);
-  }
-  const lit=base.rgb.mul(tint).mul(mix(shadow,vec3(1.08,1.055,1.015),light));
-  const facing=normalView.dot(positionViewDirection).abs();
-  const edge=smoothstep(.035,.21,facing);
-  const rim=smoothstep(.55,.84,facing.oneMinus()).mul(smoothstep(.25,.85,key));
-  const color=lit.mul(mix(face ? .8 : .39,1,edge)).add(vec3(.9,1,.93).mul(rim).mul(hair ? .23 : .085));
-  return vec4(color,base.a);
-}
-
-async function materials({materials,textures},geometry,safetyPants) {
+async function materials({materials,textures},{mesh,bones},safetyPants,key) {
   const loader=new T.TextureLoader().setPath(root);
   const maps=new Map();
+  function load(path,color=false) {
+    if (!maps.has(path)) maps.set(path,loader.loadAsync(path).then(map=>{
+      if (color) map.colorSpace=T.SRGBColorSpace;
+      map.flipY=false;
+      if (color) map.wrapS=map.wrapT=T.RepeatWrapping;
+      return map;
+    }));
+    return maps.get(path);
+  }
+  const shade=studioShading(load,bones.get('頭'),safetyPants,key);
   let start=0;
   return Promise.all(materials.map(async (m,i)=>{
     const count=3*m.faceCount;
-    geometry.addGroup(start,count,i);
+    mesh.geometry.addGroup(start,count,i);
     start+=count;
     const [r,g,b,opacity]=m.diffuse;
     // The neutral expression has a hidden decal. The hair shadow is
     // untextured black (its normal-map entry isn't a diffuse texture).
     const shaded=r+g+b>0 && opacity>0 && m.textureIndex>=0;
-    let map=null;
-    if (shaded) {
-      const path=textures[m.textureIndex];
-      if (!maps.has(path)) maps.set(path,loader.loadAsync(path));
-      map=await maps.get(path);
-      map.colorSpace=T.SRGBColorSpace;
-      map.flipY=false;
-      map.wrapS=map.wrapT=T.RepeatWrapping;
-    }
-    const params={name:m.name,map,color:new T.Color(r,g,b),
+    const [map,colorNode]=shaded ? await Promise.all([
+      load(textures[m.textureIndex],true),shade(m.name)
+    ]) : [null,null];
+    // The visible PMX diffuse maps have no cutouts. Keep the color
+    // shader out of the depth-only pass that supplies its own shadows.
+    const material=new T.MeshBasicNodeMaterial({name:m.name,map,color:new T.Color(r,g,b),
       side:m.flag&1 ? T.DoubleSide : T.FrontSide,visible:opacity>0,
-      opacity,transparent:opacity<1,depthWrite:opacity===1,alphaTest:.05};
-    const material=new T.MeshBasicNodeMaterial(params);
-    if (shaded) material.colorNode=shade(m.name,safetyPants);
+      opacity,transparent:opacity<1,depthWrite:opacity===1});
+    material.colorNode=colorNode;
     // The correction is in posed mesh space, after PMX skinning.
     if (m.name==='Cloth1' || m.name==='Cloth1Alpha') {
       material.positionNode=positionLocal.add(attribute('drape','vec3'));
@@ -104,16 +79,18 @@ export function skin({vertices,faces,bones}) {
   return geometry;
 }
 
-export async function loadSkin(safetyPants) {
+export async function loadSkin(safetyPants,key) {
   const response=await fetch(root+'祀.pmx');
   if (response.status===404 || response.headers.get('content-type')?.includes('text/html')) {
     throw Object.assign(new Error('Missing local model'),{code:'MODEL_MISSING'});
   }
   if (!response.ok) throw new Error(`PMX request failed (${response.status})`);
   const pmx=MMDParser.parsePmx(await response.arrayBuffer(),true);
-  const geometry=skin(pmx);
-  const mesh=new T.SkinnedMesh(geometry,await materials(pmx,geometry,safetyPants));
-  return bindSkeleton(pmx,mesh);
+  const mesh=new T.SkinnedMesh(skin(pmx),[]);
+  const rig=bindSkeleton(pmx,mesh);
+  mesh.material=await materials(pmx,rig,safetyPants,key);
+  mesh.castShadow=true;
+  return rig;
 }
 
 export function bindSkeleton(pmx,mesh) {

@@ -8,8 +8,8 @@ import { loadSkin } from './pmx.js';
 const up=new Vector3(0,1,0);
 const sides=['左','右'];
 
-export async function createSkater(safetyPants) {
-  return animateSkater(await loadSkin(safetyPants));
+export async function createSkater(safetyPants,key) {
+  return animateSkater(await loadSkin(safetyPants,key));
 }
 
 // Use the bind knuckles to mirror the palm and each digit's hinge.
