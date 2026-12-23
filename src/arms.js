@@ -19,6 +19,7 @@ function excursions(model) {
   const stop=model.landing?.rolling ?? model.finish;
   const count=Math.ceil(stop/step);
   const angles=new Float32Array(3*(count+1));
+  const trim=new Float32Array(2*(count+1));
   const frame={}, feet=[0,1].map(()=>({position:new Vector3(),quaternion:new Quaternion()}));
   // Scale all reference moments by stature²: a .34 × .73 × .22 m
   // trunk/head box and two .68 m arms at 1.70 m, each arm 5% of mass.
@@ -31,9 +32,17 @@ function excursions(model) {
   function advance(previous,L,I) {
     return memory*previous+(1-memory)*.22*4*Math.tanh(L/(4*I));
   }
+  // Anticipate the board's motion one response time ahead. Filter the
+  // error so the hands don't snap on a contact impulse or chase deck spin.
+  const response=.11, blend=1-Math.exp(-step/(1000*response));
   for (let i=3;i<angles.length;i+=3) {
     const t=Math.min(stop,(i/3-.5)*step);
     const {upperSpin}=model.moveFeet(feet,model.at(t,frame),t,true);
+    const j=2*(i/3);
+    const dx=frame.riderX-frame.x+response*(frame.riderVx-frame.vx);
+    const dz=frame.riderZ-frame.z+response*(frame.riderVz-frame.vz);
+    trim[j]=trim[j-2]+blend*(dx-trim[j-2]);
+    trim[j+1]=trim[j-1]+blend*(dz-trim[j-1]);
     const open=spread(model.snap,t,recovery(model,t));
     const down=-.68*Math.cos(open), out=.68*Math.sin(open);
     // The two lateral offsets cancel in the centroid. Remove the shared
@@ -44,7 +53,7 @@ function excursions(model) {
     angles[i+1]=advance(angles[i-2],upperSpin.y,yaw+y);
     angles[i+2]=advance(angles[i-1],upperSpin.z,bank+x+y);
   }
-  return angles;
+  return {angles,trim};
 }
 
 function angle(angles,i,j,f,limit) {
@@ -52,10 +61,17 @@ function angle(angles,i,j,f,limit) {
 }
 
 export function armMotion(model) {
-  const angles=excursions(model);
+  const {angles,trim}=excursions(model);
   const right=new Vector3(), left=new Vector3(), across=new Vector3(), up=new Vector3();
   const pose={right,left,across,up};
   const rotation=new Quaternion(), turn=new Euler(0,0,0,'YXZ');
+  const correction=new Vector3(), lever=new Vector3();
+  function counterbalance(arm,side) {
+    // Sweep each arm according to its own lever about the upper COM.
+    // Moving the arms into a fall lets the trunk react the other way.
+    lever.copy(up).multiplyScalar(.20).addScaledVector(across,side*.18).addScaledVector(arm,.34);
+    arm.addScaledVector(lever.crossVectors(correction,lever),1/.34).normalize();
+  }
   return (time,body)=>{
     // The upper mass includes both arms; it isn't a point on the spine.
     // Hinge a fifth of the mean knee bend (up to 30° at full tuck).
@@ -95,6 +111,12 @@ export function armMotion(model) {
     across.applyQuaternion(rotation); up.applyQuaternion(rotation);
     rotation.setFromEuler(turn.set(swing*x,swing*y,swing*z));
     left.applyQuaternion(rotation); right.applyQuaternion(rotation);
+    const a0=2*index, a1=Math.min(a0+2,trim.length-2);
+    const dx=(1-f)*trim[a0]+f*trim[a1], dz=(1-f)*trim[a0+1]+f*trim[a1+1];
+    // Bound the extra swing and fade it with the landing reaction.
+    correction.set(dz,0,-dx).multiplyScalar(opened*weight*.55/Math.hypot(.23,dx,dz));
+    counterbalance(left,1);
+    counterbalance(right,-1);
     return pose;
   };
 }

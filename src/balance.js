@@ -1,4 +1,4 @@
-import { Matrix4, Quaternion, Vector3 } from 'three/webgpu';
+import { Matrix4, Quaternion, Ray, Vector3 } from 'three/webgpu';
 import { poseEffort } from './actuation.js';
 
 const X=new Vector3(1,0,0), Y=new Vector3(0,1,0), Z=new Vector3(0,0,1);
@@ -19,9 +19,13 @@ export function balancePose(bind,legs) {
   const waist=bind.get('下半身'), pivot=waist.clone().sub(mid);
   const chestMoment=bind.get('首').clone().sub(waist).multiplyScalar(neckLoad);
   const headOffset=bind.get('頭').clone().sub(bind.get('首'));
+  const neckOffset=bind.get('首').clone().sub(waist);
+  const sight=new Vector3(), aim=new Quaternion();
   const footOffset=bind.get('左足先EX').clone().sub(bind.get('左足首'));
   const wrist=bind.get('左手首'), elbow=bind.get('左ひじ'), shoulder=bind.get('左腕');
   const armLength=shoulder.distanceTo(elbow)+elbow.distanceTo(wrist);
+  const fingertip=armLength+wrist.distanceTo(bind.get('左中指先'));
+  const sockets=[shoulder,bind.get('右腕')].map(p=>p.clone().sub(waist));
   chestMoment.addScaledVector(shoulder.clone().lerp(bind.get('右腕'),.5).sub(waist),arms);
   const half=bind.get('左足').distanceTo(mid);
   const root=new Vector3(), mass=new Vector3(), delta=new Vector3();
@@ -29,9 +33,9 @@ export function balancePose(bind,legs) {
   const chest=new Quaternion(), pelvis=new Quaternion(), torso=new Vector3(), waistArm=new Vector3();
   const shoulders=new Quaternion(), basis=new Matrix4(), forward=new Quaternion();
 
-  const params=[], r=new Float64Array(6), A=new Float64Array(42);
+  const params=[], r=new Float64Array(8), A=new Float64Array(8*9);
   function angle(low,high,weight) {
-    const p={low:low*rad,high:high*rad,weight,value:0,step:0,blocked:false,axis:new Vector3(),jac:new Float64Array(6)};
+    const p={low:low*rad,high:high*rad,weight,value:0,step:0,blocked:false,axis:new Vector3(),jac:new Float64Array(8)};
     p.index=params.length;
     params.push(p);
     return p;
@@ -70,32 +74,31 @@ export function balancePose(bind,legs) {
     }
     column(p,delta,mass,l.i);
   }
-  // Damped least squares on the six Cartesian errors. Each column is
-  // the derivative of the ankle minus the derivative of the centroid.
-  function step() {
+  // Six ankle coordinates plus one active separation constraint per arm.
+  function step(rows) {
     for (const p of params) p.blocked=p.low===p.high;
     for (;;) {
       A.fill(0);
-      for (let i=0;i<6;i++) { A[8*i]=.002; A[7*i+6]=-r[i]; }
+      for (let i=0;i<rows;i++) { A[10*i]=.002; A[9*i+8]=-r[i]; }
       for (const p of params) {
         if (p.blocked) continue;
         const v=p.jac;
-        for (let i=0;i<6;i++) for (let j=0;j<6;j++) A[7*i+j]+=p.weight*v[i]*v[j];
+        for (let i=0;i<rows;i++) for (let j=0;j<rows;j++) A[9*i+j]+=p.weight*v[i]*v[j];
       }
-      for (let i=0;i<6;i++) for (let j=i+1;j<6;j++) {
-        const t=A[7*j+i]/A[8*i];
-        for (let k=i+1;k<7;k++) A[7*j+k]-=t*A[7*i+k];
+      for (let i=0;i<rows;i++) for (let j=i+1;j<rows;j++) {
+        const t=A[9*j+i]/A[10*i];
+        for (let k=i+1;k<9;k++) A[9*j+k]-=t*A[9*i+k];
       }
-      for (let i=5;i>=0;i--) {
-        let x=A[7*i+6];
-        for (let j=i+1;j<6;j++) x-=A[7*i+j]*A[7*j+6];
-        A[7*i+6]=x/A[8*i];
+      for (let i=rows-1;i>=0;i--) {
+        let x=A[9*i+8];
+        for (let j=i+1;j<rows;j++) x-=A[9*i+j]*A[9*j+8];
+        A[9*i+8]=x/A[10*i];
       }
       let clipped=false, largest=.28;
       for (const p of params) {
         if (p.blocked) continue;
         let d=0;
-        for (let j=0;j<6;j++) d+=p.jac[j]*A[7*j+6];
+        for (let j=0;j<rows;j++) d+=p.jac[j]*A[9*j+8];
         if (d>0 && p.value>=p.high || d<0 && p.value<=p.low) {
           p.blocked=true; clipped=true;
         } else {
@@ -108,15 +111,79 @@ export function balancePose(bind,legs) {
       return;
     }
   }
-  function solve(body,soles,upper,free,ground,seed,out) {
+  // The arm and the leg both have to give way: in a tuck the knee
+  // can approach the shoulder itself, where moving a hand has no leverage.
+  const ray=new Ray(), knee=new Vector3(), ankle=new Vector3();
+  const near=new Vector3(), obstacle=new Vector3(), normal=new Vector3();
+  const socket=new Vector3(), hit=new Vector3();
+  const steer=sockets.map(()=>[X,Y,Z].map(axis=>{
+    const p=angle(-35,35,.15);
+    p.axis.copy(axis);
+    return p;
+  }));
+  const armControls=[swing,reach,...steer[0],...steer[1]];
+  const mobility=armControls.map(p=>p.weight);
+  function steerArm(arm,i) {
+    for (const p of steer[i]) arm.applyAxisAngle(p.axis,p.value);
+  }
+  function separate(l,a,b,i,row) {
+    const distance=Math.sqrt(ray.distanceSqToSegment(a,b,near,obstacle));
+    // Reserve 20 mm over the combined arm and lower-leg radii. Keep
+    // the envelope continuous at the knee, tapering up toward the hip.
+    const radius=.12+(a===knee ? 0 : .034*Math.min(1,obstacle.distanceTo(knee)/.22));
+    if (distance-radius>=r[row]) return;
+    const lever=near.distanceTo(ray.origin);
+    if (lever>fingertip+radius) return;
+    r[row]=distance-radius;
+    for (const p of params) p.jac[row]=0;
+    normal.subVectors(near,obstacle).normalize();
+    // Differentiate the signed gap at the closest pair. Common root
+    // translation cancels, so no centroid term belongs in this row.
+    hit.subVectors(obstacle,l.offset);
+    along.crossVectors(normal,hit);
+    l.pitch.jac[row]=l.pitch.axis.dot(along);
+    l.roll.jac[row]=l.roll.axis.dot(along);
+    l.bend.jac[row]=l.bend.axis.dot(along);
+    l.tilt.jac[row]=l.tilt.axis.dot(along);
+    l.twist.jac[row]=l.twist.axis.dot(along);
+    if (a===knee) along.crossVectors(normal,l.thigh);
+    l.flex.jac[row]=l.flex.axis.dot(along);
+    along.crossVectors(socket,normal);
+    hinge.jac[row]=hinge.axis.dot(along);
+    bank.jac[row]=bank.axis.dot(along);
+    swivel.jac[row]=along.y;
+    tuck.jac[row]=tuck.axis.dot(along.crossVectors(waistArm,normal));
+    along.crossVectors(hit.subVectors(waistArm,l.offset),normal);
+    hike.jac[row]=hike.axis.dot(along);
+    open.jac[row]=along.y;
+    along.crossVectors(ray.direction,normal).multiplyScalar(lever);
+    for (const p of steer[i]) p.jac[row]=p.axis.dot(along);
+  }
+  function clearArm(direction,i,row) {
+    r[row]=0;
+    socket.copy(sockets[i]).applyQuaternion(chest);
+    ray.origin.copy(socket).add(waistArm);
+    ray.direction.copy(direction);
+    for (const l of links) {
+      knee.addVectors(l.offset,l.thigh);
+      ankle.addVectors(knee,l.shin);
+      separate(l,l.offset,knee,i,row);
+      separate(l,knee,ankle,i,row);
+    }
+    return r[row]<-.0001;
+  }
+  function solve(body,soles,upper,free,ground,watch,deckY,seed,out) {
+    if (!seed) for (const side of steer) for (const p of side) p.value=0;
     const [left,right]=body.legs;
     delta.subVectors(left.hip,right.hip).normalize();
     const yaw=Math.atan2(-delta.z,delta.x);
     hike.value=clamp(Math.asin(delta.y),hike.low,hike.high);
     // Lean into the open chest during approach. The pelvis and both
     // feet retain their own headings throughout the turn.
-    delta.crossVectors(upper.across,upper.up);
-    shoulders.setFromRotationMatrix(basis.makeBasis(upper.across,upper.up,delta));
+    // Swing about the planned shoulder frame. A hip correction to
+    // clear a knee must not whip both hands around with the pelvis.
+    swing.axis.crossVectors(upper.across,upper.up);
+    shoulders.setFromRotationMatrix(basis.makeBasis(upper.across,upper.up,swing.axis));
     const facing=Math.atan2(-upper.across.z,upper.across.x);
     delta.copy(upper.up).applyQuaternion(spin.setFromAxisAngle(Y,-facing));
     hinge.value=clamp(Math.atan2(delta.z,delta.y),0,hinge.high);
@@ -141,13 +208,13 @@ export function balancePose(bind,legs) {
     if (seed) for (let i=0;i<params.length;i++) params[i].value=clamp(seed[i],params[i].low,params[i].high);
     for (let iter=0;;iter++) {
       pelvis.setFromAxisAngle(Y,yaw+open.value);
-      swing.axis.copy(Z).applyQuaternion(pelvis);
       reach.axis.copy(Y);
       q.setFromAxisAngle(swing.axis,swing.value).multiply(spin.setFromAxisAngle(Y,reach.value));
       leftAim.copy(upper.left).applyQuaternion(q);
+      steerArm(leftAim,0);
       q.setFromAxisAngle(swing.axis,-swing.value).multiply(spin.setFromAxisAngle(Y,-reach.value));
       rightAim.copy(upper.right).applyQuaternion(q);
-      hands.addVectors(leftAim,rightAim).multiplyScalar(arms/4*armLength);
+      steerArm(rightAim,1);
       delta.subVectors(leftAim,rightAim).multiplyScalar(arms/4*armLength);
       column(swing,mass.set(0,0,0),along.crossVectors(swing.axis,delta));
       column(reach,mass,along.crossVectors(Y,delta));
@@ -166,13 +233,7 @@ export function balancePose(bind,legs) {
       chest.setFromUnitVectors(upper.up,delta).multiply(shoulders);
       waistArm.copy(pivot).applyQuaternion(pelvis);
       torso.copy(chestMoment).applyQuaternion(chest);
-      root.copy(body.center).sub(hands).addScaledVector(waistArm,-waistLoad).sub(torso);
-      // Stabilize the eye line against the horizon, not the leaning
-      // spine. Split the correction over neck and head, at most 40°
-      // per joint. The board's height never steers the chin.
-      const angle=chest.angleTo(forward);
-      result.neck.copy(chest).slerp(forward,angle>80*rad ? 40*rad/angle : .5);
-      root.addScaledVector(delta.copy(headOffset).applyQuaternion(result.neck),-head);
+      root.copy(body.center).addScaledVector(waistArm,-waistLoad).sub(torso);
       for (const l of links) {
         const {i,rig,lower,upper,shin,thigh,offset}=l;
         offset.copy(X).applyQuaternion(pelvis).multiplyScalar(i?-half:half);
@@ -196,13 +257,33 @@ export function balancePose(bind,legs) {
         thigh.copy(Y).applyQuaternion(upper).multiplyScalar(-rig.upper);
         root.addScaledVector(thigh,-thighLoad).addScaledVector(shin,-shinLoad);
       }
+      root.addScaledVector(hands.addVectors(leftAim,rightAim),-arms/4*armLength);
+      if (watch) {
+        // The board center is (0,deckY,0) in the tracking frame. Look
+        // from the neck, not the COM. Follow translation, never deck spin.
+        sight.set(0,deckY,0).sub(root).sub(waistArm).sub(delta.copy(neckOffset).applyQuaternion(chest)).normalize();
+        aim.setFromUnitVectors(delta.copy(Z).applyQuaternion(chest),sight).multiply(chest);
+        aim.slerp(forward,1-watch);
+      } else aim.copy(forward);
+      // Share the turn equally between neck and head, at most 40° each.
+      const angle=chest.angleTo(aim);
+      result.neck.copy(chest).slerp(aim,angle>80*rad ? 40*rad/angle : .5);
+      root.addScaledVector(delta.copy(headOffset).applyQuaternion(result.neck),-head);
       let error=0;
       for (const l of links) {
         delta.copy(root).add(l.offset).add(l.thigh).add(l.shin).sub(l.rig.ankle);
         delta.toArray(r,3*l.i);
         error+=delta.lengthSq();
       }
-      if (error<1e-9 || iter===72) {
+      let rows=6;
+      // Establish the airborne bend plane before resolving collisions.
+      // An unseeded free knee can otherwise fold across the other leg.
+      // Reserve the last iterations for foot contacts and mass balance.
+      if (iter<96 && (seed || !free && iter>2)) {
+        if (clearArm(leftAim,0,rows)) rows++;
+        if (clearArm(rightAim,1,rows)) rows++;
+      }
+      if ((rows===6 && error<1e-9) || iter===144) {
         if (out) for (let i=0;i<params.length;i++) out[i]=params[i].value;
         return result;
       }
@@ -219,7 +300,11 @@ export function balancePose(bind,legs) {
         }
         legColumn(l,l.bend); legColumn(l,l.tilt); legColumn(l,l.twist); legColumn(l,l.flex,true);
       }
-      step();
+      for (let i=0;i<2;i++) for (const p of steer[i]) {
+        mass.crossVectors(p.axis,i ? rightAim : leftAim).multiplyScalar(arms/4*armLength);
+        column(p,delta.set(0,0,0),mass);
+      }
+      step(rows);
     }
   }
 
@@ -234,31 +319,44 @@ export function balancePose(bind,legs) {
     let path=new Float64Array((last+1)*n), next=new Float64Array(path.length);
     const free=t=>clamp(Math.min((t-model.release)/65,((model.catchTime??model.land)-t)/30),0,1);
     const ground=t=>clamp(Math.max((model.snap-t)/100,(t-model.land)/70),0,1);
+    // Keep the obstacle in view on approach. As the board comes up,
+    // let the head cover most of the angle and the eyes do the rest.
+    const focus=Math.min(model.obstacle.time,(model.release+model.land)/2);
+    const ease=t=>t<=0 ? 0 : t>=1 ? 1 : t*t*(3-2*t);
+    const watch=t=>.81*ease((t-model.snap)/Math.max(1,focus-model.snap))*
+      (1-ease((t-model.land)/300));
     const effort=poseEffort(model,dt,footOffset);
     // Propagate the reach required at a straight knee back into the
     // approach and forward into recovery. Limit ankle changes in both
     // axes together. The final contact projection has priority over
     // these rates: the skin is not the hard feasibility test in Legs.
     function slew(start,step) {
-      for (let i=start+step;i>=0 && i<=last;i+=step) for (const l of links) {
+      for (let i=start+step;i>=0 && i<=last;i+=step) {
         const prev=(i-step)*n, curr=i*n;
-        const dk=dt*.001*model.settings.kneeSpeed;
-        path[curr+l.flex.index]=Math.min(path[curr+l.flex.index],path[prev+l.flex.index]+dk);
-        const x=l.bend.index, y=l.tilt.index;
-        const dx=path[curr+x]-path[prev+x], dy=path[curr+y]-path[prev+y];
-        const distance=Math.hypot(dx,dy), da=dt*.001*model.settings.ankleSpeed;
-        if (distance>da) {
-          path[curr+x]=path[prev+x]+dx*da/distance;
-          path[curr+y]=path[prev+y]+dy*da/distance;
+        // Anticipate a high reach instead of throwing both hands up
+        // in the single frame in which the legs straighten.
+        path[curr+swing.index]=Math.max(path[curr+swing.index],path[prev+swing.index]-dt*.006);
+        for (const l of links) {
+          const dk=dt*.001*model.settings.kneeSpeed;
+          path[curr+l.flex.index]=Math.min(path[curr+l.flex.index],path[prev+l.flex.index]+dk);
+          const x=l.bend.index, y=l.tilt.index;
+          const dx=path[curr+x]-path[prev+x], dy=path[curr+y]-path[prev+y];
+          const distance=Math.hypot(dx,dy), da=dt*.001*model.settings.ankleSpeed;
+          if (distance>da) {
+            path[curr+x]=path[prev+x]+dx*da/distance;
+            path[curr+y]=path[prev+y]+dy*da/distance;
+          }
         }
       }
     }
-    // Alternate local effort descent and time smoothing with the
-    // six contact equations. No new per-frame animation controls.
-    const passes=5;
+    // First find room for the hands, then resist fast local corrections
+    // to the smoothed arm sweep while projecting the contacts again.
+    const effortPasses=4, passes=7;
     for (let pass=0;pass<passes;pass++) {
+      const refining=pass>=effortPasses;
+      for (let i=0;i<armControls.length;i++) armControls[i].weight=mobility[i]*(refining ? .025 : 1);
       if (pass>1) { slew(0,1); slew(last,-1); }
-      const radius=pass>1 ? 2 : 5;
+      const radius=pass>2 ? 3 : 6;
       for (let i=0;i<=last;i++) {
         const t=Math.min(i*dt,model.finish);
         const body=model.moveFeet(feet,model.at(t,frame),t);
@@ -269,7 +367,7 @@ export function balancePose(bind,legs) {
             for (let k=0;k<n;k++) seed[k]+=path[start+k]/(2*radius+1);
           }
         }
-        const pose=solve(body,feet,armMotion(t,body),free(t),ground(t),
+        const pose=solve(body,feet,armMotion(t,body),free(t),ground(t),watch(t),frame.y,
           pass ? seed : null,next.subarray(i*n,(i+1)*n));
         if (pass===passes-1) continue;
         // A leg raised out to the side needs the pelvis to turn with
@@ -282,14 +380,16 @@ export function balancePose(bind,legs) {
           next[i*n+open.index]-=delta.y;
           next[i*n+hike.index]-=delta.dot(hike.axis);
         }
-        if (pass && t===i*dt) effort(pose,frame,i,next,(i-1)*n);
+        if (pass && !refining && t===i*dt) effort(pose,frame,i,next,(i-1)*n);
       }
       const previous=path; path=next; next=previous;
     }
     return (body,soles,time)=>{
       const s=Math.min(time/dt,last), i=Math.floor(s), j=Math.min(last,i+1);
       for (let k=0;k<n;k++) seed[k]=path[i*n+k]*(1-s+i)+path[j*n+k]*(s-i);
-      return solve(body,soles,armMotion(time,body),free(time),ground(time),seed);
+      const attention=watch(time);
+      return solve(body,soles,armMotion(time,body),free(time),ground(time),attention,
+        attention ? model.at(time,frame).y : 0,seed);
     };
   };
 }
