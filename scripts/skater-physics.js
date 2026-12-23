@@ -165,6 +165,19 @@ export async function checkSkater(attempt) {
       rig.bones.get('tail_jnt1').getWorldQuaternion(tailBase);
       rig.bones.get('下半身').getWorldQuaternion(rotation);
       assert.ok(tailBase.angleTo(rotation)<1e-6,`${sample}: tail socket separated from the waist`);
+      if (t===0) {
+        // A tail can be perfectly attached to a pelvis that the fit
+        // turned away from the stance. Check its whole ground projection.
+        const [left,right]=body.legs;
+        const lateral=axis.subVectors(left.hip,right.hip).setY(0).normalize();
+        const behind=back.set(lateral.z,0,-lateral.x);
+        const socket=position('tail_jnt1');
+        for (const end of ['tail_jnt7','tail_jnt13','tail_jnt17']) {
+          const trail=relative.subVectors(position(end),socket);
+          assert.ok(trail.dot(behind)>.3 && Math.abs(trail.dot(lateral))<.09,
+            `${sample}: ${end} swung across the stance at setup`);
+        }
+      }
       if (t%24===0 || t>=model.release && t<=model.land || t===rolling) {
         rig.mesh.updateMatrixWorld(true);
         checkGeometry(sample);

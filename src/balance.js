@@ -445,6 +445,11 @@ export function balancePose(bind,legs) {
       ease((meet-t)/(model.drag ? 90 : 70))),0,1);
     const {landing}=model;
     function poseAt(t,body,soles,seed,out,deckY,start) {
+      // The loaded stance already sets the pelvis heading from both
+      // feet. Don't counter-turn the waist (and tail) to accommodate
+      // the open shoulders. Free that correction as the rider unloads.
+      open.high=26*rad*ease((t-model.snap+100)/100);
+      open.low=-open.high;
       const rise=landing ? ease((t-landing.rolling)/landing.rise) : 0;
       const watch=.81*ease((t-model.snap)/Math.max(1,focus-model.snap))*(1-rise);
       if (watch && deckY===undefined) deckY=model.at(t,frame).y;
