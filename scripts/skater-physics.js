@@ -159,8 +159,13 @@ export async function checkSkater(attempt) {
       if (t===rolling) assert.ok(gaze.y<-.7,`${tricks[k]}: keep looking down through compression`);
       if (t===rolling+rise/2) assert.ok(gaze.y<-.25 && gaze.y>-.87,`${tricks[k]}: raise head with torso`);
       if (t===0 || t===model.finish) {
-        assert.ok(gaze.x*model.direction>.97 && Math.abs(eyes.y)<.16,
-          `${tricks[k]}: keep eyes level toward the obstacle and exit at ${t} ms`);
+        assert.ok(Math.abs(eyes.y)<.16,`${tricks[k]}: keep eyes level at ${t} ms`);
+        if (t===0) assert.ok(gaze.x*model.direction>.97,`${tricks[k]}: look toward the obstacle`);
+        else {
+          const facing=new Vector3(0,0,1).applyQuaternion(chest).setY(0).normalize();
+          assert.ok(gaze.z*facing.z>0 && gaze.x*model.direction<.96 && gaze.angleTo(facing)>.2,
+            `${tricks[k]}: relax the neck partway toward the shoulders on exit`);
+        }
         const shoulders=position('左腕').sub(position('右腕')).normalize();
         const hips=position('左足D').sub(position('右足D')).setY(0).normalize();
         assert.ok(model.direction*(hips.z-shoulders.z)>.1,

@@ -33,7 +33,7 @@ export function balancePose(bind,legs) {
   const root=new Vector3(), mass=new Vector3(), delta=new Vector3();
   const spin=new Quaternion(), q=new Quaternion(), plane=new Vector3(), along=new Vector3();
   const chest=new Quaternion(), pelvis=new Quaternion(), torso=new Vector3(), waistArm=new Vector3();
-  const forward=new Quaternion();
+  const travel=new Quaternion(), forward=new Quaternion();
 
   const params=[], r=new Float64Array(8), A=new Float64Array(8*9);
   function angle(low,high,weight) {
@@ -188,7 +188,7 @@ export function balancePose(bind,legs) {
     }
     return r[row]<-.0001;
   }
-  function solve(body,soles,upper,free,ground,watch,deckY,seed,out) {
+  function solve(body,soles,upper,free,ground,watch,rise,deckY,seed,out) {
     if (!seed) for (const side of steer) for (const p of side) p.value=0;
     const [left,right]=body.legs;
     delta.subVectors(left.hip,right.hip).normalize();
@@ -200,6 +200,10 @@ export function balancePose(bind,legs) {
     // clear a knee must not whip both hands around with the pelvis.
     swing.axis.crossVectors(upper.across,upper.up);
     const facing=Math.atan2(-upper.across.z,upper.across.x);
+    // As the rider stands up, release some neck twist toward the
+    // shoulders' heading without copying their lean or bank.
+    forward.copy(travel);
+    if (rise) forward.slerp(spin.setFromAxisAngle(Y,facing),.45*rise);
     delta.copy(upper.up).applyQuaternion(spin.setFromAxisAngle(Y,-facing));
     hinge.value=clamp(Math.atan2(delta.z,delta.y),0,hinge.high);
     bank.value=clamp(Math.asin(-delta.x),bank.low,bank.high);
@@ -323,7 +327,7 @@ export function balancePose(bind,legs) {
   // gets the same bend plane as playback, and the projection at display
   // time preserves the mass and contacts even between the 8 ms knots.
   return (model,armMotion)=>{
-    forward.setFromAxisAngle(Y,model.direction*Math.PI/2);
+    travel.setFromAxisAngle(Y,model.direction*Math.PI/2);
     const dt=8, last=Math.ceil(model.finish/dt), n=params.length;
     const frame={}, feet=legs.map(()=>({position:new Vector3(),quaternion:new Quaternion()}));
     const seed=new Float64Array(n);
@@ -343,8 +347,12 @@ export function balancePose(bind,legs) {
     const free=t=>clamp(Math.min((t-model.release)/65,
       model.paths ? ease((meet-t)/90) : (meet-t)/30),0,1);
     const {landing}=model;
-    const watch=t=>.81*ease((t-model.snap)/Math.max(1,focus-model.snap))*
-      (landing ? 1-ease((t-landing.rolling)/landing.rise) : 1);
+    function poseAt(t,body,soles,seed,out,deckY) {
+      const rise=landing ? ease((t-landing.rolling)/landing.rise) : 0;
+      const watch=.81*ease((t-model.snap)/Math.max(1,focus-model.snap))*(1-rise);
+      if (watch && deckY===undefined) deckY=model.at(t,frame).y;
+      return solve(body,soles,armMotion(t,body),free(t),ground(t),watch,rise,deckY,seed,out);
+    }
     const effort=poseEffort(model,dt,footOffset);
     // Propagate the reach required at a straight knee back into the
     // approach and forward into recovery. Limit ankle changes in both
@@ -387,8 +395,7 @@ export function balancePose(bind,legs) {
             for (let k=0;k<n;k++) seed[k]+=path[start+k]/(2*radius+1);
           }
         }
-        const pose=solve(body,feet,armMotion(t,body),free(t),ground(t),watch(t),frame.y,
-          pass ? seed : null,next.subarray(i*n,(i+1)*n));
+        const pose=poseAt(t,body,feet,pass ? seed : null,next.subarray(i*n,(i+1)*n),frame.y);
         if (pass===passes-1) continue;
         // A leg raised out to the side needs the pelvis to turn with
         // it. Descend on abduction beyond 45° about the two hip-line
@@ -407,9 +414,7 @@ export function balancePose(bind,legs) {
     return (body,soles,time)=>{
       const s=Math.min(time/dt,last), i=Math.floor(s), j=Math.min(last,i+1);
       for (let k=0;k<n;k++) seed[k]=path[i*n+k]*(1-s+i)+path[j*n+k]*(s-i);
-      const attention=watch(time);
-      return solve(body,soles,armMotion(time,body),free(time),ground(time),attention,
-        attention ? model.at(time,frame).y : 0,seed);
+      return poseAt(time,body,soles,seed);
     };
   };
 }
