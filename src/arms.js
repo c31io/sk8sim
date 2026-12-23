@@ -69,6 +69,15 @@ export function armMotion(model) {
     left.copy(across).multiplyScalar(out).setY(down);
     right.copy(across).multiplyScalar(-out).setY(down);
 
+    // Share a quarter of the remaining turn from the hip heading to
+    // the travel line. Twist around the inclined spine, not world Y:
+    // looking ahead shouldn't steer the hips or swing the lean sideways.
+    const heading=Math.atan2(model.direction*across.x,-model.direction*across.z);
+    rotation.setFromAxisAngle(up,.25*heading);
+    across.applyQuaternion(rotation);
+    left.applyQuaternion(rotation);
+    right.applyQuaternion(rotation);
+
     // World-axis turns already have the correct sign in either stance.
     // Recover to neutral through knee absorption; no integrated history
     // is needed after roll-away or carried across playback seeks.

@@ -8,31 +8,6 @@ import { loadSkin } from './pmx.js';
 const up=new Vector3(0,1,0), across=new Vector3(1,0,0);
 const sides=['左','右'];
 
-// Look into the run-up, track the deck through the catch, then pick up
-// the exit line. Travel, not the nose of a spinning deck, sets the heading.
-function watch(model) {
-  const {direction,settings:{hand},obstacle,snap,release,land,catchTime}=model;
-  const origin=hand<0 ? Math.PI : 0;
-  const result=new Quaternion(), pitch=new Quaternion();
-  const smooth=x=>x<=0 ? 0 : x>=1 ? 1 : x*x*(3-2*x);
-  const pickUp=Math.min(land,catchTime??obstacle?.time??land);
-  return (time,body,f)=>{
-    const focus=smooth((time-snap+150)/(release-snap+220));
-    const exit=smooth((time-pickUp)/(land-pickUp+240));
-    // Aim low on the obstacle to judge distance. Use the integrated COM
-    // as an eye-height reference, independent of the last rendered pose.
-    const eye=body.center.y+.35, lead=direction*body.center.x;
-    const distance=obstacle ? direction*(obstacle.x-f.x) : 2.4;
-    const approach=Math.atan2(eye-.25*(obstacle?.height??0),Math.max(.45,distance-lead));
-    const deck=Math.atan2(eye-f.y,Math.max(.2,.30-lead));
-    const line=Math.atan2(eye,2.4);
-    const down=(approach+(deck-approach)*focus)*(1-exit)+line*exit;
-    // Turn less across the shoulder as the board comes under the chin.
-    const yaw=origin+direction*hand*(1.23-.43*focus*(1-exit));
-    return result.setFromAxisAngle(up,yaw).multiply(pitch.setFromAxisAngle(across,down));
-  };
-}
-
 export async function createSkater() {
   return animateSkater(await loadSkin());
 }
@@ -67,7 +42,7 @@ export function animateSkater({mesh,bind,bones}) {
   function setup(model) {
     if (current===model) return;
     current=model;
-    trajectory=balance(model,armMotion(model),watch(model));
+    trajectory=balance(model,armMotion(model));
     fabric=clothMotion(bones,model,poseBody);
   }
 

@@ -830,6 +830,13 @@ function checkArms(m) {
     const pose=sample(t,body);
     for (const v of Object.values(pose)) near(v.length(),1);
     near(pose.across.dot(pose.up),0);
+    if (t===0 || t===m.finish) {
+      const [left,right]=body.legs;
+      const hips=new Vector3().subVectors(left.hip,right.hip).setY(0).normalize();
+      const opening=hips.angleTo(pose.across)*deg;
+      assert.ok(opening>8 && opening<32 && pose.across.z*m.direction<hips.z*m.direction,
+        `${m.trick}/${m.stance}/${m.mode}: shoulders should open toward travel, not the pop end`);
+    }
     assert.ok(pose.up.y>Math.cos(50/deg) && pose.across.x*hand>0,
       `excessive torso tilt or reversed shoulders at ${t} ms`);
     return pose;

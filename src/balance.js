@@ -1,4 +1,4 @@
-import { Quaternion, Vector3 } from 'three/webgpu';
+import { Matrix4, Quaternion, Vector3 } from 'three/webgpu';
 import { poseEffort } from './actuation.js';
 
 const X=new Vector3(1,0,0), Y=new Vector3(0,1,0), Z=new Vector3(0,0,1);
@@ -27,6 +27,7 @@ export function balancePose(bind,legs) {
   const root=new Vector3(), mass=new Vector3(), delta=new Vector3();
   const spin=new Quaternion(), q=new Quaternion(), plane=new Vector3(), along=new Vector3();
   const chest=new Quaternion(), pelvis=new Quaternion(), torso=new Vector3(), waistArm=new Vector3();
+  const shoulders=new Quaternion(), basis=new Matrix4();
 
   const params=[], r=new Float64Array(6), A=new Float64Array(42);
   function angle(low,high,weight) {
@@ -42,7 +43,7 @@ export function balancePose(bind,legs) {
   const result={root,chest,pelvis,neck:new Quaternion(),left:leftAim,right:rightAim};
   const tuck=angle(-18,32,1);
   const swivel=angle(-28,28,.9), open=angle(-26,26,.7);
-  const hinge=angle(0,60,.26), bank=angle(-28,28,.42), hike=angle(-34,34,.55);
+  const hinge=angle(0,60,.26), bank=angle(-28,28,.08), hike=angle(-34,34,.55);
   const links=legs.map((rig,i)=>({rig,i,
     pitch:angle(-24,24,.22),roll:angle(-20,20,.05),bend:angle(-50,38,.08),tilt:angle(-30,30,.08),
     twist:angle(-60,60,.45),flex:angle(5,150,.08),foot:new Quaternion(),
@@ -105,16 +106,18 @@ export function balancePose(bind,legs) {
       return;
     }
   }
-  function solve(body,soles,upper,aim,free,ground,seed,out) {
+  function solve(body,soles,upper,direction,free,ground,seed,out) {
     const [left,right]=body.legs;
     delta.subVectors(left.hip,right.hip).normalize();
     const yaw=Math.atan2(-delta.z,delta.x);
     hike.value=clamp(Math.asin(delta.y),hike.low,hike.high);
-    const facing=Math.atan2(-upper.across.z,upper.across.x);
-    spin.setFromAxisAngle(Y,-facing);
-    delta.copy(upper.up).applyQuaternion(spin);
+    // Fit forward and sideways lean in the hip frame. Twisting a bent
+    // torso raises one shoulder, but that isn't a sideways lean.
+    delta.crossVectors(upper.across,upper.up);
+    shoulders.setFromRotationMatrix(basis.makeBasis(upper.across,upper.up,delta));
+    delta.copy(upper.up).applyQuaternion(spin.setFromAxisAngle(Y,-yaw));
     hinge.value=clamp(Math.atan2(delta.z,delta.y),0,hinge.high);
-    bank.value=clamp(Math.asin(upper.across.y),bank.low,bank.high);
+    bank.value=clamp(Math.asin(-delta.x),bank.low,bank.high);
     tuck.value=swivel.value=open.value=swing.value=reach.value=0;
     for (const l of links) {
       const {i,foot}=l, leg=body.legs[i];
@@ -149,18 +152,24 @@ export function balancePose(bind,legs) {
       pelvis.multiply(spin.setFromAxisAngle(Z,hike.value));
       tuck.axis.copy(X).applyQuaternion(pelvis);
       pelvis.multiply(spin.setFromAxisAngle(X,tuck.value));
-      chest.setFromAxisAngle(Y,facing+swivel.value);
+      chest.setFromAxisAngle(Y,yaw+swivel.value);
       hinge.axis.copy(X).applyQuaternion(chest);
       chest.multiply(spin.setFromAxisAngle(X,hinge.value));
       bank.axis.copy(Z).applyQuaternion(chest);
       chest.multiply(spin.setFromAxisAngle(Z,bank.value));
+      // Let contact projection adjust the lean without winding the
+      // shoulders back around the spine to solve an ankle error.
+      delta.copy(Y).applyQuaternion(chest);
+      chest.setFromUnitVectors(upper.up,delta).multiply(shoulders);
       waistArm.copy(pivot).applyQuaternion(pelvis);
       torso.copy(chestMoment).applyQuaternion(chest);
       root.copy(body.center).sub(hands).addScaledVector(waistArm,-waistLoad).sub(torso);
-      // Share a bounded turn equally between the neck and head. Use this
-      // same neck rotation for the head mass and the deforming skeleton.
-      const angle=chest.angleTo(aim);
-      result.neck.copy(chest).slerp(aim,angle>80*rad ? 40*rad/angle : .5);
+      // Project travel onto the plane normal to the spine. Share only
+      // axial rotation between neck and head; the eyes can monitor the
+      // board without a nod. Use this same pose for the head mass.
+      delta.set(direction,0,0).applyQuaternion(q.copy(chest).invert());
+      const look=clamp(Math.atan2(delta.x,delta.z),-68*rad,68*rad);
+      result.neck.copy(chest).multiply(spin.setFromAxisAngle(Y,look/2));
       root.addScaledVector(delta.copy(headOffset).applyQuaternion(result.neck),-head);
       for (const l of links) {
         const {i,rig,lower,upper,shin,thigh,offset}=l;
@@ -215,7 +224,7 @@ export function balancePose(bind,legs) {
   // Project a smoothed trajectory, not the previous displayed pose. A seek
   // gets the same bend plane as playback, and the projection at display
   // time preserves the mass and contacts even between the 8 ms knots.
-  return (model,armMotion,gaze)=>{
+  return (model,armMotion)=>{
     const dt=8, last=Math.ceil(model.finish/dt), n=params.length;
     const frame={}, feet=legs.map(()=>({position:new Vector3(),quaternion:new Quaternion()}));
     const seed=new Float64Array(n);
@@ -257,7 +266,7 @@ export function balancePose(bind,legs) {
             for (let k=0;k<n;k++) seed[k]+=path[start+k]/(2*radius+1);
           }
         }
-        const pose=solve(body,feet,armMotion(t,body),gaze(t,body,frame),free(t),ground(t),
+        const pose=solve(body,feet,armMotion(t,body),model.direction,free(t),ground(t),
           pass ? seed : null,next.subarray(i*n,(i+1)*n));
         if (pass===passes-1) continue;
         // A leg raised out to the side needs the pelvis to turn with
@@ -277,7 +286,7 @@ export function balancePose(bind,legs) {
     return (body,soles,time)=>{
       const s=Math.min(time/dt,last), i=Math.floor(s), j=Math.min(last,i+1);
       for (let k=0;k<n;k++) seed[k]=path[i*n+k]*(1-s+i)+path[j*n+k]*(s-i);
-      return solve(body,soles,armMotion(time,body),gaze(time,body,model.at(time,frame)),free(time),ground(time),seed);
+      return solve(body,soles,armMotion(time,body),model.direction,free(time),ground(time),seed);
     };
   };
 }

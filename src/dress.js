@@ -2,6 +2,7 @@ import { BufferAttribute, DynamicDrawUsage, Quaternion, Vector3 } from 'three/we
 
 const point=()=>new Vector3();
 const up=new Vector3(0,1,0);
+const down=new Vector3(0,-1,0);
 const saturate=x=>Math.min(1,Math.max(0,x));
 
 // UV cuts duplicate vertices. Weld only the fabric solver's particles, not
@@ -84,12 +85,14 @@ export function dressMotion(mesh,bones) {
     side.subVectors(legs[0].start,legs[1].start).setY(0).normalize();
     forward.crossVectors(side,up);
     yaw.setFromAxisAngle(up,Math.atan2(-side.z,side.x));
-    // Separate flexion from splay. A shortest-arc swing from straight
-    // down flips the fold direction when the knee rises above the hip.
+    // Carry the fabric through a horizontal reach with the thigh's
+    // lateral component. This keeps the front fold over a raised knee
+    // without twisting the panel when the thigh points almost sideways
+    // and the sagittal projection no longer determines a useful pitch.
     for (const {axis,swing} of legs) {
-      const pitch=Math.atan2(axis.dot(forward),-axis.y);
-      const splay=Math.asin(Math.max(-1,Math.min(1,axis.dot(side))));
-      swing.setFromAxisAngle(side,-pitch).multiply(turn.setFromAxisAngle(forward,splay));
+      const lateral=axis.dot(side);
+      direction.copy(side).multiplyScalar(lateral).addScaledVector(forward,Math.sqrt(Math.max(0,1-lateral*lateral)));
+      swing.setFromUnitVectors(direction,axis).multiply(turn.setFromUnitVectors(down,direction));
     }
     panels[0].root.parent.getWorldQuaternion(parent).invert();
     for (const {root,axis,sin,cos} of panels) {
