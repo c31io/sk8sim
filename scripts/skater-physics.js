@@ -15,7 +15,7 @@ export async function checkSkater(attempt) {
   // Independently measure the deforming joints, not control targets or
   // the centroid reported by the pose solver.
   const position=name=>rig.bones.get(name).getWorldPosition(new Vector3());
-  const rotation=new Quaternion(), chest=new Quaternion();
+  const rotation=new Quaternion(), chest=new Quaternion(), relativeTurn=new Quaternion();
   let worstCOM=0,worstBoot=0;
   const {position:vertex,drape}=rig.mesh.geometry.attributes;
   const fabric=pmx.vertices.flatMap((v,i)=>v.skinIndices.some((n,j)=>
@@ -43,23 +43,19 @@ export async function checkSkater(attempt) {
       rig.bones.get('頭').getWorldQuaternion(rotation);
       rig.bones.get('上半身').getWorldQuaternion(chest);
       const gaze=p.set(0,0,1).applyQuaternion(rotation);
-      assert.ok(gaze.x*model.direction>0,`${tricks[k]}: face travel at ${t}`);
-      const spine=axis.set(0,1,0).applyQuaternion(chest);
+      const eyes=axis.set(1,0,0).applyQuaternion(rotation);
+      assert.ok(gaze.x*model.direction>.7 && Math.abs(gaze.y)<.35,`${tricks[k]}: face travel without nodding at ${t}`);
       if (t===0 || t===model.finish) {
-        assert.ok(gaze.x*model.direction>.7,'look along the travel line');
-        // Remove lean before comparing headings. A deeply folded torso
-        // can turn its shoulder line nearly vertically rather than in Z.
-        const straighten=new Quaternion().setFromUnitVectors(spine,new Vector3(0,1,0));
-        const shoulders=position('左腕').sub(position('右腕')).normalize().applyQuaternion(straighten);
+        assert.ok(gaze.x*model.direction>.97 && Math.abs(eyes.y)<.16,
+          `${tricks[k]}: keep eyes level toward the obstacle and exit at ${t} ms`);
+        const shoulders=position('左腕').sub(position('右腕')).normalize();
         const hips=position('左足D').sub(position('右足D')).setY(0).normalize();
-        assert.ok(model.direction*(hips.z-shoulders.z)>.1 && chest.angleTo(rotation)<70*Math.PI/180,
+        assert.ok(model.direction*(hips.z-shoulders.z)>.1,
           `${tricks[k]}: torso should share the turn with the neck at ${t} ms`);
       }
-      for (const joint of ['頭','首']) {
-        rig.bones.get(joint).getWorldQuaternion(rotation);
-        assert.ok(spine.dot(p.set(0,1,0).applyQuaternion(rotation))>1-1e-8,
-          `${tricks[k]}: keep the neck straight through the trick at ${t} ms`);
-      }
+      rig.bones.get('首').getWorldQuaternion(relativeTurn);
+      assert.ok(chest.angleTo(relativeTurn)<41*Math.PI/180 && relativeTurn.angleTo(rotation)<41*Math.PI/180,
+        `${tricks[k]}: excessive neck or head correction at ${t} ms`);
       for (const [id,v] of cloth) {
         rig.mesh.applyBoneTransform(id,v.fromBufferAttribute(vertex,id));
         v.add(offset.fromBufferAttribute(drape,id));

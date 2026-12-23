@@ -834,7 +834,7 @@ function checkArms(m) {
       const [left,right]=body.legs;
       const hips=new Vector3().subVectors(left.hip,right.hip).setY(0).normalize();
       const opening=hips.angleTo(pose.across)*deg;
-      assert.ok(opening>8 && opening<32 && pose.across.z*m.direction<hips.z*m.direction,
+      assert.ok(opening>(t===0 ? 24 : 8) && opening<(t===0 ? 46 : 32) && pose.across.z*m.direction<hips.z*m.direction,
         `${m.trick}/${m.stance}/${m.mode}: shoulders should open toward travel, not the pop end`);
     }
     assert.ok(pose.up.y>Math.cos(50/deg) && pose.across.x*hand>0,

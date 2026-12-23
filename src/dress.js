@@ -69,9 +69,13 @@ export function dressMotion(mesh,bones) {
       if (t<-.03) continue;
       delta.addScaledVector(axis,-Math.max(0,Math.min(.376,t)));
       const radius=.114-.035*saturate((t-.12)/.26);
-      const weight=Math.max(saturate((axis.y-.4)*3),saturate((radius+.04-delta.length())/.04),saturate(z*3))*saturate((t+.03)/.09);
+      // A splayed thigh can pass through a side panel before a single
+      // vertex enters the capsule. Carry the material in its path over
+      // the knee as it approaches horizontal, just like the front fold.
+      const sweep=saturate(axis.dot(radial)*2)*saturate((axis.y+.35)/.35);
+      const weight=Math.max(sweep,saturate((axis.y-.4)*3),saturate((radius+.04-delta.length())/.04),saturate(z*3))*saturate((t+.03)/.09);
       if (!weight) continue;
-      const lift=saturate(z*2+.5+Math.max(0,axis.y)*1.8);
+      const lift=Math.max(sweep,saturate(z*2+.5+Math.max(0,axis.y)*1.8));
       normal.copy(radial).applyQuaternion(turn.identity().slerp(swing,lift));
       p.addScaledVector(normal,weight*Math.max(0,radius-normal.dot(delta)));
     }

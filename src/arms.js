@@ -5,7 +5,9 @@ const ease=t=>t<=0 ? 0 : t>=1 ? 1 : t*t*(3-2*t);
 const recovery=({landing,land},t)=>landing ? 1-ease((t-land)/(landing.rolling-land)) : 1;
 // Abduction from hanging, in radians. Start on the upward drive, not
 // wheel release: in a hippie jump the deck never leaves the ground.
-const spread=(snap,t,weight)=>.47+.94*ease((t-snap+150)/220)*weight;
+const opening=(snap,t)=>ease((t-snap+150)/220);
+const spread=(snap,t,weight)=>.47+weight*(1.21*opening(snap,t)-.27);
+const vertical=new Vector3(0,1,0);
 
 const step=8, swing=1.6;
 // Each shoulder turns through q while its straight arm sweeps through
@@ -60,6 +62,12 @@ export function armMotion(model) {
     // Use the level hip heading so hiking one hip doesn't tip the chest.
     const [a,b]=body.legs;
     across.subVectors(a.hip,b.hip).setY(0).normalize();
+    // Approach with the chest open to the obstacle and arms hanging.
+    // Turn before hinging so the shoulders stay level in the crouch.
+    // As the arms spread, unwind into the smaller riding twist.
+    const heading=Math.atan2(model.direction*across.x,-model.direction*across.z);
+    const opened=opening(model.snap,time);
+    across.applyAxisAngle(vertical,(1-opened)*Math.max(-.76,Math.min(.76,.46*heading)));
     const hinge=.10*(a.flex+b.flex), forward=Math.sin(hinge);
     up.set(-across.z*forward,Math.cos(hinge),across.x*forward);
     const weight=recovery(model,time);
@@ -69,11 +77,7 @@ export function armMotion(model) {
     left.copy(across).multiplyScalar(out).setY(down);
     right.copy(across).multiplyScalar(-out).setY(down);
 
-    // Share a quarter of the remaining turn from the hip heading to
-    // the travel line. Twist around the inclined spine, not world Y:
-    // looking ahead shouldn't steer the hips or swing the lean sideways.
-    const heading=Math.atan2(model.direction*across.x,-model.direction*across.z);
-    rotation.setFromAxisAngle(up,.25*heading);
+    rotation.setFromAxisAngle(up,opened*.25*heading);
     across.applyQuaternion(rotation);
     left.applyQuaternion(rotation);
     right.applyQuaternion(rotation);

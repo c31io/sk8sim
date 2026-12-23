@@ -282,6 +282,14 @@ try {
     await click('Side');
     await page.fill('#time','0');
     await stage.screenshot({path:'.playwright/skater-drive.png'});
+    const box=await page.locator('canvas').boundingBox();
+    const cx=box.x+box.width/2, cy=box.y+box.height/2;
+    await page.mouse.move(cx,cy);
+    await page.mouse.down();
+    await page.mouse.move(cx-190,cy-7);
+    await page.mouse.up();
+    await stage.screenshot({path:'.playwright/skater-approach.png'});
+    await click('Side');
     const drivePixels=await pixels();
     // Two input events can land within one WebGPU animation frame. The
     // second pose must not reuse the first event's airborne bone matrices.
