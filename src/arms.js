@@ -2,13 +2,18 @@ import { Euler, Quaternion, Vector3 } from 'three/webgpu';
 import { height } from './anthropometry.js';
 
 const ease=t=>t<=0 ? 0 : t>=1 ? 1 : t*t*(3-2*t);
-// Let the hands finish their descent as the rider starts to rise.
-const settled=({landing,finish})=>landing ? landing.rolling+.05*landing.rise : finish;
-const recovery=(model,t)=>model.landing ? 1-ease((t-model.land)/(settled(model)-model.land)) : 1;
+// Let the momentum response die away with the landing impulse, not
+// the reach that counterbalances the folded torso.
+const absorption=(model,t)=>model.landing ? ease((t-model.land)/(model.landing.rolling-model.land)) : 0;
 // Abduction from hanging, in radians. Start on the upward drive, not
 // wheel release: in a hippie jump the deck never leaves the ground.
 const opening=(snap,t)=>ease((t-snap+150)/220);
-const spread=(snap,t,weight)=>.47+weight*(1.21*opening(snap,t)-.27);
+function spread(model,t,opened,fold) {
+  // Jump: sweep out from a low backswing, then soften on descent.
+  // Keep the elbows up beside the chest until the legs start to rise.
+  const descend=model.landing ? ease((t-model.land+120)/120) : 0;
+  return .20+1.21*opened-.33*descend+.47*fold;
+}
 const vertical=new Vector3(0,1,0);
 
 const step=8, swing=1.6;
@@ -21,7 +26,7 @@ export const upperFraction=.46;
 const moment=(a,b)=>a*a+(1+swing)*a*b/2+swing*b*b/3;
 
 function excursions(model) {
-  const stop=settled(model);
+  const stop=model.landing?.rolling ?? model.finish;
   const count=Math.ceil(stop/step);
   const angles=new Float32Array(3*(count+1));
   const trim=new Float32Array(2*(count+1));
@@ -48,7 +53,7 @@ function excursions(model) {
     const dz=frame.riderZ-frame.z+response*(frame.riderVz-frame.vz);
     trim[j]=trim[j-2]+blend*(dx-trim[j-2]);
     trim[j+1]=trim[j-1]+blend*(dz-trim[j-1]);
-    const open=spread(model.snap,t,recovery(model,t));
+    const open=spread(model,t,opening(model.snap,t),absorption(model,t));
     const down=-.68*Math.cos(open), out=.68*Math.sin(open);
     // The two lateral offsets cancel in the centroid. Remove the shared
     // vertical offset's orbital term to match spin about the upper COM.
@@ -78,7 +83,10 @@ export function armMotion(model) {
     lever.copy(up).multiplyScalar(.20).addScaledVector(across,side*.18).addScaledVector(arm,.34);
     arm.addScaledVector(lever.crossVectors(correction,lever),1/.34).normalize();
   }
-  const pole=new Vector3(), axis=new Vector3();
+  // Rear means trailing in travel, not necessarily the popping side.
+  const rear=-model.direction*model.settings.hand;
+  const trailing=rear===1 ? left : right;
+  const pole=new Vector3(), axis=new Vector3(), facing=new Vector3();
   function bend(arm,fore,flex,lift) {
     // Let the elbow trail the reach. A hanging hand comes forward;
     // with the arm spread it also drops below the raised elbow.
@@ -105,7 +113,7 @@ export function armMotion(model) {
     // Use the level hip heading so hiking one hip doesn't tip the chest.
     const [a,b]=body.legs;
     across.subVectors(a.hip,b.hip).setY(0).normalize();
-    // Approach with the chest open to the obstacle and arms hanging.
+    // Approach with the chest open to the obstacle.
     // Turn before hinging so the shoulders stay level in the crouch.
     // As the arms spread, unwind into the smaller riding twist.
     const heading=Math.atan2(model.direction*across.x,-model.direction*across.z);
@@ -113,12 +121,18 @@ export function armMotion(model) {
     across.applyAxisAngle(vertical,(1-opened)*Math.max(-.76,Math.min(.76,.46*heading)));
     const hinge=.10*(a.flex+b.flex), forward=Math.sin(hinge);
     up.set(-across.z*forward,Math.cos(hinge),across.x*forward);
-    const weight=recovery(model,time);
+    const fold=absorption(model,time), weight=1-fold;
     const relax=model.landing ? ease((time-model.landing.rolling)/model.landing.rise) : 0;
-    const open=spread(model.snap,time,weight)-.15*relax;
+    const open=(1-relax)*spread(model,time,opened,fold)+.32*relax;
     const out=Math.sin(open), down=-Math.cos(open);
     left.copy(across).multiplyScalar(out).setY(down);
     right.copy(across).multiplyScalar(-out).setY(down);
+    if (model.trick<4 && opened<1) {
+      // A straight jump needs no yaw wind-up. Sweep the trailing arm
+      // behind the shoulder and outside the knee, not across the lap.
+      facing.set(-across.z,0,across.x);
+      trailing.addScaledVector(across,rear*.32*(1-opened)).addScaledVector(facing,-.36*(1-opened)).normalize();
+    }
 
     rotation.setFromAxisAngle(up,opened*.25*heading);
     across.applyQuaternion(rotation);
@@ -128,7 +142,7 @@ export function armMotion(model) {
     // World-axis turns already have the correct sign in either stance.
     // Recover to neutral through knee absorption; no integrated history
     // is needed after roll-away or carried across playback seeks.
-    if (!weight) return articulate(a,b,0);
+    if (!weight) return articulate(a,b,1-relax);
     const u=time/step, index=Math.floor(u), f=u-index;
     const i=3*index, j=Math.min(i+3,angles.length-3);
     const x=weight*angle(angles,i,j,f,.23);
@@ -144,6 +158,6 @@ export function armMotion(model) {
     correction.set(dz,0,-dx).multiplyScalar(opened*weight*.55/Math.hypot(.23,dx,dz));
     counterbalance(left,1);
     counterbalance(right,-1);
-    return articulate(a,b,opened*weight);
+    return articulate(a,b,opened);
   };
 }

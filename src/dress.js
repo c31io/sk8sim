@@ -13,11 +13,18 @@ function fabric(mesh) {
   const {position,skinIndex,skinWeight,drape:offset}=geometry.attributes;
   const skirt=skeleton.bones.map(b=>b.name.startsWith('裙子_'));
   const sewn=new Map(), samples=new Map(), particles=[], edges=[];
+  const auxiliary=new Set();
   let first=position.count,last=0;
   for (let i=0;i<position.count;i++) {
     let j=0;
     while (j<4 && !(skinWeight.getComponent(i,j)>0 && skirt[skinIndex.getComponent(i,j)])) j++;
     if (j===4) continue;
+    // The waistband blends panel weights with a few chest-mounted
+    // controls outside the panel hierarchy.
+    for (let k=0;k<4;k++) {
+      const index=skinIndex.getComponent(i,k);
+      if (!skirt[index] && skinWeight.getComponent(i,k)>0) auxiliary.add(skeleton.bones[index]);
+    }
     first=Math.min(first,i); last=i;
     const rest=point().fromBufferAttribute(position,i);
     const key=`${rest.x.toFixed(4)},${rest.y.toFixed(4)},${rest.z.toFixed(4)}`;
@@ -42,13 +49,13 @@ function fabric(mesh) {
     used.add(key);
     edges.push({a:a.p,b:b.p,length:1.15*a.rest.distanceTo(b.rest)});
   }
-  return {particles,edges,samples,offset,first,last};
+  return {particles,edges,samples,auxiliary,offset,first,last};
 }
 
 // Sixteen continuous columns, not the almost unweighted *_skirtA/B/C
 // controls. Each can swing from its waistband pivot without stretching.
 export function dressMotion(mesh,bones,hipCenter) {
-  const {particles,edges,samples,offset,first,last}=fabric(mesh);
+  const {particles,edges,samples,auxiliary,offset,first,last}=fabric(mesh);
   const panels=Array.from({length:16},(_,i)=>{
     const joints=Array.from({length:12},(_,j)=>bones.get(`裙子_${j}_${i}`));
     return {root:joints[0],axis:joints[1].position.clone().normalize(),
@@ -161,6 +168,7 @@ export function dressMotion(mesh,bones,hipCenter) {
     }
     // Resolve the actual weighted surface between the bones. Starting
     // from the current skin, rather than the last draw, also works on seek.
+    for (const bone of auxiliary) bone.updateWorldMatrix(true,false);
     for (const [i,{particle,skin}] of samples) {
       mesh.applyBoneTransform(i,skin.fromBufferAttribute(position,i));
       particle.anchor.copy(skin);

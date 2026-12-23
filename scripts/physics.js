@@ -862,14 +862,15 @@ function checkArms(m) {
       `excessive torso tilt or reversed shoulders at ${t} ms`);
     return pose;
   }
-  const crouch=seek(0).up.y;
+  const start=seek(0), crouch=start.up.y;
+  const stagger=start.left.y-start.right.y;
   assert.ok(crouch>Math.cos(35/deg) && crouch<Math.cos(10/deg),'moderate forward hinge in the crouch');
   assert.ok(seek(m.snap+m.overlap).up.y>crouch,'chest rises as the knees extend');
   if (!m.trick) {
     // The two-foot jump has a level hip line. Reversing the leading push
-    // reverses the shoulder bank and the relative rise of the two hands.
+    // reverses the bank and relative rise from an asymmetric setup.
     const drive=seek(120);
-    assert.ok(drive.across.y*hand*m.direction>0 && (drive.left.y-drive.right.y)*hand*m.direction>0,
+    assert.ok(drive.across.y*hand*m.direction>0 && (drive.left.y-drive.right.y-stagger)*hand*m.direction>0,
       'shoulders and arms must take up the staggered drive impulse');
   }
   const middle=Math.round((m.release+m.land)/2);
@@ -877,9 +878,15 @@ function checkArms(m) {
   assert.ok(open.left.dot(open.right)<-.8,'spread the arms in flight');
   const before=open.right.clone();
   seek(m.land);
-  for (const t of [m.landing.rolling,0]) {
-    const rest=seek(t);
-    assert.ok(rest.left.y<-.6 && rest.right.y<-.6,'arms settle as the knees absorb the landing');
+  const folded=seek(m.landing.rolling);
+  assert.ok(folded.left.dot(folded.across)>.8 && folded.right.dot(folded.across)<-.8 &&
+    Math.min(folded.left.y,folded.right.y)>-.25,'balance the landing fold with both elbows out at chest height');
+  const setup=seek(0);
+  assert.ok(setup.left.y<-.6 && setup.right.y<-.6,'start with low arms');
+  if (m.trick<4) {
+    const side=-m.direction*hand;
+    const rear=side===1 ? setup.left : setup.right;
+    assert.ok(side*rear.dot(setup.across)>.25,'trailing arm opens outside the stance without a yaw wind-up');
   }
   const riding=seek(m.finish);
   assert.ok(riding.up.y>Math.cos(10/deg) && riding.left.y<-.95 && riding.right.y<-.95,

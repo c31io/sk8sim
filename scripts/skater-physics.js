@@ -24,6 +24,7 @@ export async function checkSkater(attempt) {
   const fabric=pmx.vertices.flatMap((v,i)=>v.skinIndices.some((n,j)=>
     v.skinWeights[j]>0 && pmx.bones[n].name.startsWith('裙子_')) ? [i] : []);
   const cloth=new Map(fabric.map(id=>[id,new Vector3()]));
+  const initialDrape=new Float32Array(3*fabric.length);
   const hem=fabric.filter(i=>vertex.getZ(i)<-.14 && Math.abs(vertex.getX(i))<.06 && vertex.getY(i)<.85);
   assert.ok(hem.length,'rear hem samples');
   const back=new Vector3();
@@ -161,6 +162,9 @@ export async function checkSkater(attempt) {
       actor.pose(body,soles,t);
       const sample=`${label} at ${t} ms`;
       checkPose(sample,t-lastTime);
+      rig.bones.get('tail_jnt1').getWorldQuaternion(tailBase);
+      rig.bones.get('下半身').getWorldQuaternion(rotation);
+      assert.ok(tailBase.angleTo(rotation)<1e-6,`${sample}: tail socket separated from the waist`);
       if (t%24===0 || t>=model.release && t<=model.land || t===rolling) {
         rig.mesh.updateMatrixWorld(true);
         checkGeometry(sample);
@@ -170,6 +174,19 @@ export async function checkSkater(attempt) {
         arm.elbow.getWorldPosition(arm.b);
         arm.wrist.getWorldPosition(arm.c);
         arm.tip.getWorldPosition(arm.d);
+      }
+      if (t===0 || t===rolling || t===model.finish) {
+        const rear=model.direction===model.settings.hand ? 1 : 0;
+        axis.subVectors(armLinks[rear].a,armLinks[1-rear].a).normalize();
+        if (t===0 && k<4) {
+          const {a,c}=armLinks[rear];
+          assert.ok(relative.subVectors(c,a).dot(axis)>.10,`${sample}: rear wrist crossed into the stance`);
+        }
+        for (const {a,b,c} of armLinks) {
+          if (t===rolling) assert.ok(b.y>a.y-.13 && Math.abs(relative.subVectors(c,a).dot(axis))>.10,
+            `${sample}: arm dropped into the landing fold`);
+          if (t===model.finish) assert.ok(c.y<a.y-.34,`${sample}: arm did not relax at the side`);
+        }
       }
       for (const side of ['左','右']) {
         const hip=position(side+'足D'), knee=position(side+'ひざD'), ankle=position(side+'足首D');
@@ -194,12 +211,12 @@ export async function checkSkater(attempt) {
           previous.copy(rotation);
         }
       }
-      rig.bones.get('tail_jnt1').getWorldQuaternion(tailBase);
       rig.bones.get('tail_jnt13').getWorldQuaternion(tailMid);
       bend.copy(tailBase).invert().multiply(tailMid);
       if (t===0) {
         initialBend.copy(bend);
         tip.getWorldPosition(startTip);
+        for (const [i,id] of fabric.entries()) initialDrape.set(drape.array.subarray(3*id,3*id+3),3*i);
       }
       if (t>=model.release && t<=model.land) flex=Math.max(flex,initialBend.angleTo(bend));
       assert.ok(tip.getWorldPosition(p).y>.27,`${tricks[k]}: tail ornament too close to ground at ${t} ms`);
@@ -336,6 +353,9 @@ export async function checkSkater(attempt) {
     assert.ok(flex>.12,`${tricks[k]}: tail must flex independently of the torso`);
     actor.pose(model.poseAt(soles,model.at(0),0),soles,0);
     assert.ok(tip.getWorldPosition(p).distanceTo(startTip)<1e-6,'reverse seek restores the tail');
+    for (const [i,id] of fabric.entries()) for (let j=0;j<3;j++) {
+      assert.equal(drape.array[3*id+j],initialDrape[3*i+j],`${label}: reverse seek changed dress vertex ${id}`);
+    }
     rig.bones.get('頭').getWorldQuaternion(rotation).invert();
     for (const {bone,initial,motion} of locks) {
       assert.ok(motion>.005,`${tricks[k]}: ${bone.name} stuck to the head`);

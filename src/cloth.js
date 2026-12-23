@@ -15,16 +15,21 @@ function panel(bones,[name,count,stride],samples) {
   const prefix=tail ? `${name}_jnt` : `${name}_01_jnt_`;
   const joints=Array.from({length:count},(_,i)=>bones.get(prefix+(i+1)));
   const links=[];
+  let socket;
   for (let i=0;i<count-1;i+=stride) {
     const rest=point();
     for (let j=i+1;j<=Math.min(i+stride,count-1);j++) rest.add(joints[j].position);
+    if (tail && i===0) {
+      socket=rest;
+      continue;
+    }
     const length=rest.length();
     links.push({bone:joints[i],length,p:point(),prev:point(),last:wide ? point() : null,
       axis:tail ? rest.normalize() : null,
       hang:tail ? null : new Quaternion().setFromUnitVectors(rest.normalize(),down),
       rotations:new Float32Array(4*samples)});
   }
-  return {links,root:joints[0],anchor:point(),wide};
+  return {links,root:joints[0],anchor:point(),wide,socket};
 }
 
 // Bake in simulation time, never from the last displayed frame. Work in
@@ -58,8 +63,9 @@ export function clothMotion(bones,locks,model,poseBody) {
   }));
   const chains=[...panels,tail,...hair];
   const scalp=new Quaternion(), local=new Quaternion(), bend=new Euler();
-  const lift=new Quaternion().setFromAxisAngle(new Vector3(1,0,0),.52);
+  const waist=bones.get('下半身');
   const tailFrame=new Quaternion(), target=new Quaternion();
+  const lateral=new Vector3(1,0,0);
   const rest=point(), direction=point(), carry=point();
   const drift=new Vector3().fromArray(model.velocity);
   const wind=new Vector3().fromArray(model.wind).sub(drift).multiplyScalar(dt);
@@ -217,7 +223,7 @@ export function clothMotion(bones,locks,model,poseBody) {
       const body=model.poseAt(feet,model.at(t,frame),t);
       poseBody(body,feet,t);
       offset.set(frame.x,0,frame.z).addScaledVector(drift,-t*.001);
-      bones.get('下半身').getWorldPosition(pelvis);
+      waist.getWorldPosition(pelvis);
       bones.get('首').getWorldPosition(neck);
       bones.get('頭').getWorldPosition(head);
       bones.get('頭').getWorldQuaternion(scalp);
@@ -233,11 +239,16 @@ export function clothMotion(bones,locks,model,poseBody) {
       }
       delta.subVectors(legs[0].hip,legs[1].hip);
       orientation.setFromAxisAngle(up,Math.atan2(-delta.z,delta.x));
-      tail.root.getWorldPosition(tail.anchor).add(offset);
-      tail.root.parent.getWorldQuaternion(turn);
-      target.copy(orientation).slerp(turn,.25).multiply(lift);
-      if (sample<0) tailFrame.copy(target);
-      else tailFrame.slerp(target,1-Math.exp(-dt/.04));
+      // The PMX parents the tail to the chest. Keep that attachment
+      // point but aim the first segment from the current pelvis. Only
+      // the free links beyond it have inertia, including during preroll.
+      waist.getWorldQuaternion(tailFrame);
+      tail.root.getWorldPosition(tail.anchor).add(offset)
+        .add(delta.copy(tail.socket).applyQuaternion(tailFrame));
+      // Carry the free length clear of the ground through compression.
+      // Let it settle into its bind curve as the rider stands.
+      const rise=model.landing ? Math.min(1,Math.max(0,(t-model.landing.rolling)/model.landing.rise)) : 0;
+      tailFrame.multiply(turn.setFromAxisAngle(lateral,.52*(1-rise*rise*(3-2*rise))));
       for (const {root,anchor,links} of panels) {
         root.getWorldPosition(anchor).add(offset);
         if (sample<0) {
@@ -258,6 +269,11 @@ export function clothMotion(bones,locks,model,poseBody) {
     const s=Math.min(time/step,last), i=Math.floor(s), j=Math.min(i+1,last);
     for (const {root,links} of chains) {
       root.parent.getWorldQuaternion(parent);
+      if (root===tail.root) {
+        waist.getWorldQuaternion(tailFrame);
+        root.quaternion.copy(parent).invert().multiply(tailFrame);
+        parent.copy(tailFrame);
+      }
       for (const {bone,rotations} of links) {
         orientation.fromArray(rotations,4*i).slerp(turn.fromArray(rotations,4*j),s-i);
         bone.quaternion.copy(parent).invert().multiply(orientation);
