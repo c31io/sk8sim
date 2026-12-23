@@ -335,7 +335,7 @@ export function balancePose(bind,legs) {
     // On a continuous grip stroke the knee must track the rolling shoe.
     // Prefer moving the hips early over winding the shin to its stop and
     // forcing the pelvis to turn abruptly when both contacts lock.
-    for (const l of links) l.twist.weight=model.paths ? .045 : .45;
+    for (const l of links) l.twist.weight=model.paths ? .012 : .45;
     const ground=t=>clamp(Math.max((model.snap-t)/100,(t-model.land)/70),0,1);
     // Keep the obstacle in view on approach. As the board comes up,
     // let the head cover most of the angle and the eyes do the rest.

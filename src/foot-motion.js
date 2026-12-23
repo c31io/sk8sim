@@ -1,7 +1,8 @@
 import { Quaternion, Vector3 } from 'three/webgpu';
 import { halfWidth, profile, railWidth } from './geometry.js';
 import { outside, forefoot, toe, heel, rim } from './sole.js';
-import { bodyFrame, legSolver, momentumSolver } from './legs.js';
+import { balanceMass, bodyFrame, legSolver, momentumSolver } from './legs.js';
+import { ollieMotion } from './ollie.js';
 
 const up = new Vector3(0,1,0);
 // Assumed active ankle recovery speed, radians per millisecond.
@@ -26,8 +27,8 @@ function glide(duration,turn,start,end,v0,v1) {
   };
 }
 
-// The shoe origin is the ball marker. Build the intended trajectories,
-// then solve both legs together around the externally integrated COM.
+// The shoe origin is the ball marker. During the ollie the joint chain
+// drives both markers; loaded contacts and other tricks use the grip IK.
 export function footMotion(model) {
   const {at,settings,snap,strike,land,landing,end,trick} = model;
   const {hand,spinScale,shoe} = settings;
@@ -251,6 +252,8 @@ export function footMotion(model) {
       clearRim(out,frame,false);
     }
     if (path) {
+      // Between release and plant these grip estimates are sampled only
+      // at planning events, never as playback targets for the legs.
       board.set(release.qx,release.qy,release.qz,release.qw).invert();
       shift.copy(from.position);
       shift.y-=release.y;
@@ -570,13 +573,18 @@ export function footMotion(model) {
     };
   });
   const solve=legSolver(model,supports), body=bodyFrame();
-  function sample(out,feet,frame,time) {
+  function gripPose(out,feet,frame,time) {
     pointToe=0;
     for (let i=0;i<2;i++) {
       anchors[i].set(0,0,0);
       paths[i](feet[i],frame,time);
     }
     solve(out,feet,anchors,frame,time,pointToe);
+  }
+  const airborne=bone && ollieMotion(model,gripPose,body,[pose(),pose()]);
+  function sample(out,feet,frame,time) {
+    if (!airborne || !airborne(out,feet,frame,time)) gripPose(out,feet,frame,time);
+    balanceMass(out,feet,shoe);
   }
   // Sampling either side, rather than differencing playback frames, also
   // works on pause, backward seeks and changes of playback speed.

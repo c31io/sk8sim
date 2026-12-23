@@ -787,12 +787,20 @@ function checkRearEdge(m,id) {
 }
 
 // A rigid shoe can bear on its rim while the ball sits above the concave.
-function soleGap(ball,q,i,length) {
+function soleGap(ball,q,i,length,subdivisions=1) {
   let gap=Math.abs(ball.z)<=halfWidth(ball.x) ? ball.y-.006-profile(ball.x,ball.z) : Infinity;
   const p=new Vector3();
-  for (const {x,z} of rim) {
-    p.set(i?-x:x,0,z).multiplyScalar(length).applyQuaternion(q).add(ball);
-    if (Math.abs(p.z)<=halfWidth(p.x)) gap=Math.min(gap,p.y-.006-profile(p.x,p.z));
+  // A banked edge can touch the rail halfway between two outline
+  // vertices. Check it by dense sampling, independently of the solver.
+  let prev=rim[0];
+  for (const point of rim) {
+    for (let j=1;j<=subdivisions;j++) {
+      const x=prev.x+(point.x-prev.x)*j/subdivisions;
+      const z=prev.z+(point.z-prev.z)*j/subdivisions;
+      p.set(i?-x:x,0,z).multiplyScalar(length).applyQuaternion(q).add(ball);
+      if (Math.abs(p.z)<=halfWidth(p.x)) gap=Math.min(gap,p.y-.006-profile(p.x,p.z));
+    }
+    prev=point;
   }
   return gap;
 }
@@ -886,6 +894,43 @@ const neutralHeading=setupHeading(0,5);
 assert.ok(setupHeading(.05,5)<neutralHeading-.02 && setupHeading(0,25)>neutralHeading+.1,
   'pelvis should follow the stance line and the toe bisector');
 
+function checkOllieSwing(m,pop,id) {
+  // With the deck fixed and the rear sole clear, a change of rider
+  // position must carry the whole free leg, not stretch it to the deck.
+  const guide=m.pulses.find(p=>p.strike && p.foot!==pop);
+  const mid=Math.round((m.strike+guide.width+m.level)/2);
+  const f=m.at(mid);
+  const before=m.moveFeet(joints,f,mid).legs[pop];
+  const ankle=before.ankle.clone(), ball=joints[pop].position.clone();
+  f.riderX+=.005;
+  const after=m.moveFeet(joints,f,mid).legs[pop];
+  near(after.ankle.x-ankle.x,.005);
+  near(joints[pop].position.x-ball.x,.005);
+
+  // A single dropped rim sample can change sole velocity sharply even
+  // when both reported hinge rates pass. Measure in deck coordinates.
+  const old=[new Vector3(),new Vector3()], velocity=[new Vector3(),new Vector3()];
+  const q=new Quaternion(), relative=new Quaternion(), p=new Vector3(), step=new Vector3();
+  const start=Math.floor(m.catchTime)-20;
+  for (let t=start;t<=m.catchTime+m.returns[0].width+10;t++) {
+    m.at(t,f);
+    m.moveFeet(joints,f,t);
+    q.set(f.qx,f.qy,f.qz,f.qw).invert();
+    for (let i=0;i<2;i++) {
+      p.copy(joints[i].position);
+      p.y-=f.y;
+      p.applyQuaternion(q);
+      const gap=soleGap(p,relative.multiplyQuaternions(q,joints[i].quaternion),i,m.settings.shoe,8);
+      assert.ok(gap>=0 && (i===pop || gap<.004),`${id}: ${gap} m rim clearance at ${t} ms`);
+      step.subVectors(p,old[i]);
+      if (t>=start+2) assert.ok(step.distanceTo(velocity[i])<.0005,
+        `${id}: ${m.feet[i].side} sole velocity jumped during the pull at ${t} ms`);
+      velocity[i].copy(step);
+      old[i].copy(p);
+    }
+  }
+}
+
 const margins=tricks.map(()=>Infinity);
 function checkObstacle(m,id) {
     const {trick,mode,settings:p,obstacle:o}=m;
@@ -901,6 +946,7 @@ function checkObstacle(m,id) {
     if (trick===1) {
       const t=Math.round(m.catchTime+24), f=m.at(t);
       const i=m.feet.findIndex(foot=>!foot.pop);
+      checkOllieSwing(m,1-i,id);
       const body=checkBody(m,t), lead=body.legs[i], trail=body.legs[1-i];
       const opening=Math.atan2((trail.hip.z-lead.hip.z)*p.hand,(lead.hip.x-trail.hip.x)*-m.end);
       assert.ok(opening>15/deg && opening<40/deg,`${id}: open hips toward the extended shoe`);
@@ -915,7 +961,7 @@ function checkObstacle(m,id) {
       const orientation=inverse.multiply(joints[i].quaternion);
       assert.ok(Math.hypot(lead.bend,lead.bank)<15/deg &&
         (lead.ankle.x-joints[i].position.x)*m.end>0,`${id}: straight ankle over the trailing side of the ball`);
-      const gapAtKick=soleGap(front,orientation,i,p.shoe);
+      const gapAtKick=soleGap(front,orientation,i,p.shoe,8);
       assert.ok(m.level<m.catchTime && f.pitch*m.end>20/deg && front.x*-m.end>.33 &&
         lead.flex<45/deg && joints[1-i].position.y-joints[i].position.y>.18,
         `${id}: extend the guide leg and tuck the pop foot`);

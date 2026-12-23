@@ -371,7 +371,7 @@ export function supportMargin(f) {
     edge(nx+hx,nz+hz,tx+sx,tz+sz),edge(tx+sx,tz+sz,tx-sx,tz-sz));
 }
 
-// Playback and landing sample the same path in grip coordinates.
+// Grip references for the joint planner and the final planted stance.
 function ollieReturn(config,settings,result,pull) {
   const {end,returns:[rear,brake],pulses}=config;
   const guide=pulses.find(p=>p.strike);

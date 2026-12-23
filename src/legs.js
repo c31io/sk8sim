@@ -336,7 +336,6 @@ export function legSolver({settings,trick,snap,end,strike,overlap,catchTime,land
       body.pelvis.z+=u*(body.center.z-hand*.12-body.pelvis.z);
     }
     const extension=drive ? (dt<0 ? ease(1+dt/(kick ? 132 : 172)) : (1-ease(dt/(kick ? 170 : 191)))**2) : 0;
-    body.upper.copy(body.center);
     for (let j=0;j<2;j++) {
       const i=j ? 1-pop : pop;
       const l=body.legs[i];
@@ -353,7 +352,6 @@ export function legSolver({settings,trick,snap,end,strike,overlap,catchTime,land
         l.hip.copy(body.pelvis);
         solve(l,feet[i],i,anchors[i],fold,load,sweep,thrust,point);
       }
-      const {position,quaternion:q}=feet[i];
       if (i===pop && extension) {
         extendPop(l,feet[i],extension);
         // Pivot the rigid pelvis about the extended hip before solving
@@ -366,15 +364,22 @@ export function legSolver({settings,trick,snap,end,strike,overlap,catchTime,land
         setHipAxis(tilt+extension*(end*hand*Math.asin(hike)-tilt));
         body.pelvis.copy(l.hip).addScaledVector(hipAxis,i?1:-1);
       }
-      l.heel.set(0,.035,-.7*shoe).applyQuaternion(q).add(position);
-      l.toe.set(0,.035,.26*shoe).applyQuaternion(q).add(position);
-      // Uniform links. Solve the upper mass position so articulation
-      // cannot move the rider COM, including when only one knee tucks.
-      body.upper.addScaledVector(l.hip,-thighShare/2).addScaledVector(l.knee,-(thighShare+shinShare)/2)
-        .addScaledVector(l.ankle,-shinShare/2).addScaledVector(l.heel,-footShare/2).addScaledVector(l.toe,-footShare/2);
     }
-    body.upper.divideScalar(upperShare);
   };
+}
+
+// Uniform links. Close the first moment after the final joint and grip
+// projection, never against the initial guesses for the feet.
+export function balanceMass(body,feet,shoe) {
+  body.upper.copy(body.center);
+  for (let i=0;i<2;i++) {
+    const l=body.legs[i], {position,quaternion:q}=feet[i];
+    l.heel.set(0,.035,-.7*shoe).applyQuaternion(q).add(position);
+    l.toe.set(0,.035,.26*shoe).applyQuaternion(q).add(position);
+    body.upper.addScaledVector(l.hip,-thighShare/2).addScaledVector(l.knee,-(thighShare+shinShare)/2)
+      .addScaledVector(l.ankle,-shinShare/2).addScaledVector(l.heel,-footShare/2).addScaledVector(l.toe,-footShare/2);
+  }
+  body.upper.divideScalar(upperShare);
 }
 
 // A requested contact must fit the leg before it can exert a force.
