@@ -266,7 +266,7 @@ export function legSolver({settings,trick,snap,end,strike,overlap,catchTime},sup
       const stretch=follow*ease((reach-.045)/.13)*ease((.94-rearHeight)/.39);
       tilt-=end*hand*.52*stretch;
       body.pelvis.x+=end*.061*stretch;
-      body.pelvis.y+=(.052+.038*ease((.68-body.center.y+f.y)/.10))*stretch;
+      body.pelvis.y+=(.080+.038*ease((.68-body.center.y+f.y)/.10))*stretch;
     }
     if (trick>=4 && catchTime!==null) {
       // Bone the catch over the incoming truck. Sit toward the tucked
@@ -276,18 +276,18 @@ export function legSolver({settings,trick,snap,end,strike,overlap,catchTime},sup
       const unwind=1-ease((t-35)/175);
       const tuck=ease((t+105)/105)*unwind;
       fold=.22*tuck;
-      tilt-=end*hand*.38*tuck;
+      tilt-=end*hand*.45*tuck;
       body.pelvis.x+=end*.14*tuck;
       body.pelvis.y-=.028*tuck;
       // Sit back before the incoming truck passes under the tucked
       // heel, preserving knee travel as the feet close on their grips.
-      body.pelvis.z-=hand*.44*shoe*ease((t+150)/85)*unwind;
+      body.pelvis.z+=hand*(.03*fold-.44*shoe*ease((t+150)/85)*unwind);
     }
     // A shove keeps the pop knee slightly bent for the scoop. Stand
     // up over that ankle, hiking the opposite hip as the guide rides
     // up the kick, then let the rising legs fold under the rider.
     const dt=time-strike;
-    const press=trick>=4 && strike>0 ? ease(1+dt/150)*(1-ease(dt/94)) : 0;
+    const press=trick>=4 && strike>0 ? ease(1+dt/150)*(1-ease(dt/145)) : 0;
     if (press) {
       const start=snap+overlap-2;
       const v=(transfer(time-start)-transfer(dt-3))/(strike+3-start);
@@ -305,7 +305,7 @@ export function legSolver({settings,trick,snap,end,strike,overlap,catchTime},sup
     }
     body.pelvis.x-=end*.14*sweep;
     body.pelvis.y-=.10*fold+.083*sweep;
-    body.pelvis.z+=hand*.03*fold;
+
     if (trick===1 || !end) {
       // As both feet reach down together, retain a heelward hip offset
       // proportional to the reach. Blend back into the squat under load.

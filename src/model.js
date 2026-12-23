@@ -82,11 +82,13 @@ function experiment(trick,mode,settings) {
   }
   const jumpImpulse=65*obstacleSpeed[trick];
   const force=pop<0 ? 0 : commands.snapForce*popScale;
-  const loads=takeoff(weight,jumpImpulse,share,pop,force,trick>=4);
+  // With no pop the foot leading in the direction of travel goes first.
+  const lead=pop<0 ? Number(direction!==hand) : 1-pop;
+  const loads=takeoff(weight,jumpImpulse,share,lead,force,trick);
   for (const [foot,curve] of loads.entries()) {
     const {x,z,pop}=feet[foot];
     // On the heel setup, load the back toes opposite the guide midsole.
-    // Equal drive then balances about the centerline; edits still move it.
+    // Equal drive impulses balance across the deck over the shared push.
     const offset=trick===3 ? (pop ? .03 : -.06) : pop ? -rearOffset[trick] : -ballOffset[trick];
     const center=Math.max(-.09,Math.min(.09,z+hand*offset));
     pulses.push({foot,start:0,width:curve.length/2,point:[x,.024+profile(x,center),center],force:[0,-1,0],curve});
@@ -169,7 +171,7 @@ function experiment(trick,mode,settings) {
         commands.front*catchScale,0,commands.frontSide*catchScale);
     }
   }
-  return {trick,pulses,returns,direction,end,jumpImpulse,travel,snap,overlap,popWidth:pop<0 ? overlap : popWidth,duration:snap+1110,
+  return {trick,pulses,returns,direction,end,lead,jumpImpulse,travel,snap,overlap,popWidth:pop<0 ? overlap : popWidth,duration:snap+1110,
     // In a loaded squat the hips sit low but the trunk still carries
     // most of the mass. Measure the start from the deck center.
     riderMass:65,riderOffset:[(feet[0].x+feet[1].x)/2,.018+.52,(pulses[0].point[2]+pulses[1].point[2])/2],

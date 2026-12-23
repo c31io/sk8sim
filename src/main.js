@@ -240,8 +240,8 @@ function breakdown(m, seek) {
     return mm ? `${Math.abs(mm)} mm ${mm<0?'heel':'toe'} side of COM` : 'Centered under COM';
   }
   const pop = m.feet.find(f=>f.pop);
-  const guide = m.feet.find(f=>!f.pop);
-  const phases = [[0,'Jump',`Both feet push together. ${Math.round(m.drivePeak)} N combined at ${m.driveTime} ms.`,m.driveTime]];
+  const guide = m.feet[m.lead];
+  const phases = [[0,'Jump',`${m.lead ? 'Right' : 'Left'} foot peaks at ${guide.time} ms. ${Math.round(m.drivePeak)} N combined at ${m.driveTime} ms.`,m.driveTime]];
   if (pop) {
     phases.push([m.snap,'Transfer',`${guide.side} foot unloads as the ${pop.side} foot snaps. ${m.overlap} ms of overlap.`,m.snap+m.overlap/2]);
     phases.push([m.snap+m.overlap,'Pop',`${pop.side} foot · ${Math.round(m.at(m.snap+m.overlap)[pop.side])} N on the ${m.end>0?'nose':'tail'}.`]);
@@ -482,7 +482,7 @@ async function init() {
     }
     const stiffness=slider('#bushings','Bushing stiffness',settings,'stiffness',' N·m/rad',1,5,400,5);
     $('#stock').onclick=()=>{stiffness.value=stockStiffness;stiffness.oninput();};
-    slider('#forces','Left jump share',settings,'share','%',100,30,70);
+    slider('#forces','Left drive share',settings,'share','%',100,30,70);
     slider('#forces','Along-track push',settings,'travelScale','%',100,0,140);
     if (trick) {
       slider('#forces','Pop force',settings,'popScale','%',100,0,140);

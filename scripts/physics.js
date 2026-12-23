@@ -64,12 +64,12 @@ function execute(trick,mode,p) {
   if (trick===2) checkKick(run,id);
   if (trick===3) {
     const pop=p.feet.findIndex(foot=>foot.pop);
-    const frame=run.at(run.driveTime);
     const shoe=i=>p.feet[i].z*p.hand;
     const pressure=i=>run.pulses[i].point[2]*p.hand;
     assert.ok(shoe(pop)<pressure(pop) && pressure(pop)<0 &&
       shoe(1-pop)>pressure(1-pop) && pressure(1-pop)>0,`${id}: stagger the balls and counterload the heel side`);
-    near(frame.left*pressure(0)+frame.right*pressure(1),0);
+    // The drive impulses balance across the deck, not each instant of the push.
+    near(pressure(0),-pressure(1));
   }
   if (trick>=1 && trick<=3) {
     const i=run.feet.findIndex(foot=>foot.pop);
@@ -277,6 +277,20 @@ for (const key of channels) {
   const stop=attempt(0,0,options);
   assert.equal(stop.joints.first.key,key);
   assert.ok(!stop.landing && stop.requested.landing);
+}
+// Changing drive share should redistribute the push without changing lift.
+for (const stance of [0,1]) {
+  const p=preset(0,0,stance);
+  p.share=.6;
+  const run=simulate(0,0,p);
+  let left=0, total=0;
+  for (let t=0;t<run.snap+run.overlap;t++) {
+    const f=run.at(t);
+    left+=f.left;
+    total+=f.left+f.right;
+  }
+  near(left/total,p.share,.0001);
+  near(total/1000-65*9.81*(run.snap+run.overlap+.25)/1000,run.jumpImpulse,.01);
 }
 const feasible=attempt(0,0);
 assert.ok(!feasible.joints.first && feasible.landing && feasible.finish>feasible.land);
@@ -901,9 +915,13 @@ for (const [trick,name] of tricks.entries()) for (const [stance,rider] of stance
   const loaded=Math.abs(m.at(m.snap-1).vx);
   assert.ok(loaded>2.5 && loaded<3.7,`${id}: ${loaded} m/s just before unloading`);
   assert.ok(trick ? m.height>.19 && m.strike>=m.snap && m.airborne : m.height<.095,id);
+  const lead=m.feet.find(foot=>trick ? !foot.pop : foot.x*m.direction>0);
+  const rear=m.feet.find(foot=>foot!==lead);
+  const early=m.at(75), shoulder=m.at(m.snap-1);
+  assert.ok(early[lead.side]>1.15*early[rear.side] && shoulder[lead.side]<shoulder[rear.side],
+    `${id}: guide leads the drive before the rear takes over`);
+  assert.ok(lead.time<m.driveTime && m.driveTime<rear.time,`${id}: stagger the force peaks`);
   for (const foot of m.feet) {
-    const drive=m.at(m.driveTime)[foot.side], pop=m.at(m.snap+m.overlap)[foot.side];
-    near(foot.peak,Math.max(drive,pop));
     near(m.at(foot.time)[foot.side],foot.peak);
     assert.ok(Math.abs(foot.z)<halfWidth(foot.x),`${id}: off-deck contact`);
   }
@@ -968,7 +986,8 @@ for (const [trick,name] of tricks.entries()) for (const [stance,rider] of stance
     assert.ok(Object.values(sample).every(Number.isFinite),`${id}: nonfinite at ${t}`);
     if (t<m.snap) {
       assert.ok(sample.left+sample.right>=65*9.81,`${id}: no squat before drive`);
-      near(sample.left,sample.right);
+      if (t>=m.driveTime) assert.ok(sample.left+sample.right>.93*m.drivePeak,
+        `${id}: do not unload into a trough before the pop`);
     }
     assert.ok(sample.clearance>0 && sample.noseLoad>=0 && sample.tailLoad>=0,`${id}: wheel contact at ${t}`);
     if (t>=m.land) {
@@ -987,6 +1006,7 @@ for (const [trick,name] of tricks.entries()) for (const [stance,rider] of stance
       peakTorque=Math.max(peakTorque,joint.ankleTorque);
     }
     if (t<m.snap+m.popWidth) {
+      assert.ok(sample.left<=m.feet[0].peak && sample.right<=m.feet[1].peak,`${id}: missed a takeoff peak`);
       peakPush=Math.max(peakPush,sample.left+sample.right);
       impulse+=(sample.left+sample.right-65*9.81)*.001;
     }
@@ -1008,6 +1028,7 @@ for (const [trick,name] of tricks.entries()) for (const [stance,rider] of stance
     }
   }
   near(impulse-.00025*65*9.81,m.jumpImpulse,.01);
+  assert.ok(peakPush<=1.04*m.drivePeak,`${id}: the snap should not create a second spike`);
   // Performance budgets for these obstacles, not physiological limits.
   assert.ok(peakPush<=2.65*65*9.81 && peakTorque<=115,
     `${id}: excessive effort (${peakPush} N takeoff, ${peakTorque} N·m ankle)`);
