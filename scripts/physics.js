@@ -930,7 +930,6 @@ function checkFreeSwing(m,id) {
   f.riderX+=shift.x; f.riderY+=shift.y; f.riderZ+=shift.z;
   const after=m.poseAt(joints,f,mid);
   for (const [i,l] of after.legs.entries()) {
-    if (m.drag && !m.feet[i].pop) continue; // The guide still follows the kick.
     for (const [j,p] of [l.knee,l.ankle,joints[i].position].entries()) {
       assert.ok(before[i][j].add(shift).distanceTo(p)<1e-7,
         `${id}: ${m.feet[i].side} free limb stayed tethered to the deck at ${mid} ms`);
@@ -944,8 +943,8 @@ function checkOllieSwing(m,pop,id) {
   // when both reported hinge rates pass. Measure in deck coordinates.
   const old=[new Vector3(),new Vector3()], velocity=[new Vector3(),new Vector3()];
   const q=new Quaternion(), relative=new Quaternion(), p=new Vector3(), step=new Vector3();
-  const start=Math.floor(m.catchTime)-20;
-  for (let t=start;t<=m.catchTime+m.returns[0].width+10;t++) {
+  const start=Math.floor(m.catchTime)-20, end=m.catchTime+m.returns[0].width+10;
+  for (let t=m.release;t<=m.land;t++) {
     m.at(t,f);
     m.poseAt(joints,f,t);
     q.set(f.qx,f.qy,f.qz,f.qw).invert();
@@ -953,11 +952,13 @@ function checkOllieSwing(m,pop,id) {
       p.copy(joints[i].position);
       p.y-=f.y;
       p.applyQuaternion(q);
+      const pulling=t>=start && t<=end;
       const gap=soleGap(p,relative.multiplyQuaternions(q,joints[i].quaternion),i,m.settings.shoe,8);
-      assert.ok(gap>=0 && (i===pop || gap<.004),`${id}: ${gap} m rim clearance at ${t} ms`);
+      assert.ok(gap>=0 && (!pulling || i===pop || gap<.004),`${id}: ${gap} m rim clearance at ${t} ms`);
       step.subVectors(p,old[i]);
-      if (t>=start+2) assert.ok(step.distanceTo(velocity[i])<.0005,
-        `${id}: ${m.feet[i].side} sole velocity jumped during the pull at ${t} ms`);
+      if (t>m.release) assert.ok(step.length()<.0045,`${id}: ${m.feet[i].side} shoe raced across the grip at ${t} ms`);
+      if (t>=m.release+2) assert.ok(step.distanceTo(velocity[i])<(pulling ? .0005 : .001),
+        `${id}: ${m.feet[i].side} sole velocity jumped at ${t} ms`);
       velocity[i].copy(step);
       old[i].copy(p);
     }

@@ -2,7 +2,7 @@
 // One workspace per simulation instance; no per-iteration allocations.
 // Up to two independent load components per grid cell. Refinement uses
 // eight controls per connected component (at most every other cell).
-enum { columns=4*maxPulses+1, rows=16*maxPulses };
+enum { columns=4*maxPulses+1, rows=24*maxPulses };
 EXPORT(rowCount) int rowCount(void) { return rows; }
 EXPORT(columnCount) int columnCount(void) { return columns; }
 static double J[columns][rows], residual[rows], bounds[columns][2], step[columns];
@@ -58,42 +58,50 @@ EXPORT(direction) double *direction(int n,int m,double damping) {
     }
 }
 
-// Condense a leg at one collocation point. Hold the current pelvis and
-// knee plane in the COM frame, not in the board frame. A change to the
-// pressure track then changes reach, knee flexion and both moment arms.
-// The next full articulation pass updates the plane and inertial loads.
-MATH(acos);
+// Local response to displacement of the pressure track in the rider COM
+// frame. collocate() projects the complete skeleton for the value and the
+// three columns; no fixed hip, bend plane or inverse leg solve here.
+typedef struct { V closure,angles,knee,ankle,axis; } Posture;
 typedef struct {
-    V hip, pole, ankleFromPad, kneeInertia, ankleInertia;
-    double thigh,shin;
+    V kneeInertia,ankleInertia,low,high;
+    Posture nominal,dx,dy,dz;
 } Support;
 static Support supports[3*maxPulses];
-static double demand[4];
+static V reference[3*maxPulses];
+static double demand[7];
 EXPORT(supports) Support *supportData(void) { return supports; }
-EXPORT(demand) double *supportDemand(int i,double t,double u) {
-    Support s=supports[i];
+EXPORT(supportSize) int supportSize(void) { return sizeof(Support)/sizeof(double); }
+EXPORT(demand) double *supportDemand(int i,double t,double u,int anchor) {
+    const Support *s=supports+i;
     Pulse p=pulses[i/3];
     Frame *f=frames+(int)t;
     double w=t-(int)t;
     p.point.x+=p.slide*(u-.5);
     p.point.y+=p.rise*(u-.5)-deck;
-    V before=add(sub(f->position,f->rider.p),rotate(axes(f->q),p.point));
-    f++;
-    V after=add(sub(f->position,f->rider.p),rotate(axes(f->q),p.point));
+    Axes a=axes(f->q);
+    V before=add(sub(f->position,f->rider.p),rotate(a,p.point));
+    V after=add(sub(f[1].position,f[1].rider.p),rotate(axes(f[1].q),p.point));
     V pad=add(before,mul(sub(after,before),w));
-    V ankle=add(pad,s.ankleFromPad);
-    V link=sub(ankle,s.hip);
-    double d=sqrt(dot(link,link));
-    V axis=mul(link,1/d);
-    double h=(s.thigh*s.thigh+d*d-s.shin*s.shin)/(2*d);
-    V side=unit(sub(s.pole,mul(axis,dot(s.pole,axis))));
-    V knee=add(s.hip,add(mul(axis,h),mul(side,sqrt(clamp(s.thigh*s.thigh-h*h,0,1)))));
+    if (anchor) reference[i]=pad;
+    V d=sub(pad,reference[i]);
+    #define predict(field) add(s->nominal.field,rotate((Axes){s->dx.field,s->dy.field,s->dz.field},d))
+    V gap=predict(closure), angles=predict(angles);
     V force=mul(p.force,sin(pi*u));
-    V ankleMoment=add(s.ankleInertia,cross(sub(pad,ankle),force));
-    V kneeMoment=add(s.kneeInertia,cross(sub(pad,knee),force));
-    demand[0]=d-s.thigh-s.shin;
-    demand[1]=acos(clamp((d*d-s.thigh*s.thigh-s.shin*s.shin)/(2*s.thigh*s.shin),-1,1));
-    demand[2]=dot(kneeMoment,cross(axis,side));
+    double twist=p.foot ? f->rightTwist : f->leftTwist;
+    double next=p.foot ? f[1].rightTwist : f[1].leftTwist;
+    V couple=mul(a.y,twist+w*(next-twist));
+    V ankleMoment=add(add(s->ankleInertia,couple),cross(predict(ankle),force));
+    V kneeMoment=add(add(s->kneeInertia,couple),cross(predict(knee),force));
+    V axis=unit(predict(axis));
+    #undef predict
+    V limits={clamp(angles.x,s->low.x,s->high.x),clamp(angles.y,s->low.y,s->high.y),clamp(angles.z,s->low.z,s->high.z)};
+    V excess=sub(angles,limits);
+    demand[0]=sqrt(dot(gap,gap));
+    demand[1]=sqrt(dot(excess,excess));
+    demand[2]=dot(kneeMoment,axis);
     demand[3]=sqrt(dot(ankleMoment,ankleMoment));
+    demand[4]=angles.x;
+    demand[5]=angles.y;
+    demand[6]=angles.z;
     return demand;
 }

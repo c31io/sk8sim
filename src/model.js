@@ -343,40 +343,20 @@ export function supportMargin(f) {
     edge(nx+hx,nz+hz,tx+sx,tz+sz),edge(tx+sx,tz+sz,tx-sx,tz-sz));
 }
 
-// Grip references for the joint planner and the final planted stance.
-function ollieReturn(config,settings,result,pull) {
-  const {end,returns,pulses}=config;
-  const rear=returns[0], brake=returns.findLast(p=>p.foot!==rear.foot);
-  const guide=pulses.find(p=>p.strike && p.foot!==rear.foot);
-  // Hold the high kick through the start of the pull. Allow the guide
-  // to finish retracting after the brake before locking both shoes.
-  const guideStart=Math.max(result.level,pull);
-  const plant=Math.round(result.land-55);
-  const frame=result.at(plant);
-  return settings.landing.map((foot,i)=>{
-    const aim=stancePoint(foot,i,settings.hand);
-    const back=i===rear.foot;
-    const start=back ? pull : guideStart;
-    const duration=back ? rear.width : plant-start;
-    const loadedUntil=back ? pull+rear.width : brake ? result.strike+brake.start+brake.width/2 : plant;
-    const loadedX=back ? rear.point[0]+rear.slide/2 : brake?.point[0] ?? aim.x;
-    const x0=back ? rear.point[0]-rear.slide/2 : guide ? guide.point[0]+guide.slide/2-end*.031 : aim.x;
-    const z0=back ? rear.point[2] : guide ? guide.point[2]-settings.hand*.012 : aim.z;
-    function at(time,f,out) {
-      const u=Math.min(1,Math.max(0,(time-start)/duration));
-      const s=u*u*(3-2*u);
-      // Track the rider across the deck while keeping each shoe over
-      // its own stroke before retracting toward the bolts.
-      const z=aim.z+.5*(Math.sin(f.yaw)*(f.riderX-f.x)+Math.cos(f.yaw)*(f.riderZ-f.z));
-      const a=Math.min(1,Math.max(0,(time-start)/(loadedUntil-start)));
-      const b=plant>loadedUntil ? Math.min(1,Math.max(0,(time-loadedUntil)/(plant-loadedUntil))) : 0;
-      out.x=x0+(loadedX-x0)*a*a*(3-2*a)+(aim.x-loadedX)*b*b*(3-2*b);
-      out.z=z0+(z-z0)*s;
-    }
-    const planted={...aim};
-    at(plant,frame,planted);
-    return {start,plant,planted,at};
+// The landing setup is a boundary condition, not a path from the kick.
+// Share the lateral rider offset when the shoes settle, then hold grip.
+function olliePlant(settings,result) {
+  // Settle over the final deck-width of descent, not at a fixed time.
+  let plant=result.land;
+  const f=result.at(plant);
+  while (plant>result.release && f.gap<2*railWidth) result.at(--plant,f);
+  const lateral=Math.sin(f.yaw)*(f.riderX-f.x)+Math.cos(f.yaw)*(f.riderZ-f.z);
+  const feet=settings.landing.map((foot,i)=>{
+    const grip=stancePoint(foot,i,settings.hand);
+    grip.z+=.5*lateral;
+    return grip;
   });
+  return {plant,feet};
 }
 
 function rideAway(run,result,settings,drag,returns,catchTime) {
@@ -410,7 +390,7 @@ function rideAway(run,result,settings,drag,returns,catchTime) {
   const resume=land+.5;
   const pulses=[];
   const feet=settings.landing.map((_,i)=>{
-    let pose=drag?.[i].planted;
+    let pose=drag?.feet[i];
     if (!pose && catchTime!==null) {
       const push=returns.find(p=>p.foot===i);
       if (push) {
@@ -569,7 +549,7 @@ export async function loadModel(bytes,ollieSearch) {
     const catchTime=intercept(run,result,config,settings);
     if (catchTime!==null) result=analyze(run,config);
     const centerZ=run.at(config.snap).z;
-    const drag=trick===1 && catchTime!==null ? ollieReturn(config,settings,result,catchTime) : null;
+    const drag=trick===1 && catchTime!==null ? olliePlant(settings,result) : null;
     const landing=rideAway(run,result,settings,drag,config.returns,catchTime);
     const model={...result,...config,settings,landing,catchTime,centerZ,finish:landing?.finish ?? result.land,
       drag,gripDirection:run.gripDirection};

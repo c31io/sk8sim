@@ -48,6 +48,22 @@ export async function checkSkater(attempt) {
   }
   const cuffs=pmx.faces.filter(f=>f.indices.every(i=>sleeves.has(i))).map(f=>f.indices.map(i=>sleeves.get(i)));
   assert.ok(cuffs.length,'weighted sleeve panels');
+  const sleeveLinks=['L','R'].map(side=>{
+    const joint=i=>rig.bones.get(`${side}_sleeveD_01_jnt_${i}`);
+    return {pin:joint(1),middle:joint(16),end:joint(30),start:new Vector3()};
+  });
+  function checkSleeveFlow(model,label) {
+    const flow=axis.fromArray(model.wind).sub(p.fromArray(model.velocity)).normalize();
+    for (const {pin,middle,end,start} of sleeveLinks) {
+      const origin=pin.getWorldPosition(offset);
+      const fold=middle.getWorldPosition(p).sub(origin);
+      const trail=relative.subVectors(end.getWorldPosition(start),origin);
+      assert.ok(fold.dot(flow)>.1 && trail.dot(flow)>.4 && trail.y<-.2,
+        `${label}: ${end.name} should trail downwind from its attachment`);
+      assert.ok(trail.setY(0).normalize().dot(flow)>.85,
+        `${label}: ${end.name} points across the relative wind`);
+    }
+  }
   const surface=new Triangle(), palm=new Vector3(), contact=new Vector3();
   let handGap=Infinity;
   function checkHand({c:wrist,d:tip},faces) {
@@ -186,7 +202,11 @@ export async function checkSkater(attempt) {
       rig.bones.get('tail_jnt1').getWorldQuaternion(tailBase);
       rig.bones.get('下半身').getWorldQuaternion(rotation);
       assert.ok(tailBase.angleTo(rotation)<1e-6,`${sample}: tail socket separated from the waist`);
+      if (t===8) for (const {end,start} of sleeveLinks) {
+        assert.ok(end.getWorldPosition(p).distanceTo(start)<.01,`${sample}: ${end.name} not settled on approach`);
+      }
       if (t===0) {
+        checkSleeveFlow(model,sample);
         // A tail can be perfectly attached to a pelvis that the fit
         // turned away from the stance. Check its whole ground projection.
         const [left,right]=body.legs;
@@ -298,7 +318,12 @@ export async function checkSkater(attempt) {
       rig.bones.get('首').getWorldQuaternion(relativeTurn);
       assert.ok(chest.angleTo(relativeTurn)<41*Math.PI/180 && relativeTurn.angleTo(rotation)<41*Math.PI/180,
         `${tricks[k]}: excessive neck or head correction at ${t} ms`);
-      for (const [id,v] of sleeves) rig.mesh.applyBoneTransform(id,v.fromBufferAttribute(vertex,id));
+      let cuffHeight=Infinity;
+      for (const [id,v] of sleeves) {
+        rig.mesh.applyBoneTransform(id,v.fromBufferAttribute(vertex,id));
+        cuffHeight=Math.min(cuffHeight,v.y);
+      }
+      assert.ok(cuffHeight>=0,`${sample}: sleeve below ground by ${-cuffHeight} m`);
       const hips=position('左足D').lerp(position('右足D'),.5);
       rig.bones.get('下半身').getWorldQuaternion(rotation);
       back.set(0,0,-1).applyQuaternion(rotation);
@@ -393,6 +418,9 @@ export async function checkSkater(attempt) {
     assert.ok(flex>.12,`${tricks[k]}: tail must flex independently of the torso`);
     actor.pose(model.poseAt(soles,model.at(0),0),soles,0);
     assert.ok(tip.getWorldPosition(p).distanceTo(startTip)<1e-6,'reverse seek restores the tail');
+    for (const {end,start} of sleeveLinks) {
+      assert.ok(end.getWorldPosition(p).distanceTo(start)<1e-6,`${label}: reverse seek moved ${end.name}`);
+    }
     for (const [i,id] of fabric.entries()) for (let j=0;j<3;j++) {
       assert.equal(drape.array[3*id+j],initialDrape[3*i+j],`${label}: reverse seek changed dress vertex ${id}`);
     }
@@ -404,6 +432,14 @@ export async function checkSkater(attempt) {
     }
     assert.ok(locks[0].motion>locks[4].motion && locks[1].motion>locks[4].motion,
       `${tricks[k]}: long hair should swing more freely than the fringe`);
+    if (k===0) {
+      // Cancel the forward airflow. Both cuffs must now stream sideways,
+      // despite the opposing reaches and the unchanged direction of travel.
+      const cross=attempt(k,{...model.settings,wind:model.velocity[0],crosswind:4});
+      actor.setup(cross);
+      actor.pose(cross.poseAt(soles,cross.at(0),0),soles,0);
+      checkSleeveFlow(cross,'crosswind');
+    }
   }
   console.log(`Native hip matrix: ${tricks.length} cases, peak coupled load ${highestLoad.toFixed(2)}, pelvis ${fastestPelvis.toFixed(1)} rad/s, hip ${fastestHip.toFixed(1)} rad/s.`);
   assert.ok(handGap>=0,`hand penetrates fabric by ${-handGap} m`);

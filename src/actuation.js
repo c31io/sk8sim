@@ -163,38 +163,61 @@ export function poseEffort(model,dt,footOffset) {
   };
 }
 
-// Linearization for the next board solve. Eliminate the limb's inertial
-// wrench using the same segment masses and acceleration stencil as playback.
-// The candidate shoe wrench is added back at its new lever arm in WASM.
+// Condense the solved skeleton, not a second IK chain. A small change of
+// pressure position in the COM frame is equivalent to shifting the rider
+// the other way relative to the support. Project both feet, trunk and arms
+// for each column; a blocked joint can move the pelvis or leave a gap.
 export function collocate(model,contacts,supports) {
-  const f={}, origin=point(), delta=point();
+  const f={}, origin=point(), delta=point(), axis=point(), pad=point();
   const feet=[0,1].map(()=>({position:point(),quaternion:new Quaternion()}));
   const solve=inverseDynamics(model.riderMass,10);
   const states=[limb(),limb(),limb()], out={ankleMoment:point(),kneeMoment:point()};
+  const h=.002;
   let offset=0;
   for (const {foot,start,width} of contacts) for (const u of [.1,.5,.9]) {
-    const t=Math.round(model.strike+start+u*width);
-    for (let j=0;j<3;j++) {
+    const t=Math.round(model.strike+start+u*width-.25);
+    // Sample the center last, so its projection supplies the nominal
+    // posture as well as the center of the acceleration stencil.
+    let body;
+    for (const j of [0,2,1]) {
       const ms=t+10*(j-1);
-      const leg=model.poseAt(feet,model.at(ms,f),ms).legs[foot];
+      body=model.poseAt(feet,model.at(ms,f),ms);
+      const leg=body.legs[foot];
       const state=states[j];
       origin.set(f.x,0,f.z);
       for (const k of ends) state[k].copy(leg[k]).add(origin);
       state.hip.copy(leg.hip).add(origin);
     }
+    // Leave push and couple zero: playback's inverse dynamics then gives
+    // the inertial part of the moment. Trial wrenches are added in WASM.
     const [a,b,c]=states;
     solve(a,b,c,b,b,out);
-    model.at(t,f);
-    const prefix=foot ? 'rightPoint' : 'leftPoint';
-    origin.set(f.x+f[prefix+'X'],f.y+f[prefix+'Y'],f.z+f[prefix+'Z']);
-    delta.set(f.riderX,f.riderY,f.riderZ).subVectors(b.hip,delta).toArray(supports,offset);
-    delta.subVectors(b.knee,b.hip).toArray(supports,offset+3);
-    delta.subVectors(b.ankle,origin).toArray(supports,offset+6);
-    out.kneeMoment.toArray(supports,offset+9);
-    out.ankleMoment.toArray(supports,offset+12);
-    supports[offset+15]=b.hip.distanceTo(b.knee);
-    supports[offset+16]=b.knee.distanceTo(b.ankle);
-    offset+=17;
+    out.kneeMoment.toArray(supports,offset);
+    out.ankleMoment.toArray(supports,offset+3);
+    if (foot) pad.set(f.rightPointX,f.y+f.rightPointY,f.rightPointZ);
+    else pad.set(f.leftPointX,f.y+f.leftPointY,f.leftPointZ);
+    const {flex,bend,tilt}=body.articulation.links[foot];
+    delta.set(flex.low,bend.low,-tilt.high).toArray(supports,offset+6);
+    delta.set(flex.high,bend.high,-tilt.low).toArray(supports,offset+9);
+    offset+=12;
+    const base=offset;
+    for (const key of [null,'riderX','riderY','riderZ']) {
+      if (key) {
+        f[key]-=h;
+        body=model.poseAt(feet,f,t);
+        f[key]+=h;
+      }
+      const leg=body.legs[foot], link=body.articulation.links[foot];
+      // Posture in shooting.h: closure, angles, pressure levers and
+      // the actual hinge direction used by inverseDynamics.
+      delta.subVectors(leg.ankle,link.rig.ankle).toArray(supports,offset);
+      delta.set(leg.flex,leg.bend,leg.bank).toArray(supports,offset+3);
+      delta.subVectors(pad,leg.knee).toArray(supports,offset+6);
+      delta.subVectors(pad,leg.ankle).toArray(supports,offset+9);
+      axis.subVectors(leg.hip,leg.knee).cross(delta.subVectors(leg.ankle,leg.knee)).normalize().toArray(supports,offset+12);
+      if (key) for (let k=0;k<15;k++) supports[offset+k]=(supports[offset+k]-supports[base+k])/h;
+      offset+=15;
+    }
   }
 }
 

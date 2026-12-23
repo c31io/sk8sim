@@ -3,12 +3,12 @@
 export function shooting(wasm,view) {
   const rows=wasm.rowCount(), columns=wasm.columnCount();
   const jac=view(wasm.jacobian(),rows*columns), errors=view(wasm.errors(),rows);
-  const bounds=view(wasm.bounds(),columns*2), supports=view(wasm.supports(),wasm.capacity()*3*17);
+  const bounds=view(wasm.bounds(),columns*2), supports=view(wasm.supports(),wasm.capacity()*3*wasm.supportSize());
   const cost=a=>{let s=0;for (const y of a) s+=y*y;return s;};
   let step,demand;
-  function leg(i,t,u) {
-    const address=wasm.demand(i,t,u);
-    return demand??=view(address,4);
+  function leg(i,t,u,anchor) {
+    const address=wasm.demand(i,t,u,anchor);
+    return demand??=view(address,7);
   }
   function shoot(controls,evaluate,passes) {
     const n=controls.length;

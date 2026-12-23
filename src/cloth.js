@@ -7,6 +7,9 @@ const strips=[
   ['ribbonB',20,4],['ribbonF',25,4],['L_ribbonA',15,4],['R_ribbonA',15,4]
 ];
 const step=8, dt=step/1000;
+const cuffFloor=.13, cuffRate=26;
+// Allow a quarter turn to fold a descending cuff against the ground.
+const floorDecay=Math.exp(-dt*cuffRate/(Math.PI/2));
 const down=new Vector3(0,-1,0), up=new Vector3(0,1,0);
 const point=()=>new Vector3();
 
@@ -157,12 +160,52 @@ export function clothMotion(bones,locks,model,poseBody) {
       a=p;
     }
   }
+  function projectStrip(p,wide) {
+    p.sub(offset);
+    exclude(p,pelvis,neck,wide ? .21 : .16);
+    for (const leg of legs) {
+      exclude(p,leg.hip,leg.knee,wide ? .14 : .10);
+      exclude(p,leg.knee,leg.ankle,wide ? .11 : .075);
+      // The hanging cuff extends well past its simulated spine.
+      exclude(p,leg.wrist,leg.tip,wide ? .20 : .065);
+    }
+    p.add(offset);
+    p.y=Math.max(wide ? cuffFloor : .055,p.y);
+  }
   function advance({links,anchor,wide},sample) {
     // Damped Verlet. Effective projected area per kg is lower for the
     // lined sleeve than the narrow, light streamers. Drag uses relative air.
     const drag=.5*model.density*(wide ? .65 : 1.2);
+    if (sample===-100) {
+      // Start the free sleeve in static tension under the same drag and
+      // weight as the moving strip. Dropping it straight down through the
+      // rider and floor lets the first contact choose which way it trails.
+      direction.copy(down);
+      if (wide) direction.multiplyScalar(9.81*dt*dt).addScaledVector(wind,drag*wind.length()).normalize();
+      let a=anchor;
+      for (const {p,prev,length} of links) {
+        p.copy(a).addScaledVector(direction,length);
+        if (wide) {
+          projectStrip(p,wide);
+          if (p.y===cuffFloor && a.y-cuffFloor<length) {
+            // Lay the slack along the ground instead of normalizing a
+            // near-vertical step back through it. Without airflow use
+            // the drape so far, or outward if hanging straight down.
+            const drop=a.y-cuffFloor;
+            delta.subVectors(p,a).setY(0);
+            if (!delta.lengthSq()) delta.subVectors(a,anchor).setY(0);
+            if (!delta.lengthSq()) delta.subVectors(a,pelvis).sub(offset).setY(0);
+            p.copy(a).add(delta.setLength(Math.sqrt(length*length-drop*drop))).setY(cuffFloor);
+          } else p.sub(a).setLength(length).add(a);
+        }
+        prev.copy(p);
+        a=p;
+      }
+    }
+    // Dissipate contact corrections while settling the stationary cuff.
+    const damping=wide && sample<0 ? .8 : .987;
     for (const {p,prev} of links) {
-      move.subVectors(p,prev).multiplyScalar(.987);
+      move.subVectors(p,prev).multiplyScalar(damping);
       prev.copy(p);
       flow.subVectors(wind,move);
       p.add(move).addScaledVector(flow,drag*flow.length());
@@ -182,16 +225,10 @@ export function clothMotion(bones,locks,model,poseBody) {
         const {p,length}=links[i];
         if (i+1<links.length) p.lerp(delta.copy(a).lerp(links[i+1].p,.5),.065);
         if (pass===4) {
-          p.sub(offset);
-          exclude(p,pelvis,neck,wide ? .21 : .16);
-          for (const leg of legs) {
-            exclude(p,leg.hip,leg.knee,wide ? .14 : .10);
-            exclude(p,leg.knee,leg.ankle,wide ? .11 : .075);
-            // The hanging cuff extends well past its simulated spine.
-            exclude(p,leg.wrist,leg.tip,wide ? .20 : .065);
-          }
-          p.add(offset);
-          p.y=Math.max(wide ? .13 : .055,p.y);
+          projectStrip(p,wide);
+          // Slow the descending cuff over the time it takes a link to
+          // bend away from the floor under its angular damping.
+          if (wide) p.y=Math.max(p.y,cuffFloor+floorDecay*(links[i].prev.y-cuffFloor));
         }
         delta.subVectors(p,a).setLength(length);
         if (wide && pass===4) {
@@ -200,7 +237,7 @@ export function clothMotion(bones,locks,model,poseBody) {
           const {last}=links[i];
           if (sample>-100) {
             const rate=last.angleTo(delta)/dt;
-            delta.lerp(last,1-1/Math.hypot(1,rate/26)).setLength(length);
+            delta.lerp(last,1-1/Math.hypot(1,rate/cuffRate)).setLength(length);
           }
           last.copy(delta);
         }
@@ -250,17 +287,7 @@ export function clothMotion(bones,locks,model,poseBody) {
       // Let it settle into its bind curve as the rider stands.
       const rise=model.landing ? Math.min(1,Math.max(0,(t-model.landing.rolling)/model.landing.rise)) : 0;
       tailFrame.multiply(turn.setFromAxisAngle(lateral,.52*(1-rise*rise*(3-2*rise))));
-      for (const {root,anchor,links} of panels) {
-        root.getWorldPosition(anchor).add(offset);
-        if (sample<0) {
-          let a=anchor;
-          for (const {p,prev,length} of links) {
-            p.copy(a).addScaledVector(down,length);
-            prev.copy(p);
-            a=p;
-          }
-        }
-      }
+      for (const {root,anchor} of panels) root.getWorldPosition(anchor).add(offset);
     }
     for (const strip of panels) advance(strip,sample);
     follow(tail,sample);

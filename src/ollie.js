@@ -1,4 +1,5 @@
-import { axleX, mount, profile, railWidth } from './geometry.js';
+import { axleX, boltOffset, innerBolt, mount, outerBolt, profile, railWidth } from './geometry.js';
+import { leadingEdge } from './sole.js';
 import { collocate } from './actuation.js';
 import { thigh, shin, halfPelvis } from './anthropometry.js';
 
@@ -52,7 +53,10 @@ export function ollieFlight(run,settings,articulate,{gridMs=50,minimumLoad=5}={}
   if (!(cells>=1 && cells<=optimizer.maxCells && minimumLoad>0))
     throw new RangeError('Ollie search needs a positive load threshold and a grid that fits the shooting workspace');
   const dt=available/cells;
-  const near=clamp(mount+.36*shoe,.275,.32);
+  // Start the ball over the axle relative to the chosen stance, with
+  // the guide one baseplate farther up the kick. Only the grid uses a
+  // fixed lever; refinement is free to move the patch along either end.
+  const pads=landing.map(({x,angle},i)=>x+axleX-mount+shoe*leadingEdge(angle)+(i ? 0 : outerBolt-innerBolt));
   const handoff=initial.riderX+speed*apex/1000+reach*.21;
   const frame={}, other={};
   function sample(t) {
@@ -75,18 +79,19 @@ export function ollieFlight(run,settings,articulate,{gridMs=50,minimumLoad=5}={}
       const center=prior?.center ?? (Math.floor(j/2)+.5)*dt;
       const width=prior?.width ?? dt;
       const start=Math.max(0,center-width/2);
-      const pocket=i ? landing[i].x+.24*shoe : near+.04*Math.sin(Math.PI*center/(apex*1.5));
-      const slide=grid ? 0 : sign*.25*shoe*(i ? Math.tanh(-prior.along) : Math.cos(Math.PI*center/T));
+      const pocket=sign*pads[i];
+      const slide=grid ? 0 : .25*shoe*Math.tanh(prior.along);
       // Start from the impulse needed to absorb the *incoming* angular
       // momentum, at whichever pocket is rising. Not a force target.
-      const J=grid && j<2 ? Math.max(0,sign*initial.lz/near) : 0;
+      const J=grid && j<2 ? Math.max(0,sign*initial.lz/pads[i]) : 0;
       const k=variables.length;
       variables.push(variable(prior?.down ?? J*Math.cos(initial.pitch),1,0,8),
         variable(prior?.along ?? J*Math.sin(initial.pitch),1,-6,6));
       if (!grid) variables.push(variable(0,.15,-.8,.8),variable(0,.003,-.03,.03),
         variable(start,12,0,available),variable(width,8,28,110),
-        variable(sign*pocket,.01,sign*pocket-.024,sign*pocket+.024),variable(slide,.015,-shoe*.35,shoe*.35));
-      contacts.push({k,foot:i,start,width,center,point:[sign*pocket,0,0],slide,force:[0,0,0],strike:true,brakeRadius:.29*shoe});
+        variable(pocket,.01,i ? -landing[i].x-shoe/2 : 0,i ? 0 : landing[i].x+shoe/2),
+        variable(slide,.015,-shoe*.35,shoe*.35));
+      contacts.push({k,foot:i,start,width,center,point:[pocket,0,0],slide,force:[0,0,0],strike:true,brakeRadius:.29*shoe});
     }
     const final=variables.length;
     variables.push(variable(T,15,T-50,T+50));
@@ -147,12 +152,13 @@ export function ollieFlight(run,settings,articulate,{gridMs=50,minimumLoad=5}={}
       let knot=0;
       for (const p of contacts) {
         const {k,point:[a,,c],down,along,start,width,center}=p;
-        let flex;
+        let flex,bend,bank;
         const side=grid ? 0 : x[k+2];
         r.push(down/4,along/4);
         if (!grid) r.push(side/.4,c/.012,(start+width/2-center)/50,(width-variables[k+5].value)/25,
           Math.max(0,start+width-end+85)/3,
-          (a-variables[k+6].value)/.015,(p.slide-variables[k+7].value)/.02,
+          // Local pressure trust radius: half a mounting-hole span.
+          (a-variables[k+6].value)/boltOffset,(p.slide-variables[k+7].value)/.035,
           Math.max(0,Math.abs(p.slide)*1000/width-2)/.25);
         for (const u of [.1,.5,.9]) {
           const q=sample(start+width*u);
@@ -162,32 +168,38 @@ export function ollieFlight(run,settings,articulate,{gridMs=50,minimumLoad=5}={}
           const shear=along*Math.cos(slope)-down*Math.sin(slope);
           r.push(Math.max(0,Math.hypot(shear,side)-.78*normal)/(grid ? .12 : .025));
           if (warm) {
-            const [gap,angle,knee,ankle]=optimizer.leg(knot++,strike+start+width*u,u);
-            r.push(Math.max(0,gap)/.002,Math.max(0,angle-150*Math.PI/180)/.01,
-              knee/settings.kneeTorque,ankle/settings.ankleTorque);
+            const [gap,limit,knee,ankle,q,b,h]=optimizer.leg(knot++,strike+start+width*u,u,!linear && !pass);
+            r.push(gap/.001,limit/.015,knee/settings.kneeTorque,ankle/settings.ankleTorque);
             if (flex!==undefined) {
-              const rate=(angle-flex)*2500/width;
-              r.push(rate/settings.kneeSpeed,Math.max(0,Math.abs(rate)-settings.kneeSpeed)/.25);
+              const rate=(q-flex)*2500/width;
+              const swing=Math.hypot((b-bend)*Math.cos((h+bank)/2),h-bank)*2500/width;
+              r.push(rate/settings.kneeSpeed,Math.max(0,Math.abs(rate)-settings.kneeSpeed)/.25,
+                swing/settings.ankleSpeed,Math.max(0,swing-settings.ankleSpeed)/.25);
             }
-            flex=angle;
+            flex=q; bend=b; bank=h;
           }
         }
       }
     }
-    const x=optimizer.shoot(variables,evaluate,warm ? 12 : 18);
+    const x=optimizer.shoot(variables,evaluate,warm ? 8 : 18);
     return {contacts,x};
   }
   let active=regions(optimize().contacts,minimumLoad);
-  while (active.length) {
-    const trial=optimize(active);
-    const body=articulate(trial.contacts);
-    collocate(body,trial.contacts,optimizer.supports);
-    const fit=optimize(active,trial.x);
-    // Never throw away a small impulse after fitting the landing: remove
-    // the inactive region and solve again with the remaining supports.
-    const loaded=fit.contacts.filter(p=>-p.force[1]>=minimumLoad);
-    if (loaded.length===active.length) return loaded.sort((a,b)=>a.start-b.start);
-    active=loaded;
+  // Rebuild the whole trajectory and its inertial loads between local
+  // board solves, not for each column of the shooting Jacobian. Restart
+  // only if the active set strictly shrinks; never trim a fitted landing.
+  refit: while (active.length) {
+    let fit=optimize(active);
+    for (let block=0;block<2;block++) {
+      const body=articulate(fit.contacts);
+      collocate(body,fit.contacts,optimizer.supports);
+      fit=optimize(active,fit.x);
+      if (fit.contacts.some(p=>-p.force[1]<minimumLoad)) {
+        active=fit.contacts.filter(p=>-p.force[1]>=minimumLoad);
+        continue refit;
+      }
+    }
+    return fit.contacts.sort((a,b)=>a.start-b.start);
   }
   return [];
 }

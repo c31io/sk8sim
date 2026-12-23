@@ -1,7 +1,8 @@
 import { Line3, Quaternion, Ray, Vector3 } from 'three/webgpu';
 import { poseEffort } from './actuation.js';
 import { trajectory } from './trajectory.js';
-import { rimClearance } from './sole.js';
+import { forefoot, rimClearance } from './sole.js';
+import { railWidth } from './geometry.js';
 
 const X=new Vector3(1,0,0), Y=new Vector3(0,1,0), Z=new Vector3(0,0,1);
 // Same leg mass fractions as the dynamics. The remaining 67.8% is
@@ -37,20 +38,22 @@ export function balancePose(bind,legs) {
   const chest=new Quaternion(), pelvis=new Quaternion(), torso=new Vector3(), waistArm=new Vector3();
   const travel=new Quaternion(), forward=new Quaternion(), sightFrame=new Quaternion();
   const deck=new Quaternion(), inverse=new Quaternion(), deckNormal=new Vector3();
+  const station=new Vector3(), support=new Vector3();
   let shoe;
 
   // Two ankle positions, two arm gaps, two hip envelopes and two
-  // knee/ankle coordination preferences.
-  const size=12, stride=size+1;
+  // knee/ankle coordination preferences and rear shin clearance.
+  const size=13, stride=size+1;
   const params=[], r=new Float64Array(size), A=new Float64Array(size*stride);
   let plan,pass,overhead;
   let extension=0,bone=0,coordination=0,ollie=false;
-  function angle(low,high,weight) {
-    const p={low:low*rad,high:high*rad,weight,value:0,step:0,blocked:false,axis:new Vector3(),jac:new Float64Array(size)};
+  function variable(low,high,weight) {
+    const p={low,high,weight,value:0,step:0,blocked:false,axis:new Vector3(),jac:new Float64Array(size)};
     p.index=params.length;
     params.push(p);
     return p;
   }
+  const angle=(lo,hi,weight)=>variable(lo*rad,hi*rad,weight);
   // Prefer opening the arms as planned. In particular, don't balance a
   // low tuck by folding both arms down through the knees.
   const swing=angle(-18,58,.12), reach=angle(-40,40,.8);
@@ -74,7 +77,7 @@ export function balancePose(bind,legs) {
     bend:angle(-50,38,.35),tilt:angle(-30,30,.08),
     twist:angle(-60,60,.18),flex:angle(5,150,.5),foot:new Quaternion(),
     offset:new Vector3(),thigh:new Vector3(),shin:new Vector3(),upper:new Quaternion(),lower:new Quaternion(),
-    freedom:0,ball:new Vector3(),lever:new Vector3(),gap:0}));
+    freedom:0,ball:new Vector3(),lever:new Vector3()}));
   result.links=links;
   const trunk=[hinge,bank];
   for (const l of links) {
@@ -139,7 +142,9 @@ export function balancePose(bind,legs) {
     return true;
   }
   function step(rows,damping) {
-    for (const p of params) p.blocked=p.low===p.high;
+    // Closure at a single instant must preserve the shoe trajectory
+    // chosen across knots, rather than moving the ball to hide IK error.
+    for (const p of params) p.blocked=p.spatial || p.low===p.high;
     for (;;) {
       A.fill(0);
       for (let i=0;i<rows;i++) { A[(stride+1)*i]=damping; A[stride*i+size]=-r[i]; }
@@ -341,7 +346,36 @@ export function balancePose(bind,legs) {
       l.roll.high=swingRoom*30*rad; l.roll.low=-l.roll.high;
       l.pitch.high=swingRoom*38*rad; l.pitch.low=-l.pitch.high;
       l.ball.copy(soles[i].position);
-      if (l.freedom) l.gap=rimClearance(l.ball,soles[i].quaternion,inverse,deckY,i?-1:1,shoe);
+      if (l.station) {
+        // The three translations are unknowns in the same normal system
+        // as the hips and joints. Eliminate them only under actual load,
+        // at the setup, and after the rider takes the landing grip.
+        const [x,z,h]=l.station;
+        station.copy(l.ball);
+        station.y-=deckY;
+        station.applyQuaternion(inverse);
+        const gap=l.active && (!seed || !l.freedom) ? rimClearance(l.ball,soles[i].quaternion,inverse,deckY,i?-1:1,shoe) : 0;
+        if (l.freedom) {
+          // Leave the ball pad over the usable wood, not past the
+          // rounded tip where the height field ceases to be a support.
+          const radius=forefoot.x*shoe;
+          x.low=i ? -.390+radius : 0;
+          x.high=i ? 0 : .415-radius;
+          z.low=-railWidth+radius/2; z.high=-z.low;
+          // Both soles can separate within the close-board style envelope.
+          h.low=.0004; h.high=.034;
+          x.axis.copy(X).applyQuaternion(deck);
+          z.axis.copy(Z).applyQuaternion(deck);
+          h.axis.copy(deckNormal);
+          x.value=clamp(station.x,x.low,x.high);
+          z.value=clamp(station.z,z.low,z.high);
+          h.value=clamp(gap,h.low,h.high);
+        } else {
+          x.value=x.low=x.high=station.x;
+          z.value=z.low=z.high=station.z;
+          h.value=h.low=h.high=gap;
+        }
+      }
       if (seed) continue;
       l.toe.value=l.pitch.value=l.roll.value=0;
       foot.copy(soles[i].quaternion);
@@ -387,9 +421,12 @@ export function balancePose(bind,legs) {
         l.roll.axis.copy(Z).applyQuaternion(l.foot);
         l.foot.multiply(spin.setFromAxisAngle(Z,l.roll.value));
         if (l.freedom) {
-          const gap=rimClearance(soles[i].position,l.foot,inverse,deckY,i?-1:1,shoe,l.lever);
+          const [x,z,h]=l.station;
+          support.set(x.value,0,z.value).applyQuaternion(deck);
+          support.y+=deckY;
+          const gap=rimClearance(support,l.foot,inverse,deckY,i?-1:1,shoe,l.lever);
           l.lever.applyQuaternion(deck);
-          l.ball.copy(soles[i].position).addScaledVector(deckNormal,l.gap-gap);
+          l.ball.copy(support).addScaledVector(deckNormal,h.value-gap);
         }
         rig.ankle.copy(rig.offset).applyQuaternion(l.foot).add(l.ball);
         delta.copy(footOffset); if (i) delta.x*=-1;
@@ -451,6 +488,10 @@ export function balancePose(bind,legs) {
           p.jac[3*l.i]-=along.x; p.jac[3*l.i+1]-=along.y; p.jac[3*l.i+2]-=along.z;
         }
         legColumn(l,l.bend); legColumn(l,l.tilt); legColumn(l,l.twist); legColumn(l,l.flex,true);
+        if (l.station) for (const p of l.station) {
+          p.jac.fill(0);
+          if (l.freedom) delta.copy(p.axis).negate().toArray(p.jac,3*l.i);
+        }
       }
       for (let i=0;i<2;i++) for (const p of steer[i]) {
         mass.crossVectors(p.axis,armPose[i].moment);
@@ -472,6 +513,15 @@ export function balancePose(bind,legs) {
           l.flex.jac[rows]=-.34*coordination;
           r[rows++]=coordination*(l.bend.value-.34*(l.flex.value-40*rad));
         }
+        // A folded pop leg has to clear its own heel. Prefer a forward
+        // shin component instead of prescribing a rear shoe translation.
+        const rear=links[1];
+        if (bone && rear.shin.x<.20*rear.rig.lower) {
+          for (const p of params) p.jac[rows]=0;
+          for (const p of rear.chain) if (p!==rear.flex)
+            p.jac[rows]=bone*along.crossVectors(p.axis,rear.shin).x;
+          r[rows++]=bone*(rear.shin.x-.20*rear.rig.lower);
+        }
         plan.linearize(start,rows,r);
         return result;
       }
@@ -488,8 +538,30 @@ export function balancePose(bind,legs) {
     shoe=model.settings.shoe;
     // Resolve the extension into the strike on the 5 ms half-step of
     // the inverse-dynamics stencil, including when the trucks are leaned.
-    const dt=model.trick===1 ? 5 : 8, last=Math.ceil(model.finish/dt), n=params.length;
+    const dt=model.trick===1 ? 5 : 8, last=Math.ceil(model.finish/dt);
     const frame={}, feet=legs.map(()=>({position:new Vector3(),quaternion:new Quaternion()}));
+    if (model.drag) {
+      const strokes=[...model.pulses,...model.returns].filter(p=>p.strike).sort((a,b)=>a.start-b.start);
+      for (const l of links) {
+        l.station=[variable(0,0,.008),variable(0,0,.008),variable(0,0,.012)];
+        for (const p of l.station) p.spatial=true;
+        // Unload each shoe independently, not when the wheels release.
+        // The grip pressure sampler evaluates a quarter ms into the step.
+        const side=model.feet[l.i].side;
+        let off=model.snap;
+        while (off<model.strike && model.at(off+1,frame)[side]>0) off++;
+        l.off=off;
+        l.swings=[];
+        for (const p of strokes) if (p.foot===l.i) {
+          const start=model.strike+p.start-.25;
+          if (start>=model.drag.plant) break;
+          if (start>off) l.swings.push({off,on:start});
+          off=Math.max(off,start+p.width);
+        }
+        if (model.drag.plant>off) l.swings.push({off,on:model.drag.plant});
+      }
+    }
+    const n=params.length;
     const seed=new Float64Array(n);
     // Stabilize the moving links, not just the angle corrections. The
     // pelvis carries the tail socket and the chest carries the gaze.
@@ -522,7 +594,6 @@ export function balancePose(bind,legs) {
     const ease=t=>t<=0 ? 0 : t>=1 ? 1 : t*t*(3-2*t);
     const meet=model.catchTime??model.land;
     const free=t=>model.trick===1 ? 0 : clamp(Math.min((t-model.release)/65,ease((meet-t)/70)),0,1);
-    const strokes=model.drag ? [...model.pulses,...model.returns].filter(p=>p.strike) : [];
     const maxFold=meet+(model.drag ? model.returns[0].width/2 : 0);
     const {landing}=model;
     function poseAt(t,body,soles,seed,out,deckY,start) {
@@ -539,16 +610,14 @@ export function balancePose(bind,legs) {
         for (const l of links) {
           l.plane.weight=.06*flight;
           l.reach.weight=.08*flight;
-          // Time to the nearest loaded interval of this shoe, using
-          // the same quarter-sample pressure timing as the grip solver.
-          let slack=model.drag ? Math.min(t-model.release,model.drag[l.i].plant-t) : 0;
-          for (const p of strokes) if (p.foot===l.i) {
-            const u=t-model.strike-p.start+.25;
-            slack=Math.min(slack,Math.max(-u,u-p.width));
+          if (model.drag) {
+            let slack=0;
+            for (const {off,on} of l.swings) slack=Math.max(slack,Math.min(t-off,on-t));
+            l.active=t>=l.off-2*dt && t<=model.drag.plant+2*dt;
+            l.freedom=ease(slack/95);
           }
-          l.freedom=ease(slack/95);
         }
-        if (links[0].freedom || links[1].freedom) {
+        if (model.drag) {
           if (deckY===undefined) deckY=model.at(t,frame).y;
           deck.set(frame.qx,frame.qy,frame.qz,frame.qw);
           inverse.copy(deck).invert();
@@ -559,7 +628,7 @@ export function balancePose(bind,legs) {
         // Use the same terminal reach rate on approach and rebound.
         // Open the cone faster farther from impact so the popping knee
         // can start extending without a last-instant straightening burst.
-        const curvature=t<model.strike ? 160 : 290;
+        const curvature=t<model.strike ? 175 : 290;
         extension=Math.max(0,1-Math.max(0,distance-1)*(1+distance/curvature)/155);
         bone=model.drag ? 1-ease((Math.abs(t-maxFold)-5)/105) : 0;
       }
@@ -570,7 +639,8 @@ export function balancePose(bind,legs) {
     const effort=poseEffort(model,dt,footOffset);
     function fit(raised) {
       overhead=raised;
-      plan=trajectory(params,last,tracks,dt);
+      for (const l of links) l.flex.weight=.5;
+      plan=trajectory(params,last,tracks,dt,model.drag ? model.strike : undefined);
       const {path}=plan;
       const knots=Array.from({length:last+1},(_,i)=>path.subarray(i*n,(i+1)*n));
       for (let i=0;i<armControls.length;i++) armControls[i].weight=mobility[i];
@@ -587,6 +657,9 @@ export function balancePose(bind,legs) {
         plan.advance(.036*decay+.0003,.002*decay+.00004);
       }
       plan=null;
+      // Keep the rate-limited hinge close to its fitted angle when
+      // closing the last millimetres of contact between samples.
+      if (model.drag) for (const l of links) l.flex.weight=.03;
       for (let i=0;i<armControls.length;i++) armControls[i].weight=mobility[i]*.12;
       for (let i=0;i<=last;i++) {
         const t=Math.min(i*dt,model.finish);
@@ -596,9 +669,59 @@ export function balancePose(bind,legs) {
       return path;
     }
     let path=fit(false);
+    // A pressure interval need not start or end on a planning knot.
+    // Insert its actual endpoint position and one-sided velocity in
+    // the interpolant, not an extra shoe target in the free interval.
+    const joins=[];
+    function stationAt(l,t) {
+      model.poseAt(feet,model.at(t,frame),t);
+      const {position,quaternion}=feet[l.i];
+      inverse.set(frame.qx,frame.qy,frame.qz,frame.qw).invert();
+      const gap=rimClearance(position,quaternion,inverse,frame.y,l.i?-1:1,shoe);
+      station.copy(position);
+      station.y-=frame.y;
+      station.applyQuaternion(inverse);
+      return [station.x,station.z,gap];
+    }
+    function boundary(l,t,sign) {
+      const at=stationAt(l,t), slope=stationAt(l,t-sign);
+      for (let j=0;j<3;j++) slope[j]=(at[j]-slope[j])*sign;
+      return {t,at,slope,index:l.station[0].index};
+    }
+    if (model.drag) for (const l of links) for (const {off,on} of l.swings) {
+      const lo=Math.floor(off), hi=Math.ceil(on);
+      if (hi-lo<=1) continue;
+      const a=boundary(l,lo,1), b=boundary(l,hi,-1);
+      // Never interpolate through a neighbouring contact. A short gap
+      // without an interior stencil joins the two loaded states directly.
+      if (hi-lo<2*dt) {
+        joins.push({...a,width:hi-lo,end:b});
+      } else {
+        const mid=Math.round((lo+hi)/(2*dt));
+        const left=Math.min(mid,Math.ceil(lo/dt)+(lo<model.release ? 1 : 3));
+        const right=Math.max(mid,Math.floor(hi/dt)-(hi<model.release ? 1 : 3));
+        joins.push({...a,width:left*dt-lo,knot:left},{...b,width:right*dt-hi,knot:right});
+      }
+    }
     function sample(body,soles,time) {
       const s=Math.min(time/dt,last), i=Math.floor(s), j=Math.min(last,i+1);
-      for (let k=0;k<n;k++) seed[k]=path[i*n+k]*(1-s+i)+path[j*n+k]*(s-i);
+      const u=s-i, a=Math.max(0,i-1)*n, b=Math.min(last,j+1)*n;
+      const cubic=model.drag && time>model.release+dt && time<model.land-dt;
+      for (let k=0;k<n;k++) {
+        const x=path[i*n+k], y=path[j*n+k];
+        seed[k]=cubic ? x+(y-x)*u*u*(3-2*u)+.5*u*(1-u)*((1-u)*(y-path[a+k])-u*(path[b+k]-x))
+          : x*(1-s+i)+y*(s-i);
+      }
+      for (const {t,width,knot,at,slope,index,end} of joins) {
+        const v=(time-t)/width;
+        if (v<=0 || v>=1) continue;
+        for (let k=0;k<3;k++) {
+          const m=knot*n+index+k;
+          const to=end ? end.at[k] : path[m];
+          const rate=end ? end.slope[k] : (path[m+n]-path[m-n])/(2*dt);
+          seed[index+k]=at[k]+(to-at[k])*ease(v)+width*v*(1-v)*((1-v)*slope[k]-v*rate);
+        }
+      }
       return poseAt(time,body,soles,seed);
     }
     // A nearest-point solve has two disconnected routes around a knee.

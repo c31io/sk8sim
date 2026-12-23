@@ -2,8 +2,10 @@ import { Quaternion, Vector3 } from 'three/webgpu';
 
 // Each orientation stencil spans three consecutive poses. Only the
 // parameters that rotate that link couple across the two-knot band.
-export function trajectory(params,last,tracks,dt) {
+export function trajectory(params,last,tracks,dt,strike) {
   const n=params.length, count=(last+1)*n;
+  const coupled=strike!==undefined;
+  const slideStart=coupled ? n*(Math.ceil(strike/dt)+3) : 0;
   const span=2*n+Math.max(...tracks.map(({joints})=>joints.at(-1).index-joints[0].index)), stride=span+1;
   const matrix=new Float64Array(count*stride), rhs=new Float64Array(count);
   const low=new Float64Array(count), high=new Float64Array(count);
@@ -92,10 +94,25 @@ export function trajectory(params,last,tracks,dt) {
       const d=path[i]-path[i-n];
       // Penalize fast knee extension before reaching the requested
       // speed. Reweight on the next linearization, not during the solve.
-      const k=tension*weight*(p.rate ? 1+9*Math.min(1,(d/(p.rate/1.3))**4) : 1);
+      let k=tension*weight;
+      if (p.rate) {
+        const speed=d/(p.rate/1.3);
+        k*=coupled ? 1+22*Math.min(3,speed**6) : 1+9*Math.min(1,speed**4);
+      }
       rhs[i]-=k*d; rhs[i-n]+=k*d;
       matrix[base]+=k; matrix[base-n*stride]+=k;
       matrix[base+n]-=k;
+      // Minimum change of slide velocity. A free station has no position
+      // target: only loaded neighbours, limb dynamics and the deck bound it.
+      if (p.spatial && i>=2*n) {
+        // During the snap the deck frame itself accelerates sharply.
+        // Let joint rates dominate until the stencil clears the impact.
+        const w=(i<slideStart ? .02 : 10)*rateScale**2, a=w*(d-path[i-n]+path[i-2*n]);
+        rhs[i]-=a; rhs[i-n]+=2*a; rhs[i-2*n]-=a;
+        matrix[base]+=w; matrix[base-n*stride]+=4*w; matrix[base-2*n*stride]+=w;
+        matrix[base+n]-=2*w; matrix[base-n*stride+n]-=2*w;
+        matrix[base+2*n]+=w;
+      }
     }
     for (let sweep=0;sweep<2;sweep++) {
       band.set(matrix);
