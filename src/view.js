@@ -27,7 +27,7 @@ function shadow(ctx, w) {
 }
 
 export async function createView(canvas, selectCamera) {
-  const renderer = new T.WebGPURenderer({ canvas, alpha: true, antialias: true });
+  const renderer = new T.WebGPURenderer({ canvas, alpha: true, antialias: true, stencil: true });
   await renderer.init();
   // Seeks and view switches can issue more than one draw in a single
   // animation tick. WebGPU caches the skeleton by renderer frame ID.

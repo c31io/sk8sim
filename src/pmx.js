@@ -1,5 +1,5 @@
 import * as T from 'three/webgpu';
-import { attribute, cameraProjectionMatrix, lightTargetDirection, luminance, mix, modelViewMatrix,
+import { attribute, bool, cameraProjectionMatrix, lightTargetDirection, luminance, mix, modelViewMatrix,
   modelViewProjection, normalLocal, normalViewGeometry, positionLocal, screenDPR, screenSize,
   smoothstep, texture, vec3, vec4 } from 'three/tsl';
 import { MMDParser } from '@noname0310/mmd-parser';
@@ -34,18 +34,28 @@ async function dressMesh({materials,textures},{mesh,bones},safetyPants,key) {
   }
   const shade=studioShading(load,bones.get('頭'),safetyPants,key);
   let start=0;
-  const [surface,faceInk,clothInk]=await Promise.all([Promise.all(materials.map(makeMaterial)),
-    load('other tex/T_actor_jsspsi_face_01_ST.png'),load('other tex/T_actor_jsspsi_cloth_01_ST.png')]);
+  const [surface,faceInk,clothInk,eyeMask]=await Promise.all([Promise.all(materials.map(makeMaterial)),
+    load('other tex/T_actor_jsspsi_face_01_ST.png'),load('other tex/T_actor_jsspsi_cloth_01_ST.png'),
+    load('other tex/T_actor_common_eyeshadow_01_M.png')]);
   mesh.material=surface;
-  outline(mesh,materials,key,faceInk,clothInk);
+  // PMX stores no tangents. Skin the bind-pose UV basis with the locks
+  // instead of reconstructing a different strand direction per triangle.
+  mesh.geometry.computeTangents();
+  const hair=fringe(mesh,eyeMask);
+  outline(mesh,materials,key,faceInk,clothInk,hair);
 
   async function makeMaterial(m,i) {
     const count=3*m.faceCount;
     mesh.geometry.addGroup(start,count,i);
     start+=count;
+    if (m.name==='发影' || m.name==='目影') {
+      const hair=m.name==='发影';
+      const mask=await load(`other tex/T_actor_common_${hair ? 'hair' : 'eye'}shadow_01_M.png`);
+      const tint=hair ? vec3(.489,.3977,.3667) : vec3(.0368,.0305,.0277);
+      return faceShadow(m.name,skinPixel,texture(mask).r,tint);
+    }
     const [r,g,b,opacity]=m.diffuse;
-    // The neutral expression has a hidden decal. The hair shadow is
-    // untextured black (its normal-map entry isn't a diffuse texture).
+    // The neutral expression has a hidden decal.
     const shaded=r+g+b>0 && opacity>0 && m.textureIndex>=0;
     // Use the original albedo: preview maps discard alpha masks for
     // iris tint, skin occlusion, ornament reflections and fringe coverage.
@@ -60,17 +70,6 @@ async function dressMesh({materials,textures},{mesh,bones},safetyPants,key) {
     // map. Keep light sampling in the camera pass; the map owns coverage.
     if (sheer) material.fragmentNode=vec4(colorNode.rgb,texture(map).a);
     else material.colorNode=colorNode;
-    if (m.name==='发') {
-      // Let a hint of the brow show through the fringe, not the full
-      // cheek through a transparent lock. Ink must use the same coverage.
-      material.alphaToCoverage=true;
-      material.opacityNode=mix(.75,1,smoothstep(.16,.72,texture(map).a));
-    }
-    if (m.name==='发影' || m.name==='目影') {
-      const layer=m.name==='发影' ? 'hairshadow' : 'eyeshadow';
-      const mask=await load(`other tex/T_actor_common_${layer}_01_M.png`);
-      material.opacityNode=texture(mask).r.mul(opacity);
-    }
     // The correction is in posed mesh space, after PMX skinning.
     if (m.name==='Cloth1' || m.name==='Cloth1Alpha' || m.name==='肌') {
       material.positionNode=positionLocal.add(attribute('drape','vec3'));
@@ -112,6 +111,69 @@ export function skin({vertices,faces,bones}) {
   return geometry;
 }
 
+function addLayer(mesh,geometry,material) {
+  const layer=new T.SkinnedMesh(geometry,material);
+  layer.bind(mesh.skeleton,mesh.bindMatrix);
+  layer.frustumCulled=false;
+  mesh.add(layer);
+  return layer;
+}
+
+function groupLayer(mesh,group,material) {
+  const geometry=new T.BufferGeometry();
+  geometry.attributes=mesh.geometry.attributes;
+  geometry.setIndex(mesh.geometry.index);
+  geometry.setDrawRange(group.start,group.count);
+  return addLayer(mesh,geometry,material);
+}
+
+// Only the foremost surface receives a decal. Replacing the stencil on
+// depth pass clears it for a raised hand, the back of the head, etc.
+const eyePixel=1, skinPixel=2;
+const outsideEyes={stencilWrite:true,stencilRef:eyePixel,stencilFunc:T.NotEqualStencilFunc,
+  stencilZPass:T.ZeroStencilOp};
+
+function faceShadow(name,receiver,weight,tint) {
+  const m=new T.MeshBasicNodeMaterial({name,transparent:true,depthWrite:false,
+    blending:T.MultiplyBlending,premultipliedAlpha:true,stencilWrite:true,
+    stencilRef:receiver,stencilFunc:T.EqualStencilFunc,stencilWriteMask:0});
+  // Studio's constant tints after tone mapping, in linear framebuffer space.
+  // These are painted gradients, not geometry that can itself cast shadows.
+  m.fragmentNode=vec4(mix(vec3(1),tint,weight),1);
+  m.maskShadowNode=bool(false);
+  return m;
+}
+
+function fringe(mesh,eyeMask) {
+  const {geometry,material}=mesh;
+  const index=material.findIndex(m=>m.name==='发');
+  const lid=geometry.groups[material.findIndex(m=>m.name==='目影')];
+  const [hair]=geometry.groups.splice(index,1);
+  geometry.groups.push(hair);
+  const solid=material[index];
+  for (const m of material) {
+    if (m.transparent || m===solid) continue;
+    m.stencilWrite=true;
+    const eye=m.name.startsWith('目') || m.name==='睫眉';
+    m.stencilRef=eye ? eyePixel : m.name==='面' ? skinPixel : 0;
+    m.stencilZPass=T.ReplaceStencilOp;
+  }
+  Object.assign(solid,outsideEyes);
+
+  // The same upper-lid mesh crosses both skin and iris. The PMX supplies
+  // one gradient; the cool eye pass has a steeper falloff than the skin.
+  const weight=smoothstep(.13,.68,texture(eyeMask).r);
+  groupLayer(mesh,lid,faceShadow('目影',eyePixel,weight,vec3(.2335,.3039,.3454)));
+
+  // Reuse the shaded hair and the original atlas alpha. A strict depth
+  // test keeps hidden eyes hidden, including when orbiting behind Si.
+  const blend=new T.MeshBasicNodeMaterial({map:solid.map,transparent:true,depthWrite:true,
+    depthFunc:T.LessDepth,stencilWrite:true,stencilRef:eyePixel,stencilFunc:T.EqualStencilFunc,stencilWriteMask:0});
+  blend.fragmentNode=vec4(solid.colorNode.rgb,texture(solid.map).a);
+  groupLayer(mesh,hair,blend).renderOrder=1;
+  return hair;
+}
+
 // Each lock is split into UV islands with different normals on its front
 // and back. Extruding those separately opens cracks down the length of the
 // lock. Join directions at coincident vertices only for the ink shell.
@@ -140,7 +202,7 @@ function inkGeometry(source,hair) {
   return geometry;
 }
 
-function outline(mesh,materials,key,faceInk,clothInk) {
+function outline(mesh,materials,key,faceInk,clothInk,hairGroup) {
   const normal=modelViewMatrix.mul(vec4(normalLocal,0)).xyz.normalize();
   const pixel=screenDPR.mul(2).div(screenSize);
   const light=lightTargetDirection(key);
@@ -160,8 +222,7 @@ function outline(mesh,materials,key,faceInk,clothInk) {
     const tint=texture(mesh.material[i].map).rgb;
     const lit=normalViewGeometry.dot(light).mul(.5).add(.5);
     if (hair) {
-      material.alphaToCoverage=true;
-      material.opacityNode=mesh.material[i].opacityNode;
+      Object.assign(material,outsideEyes);
       material.colorNode=vec4(tint.mul(mix(vec3(.022,.038,.044),vec3(.19,.21,.16),lit)),1);
     } else {
       const ink=mix(vec3(luminance(tint)),tint,skin ? 2 : 1.5).max(0);
@@ -171,11 +232,7 @@ function outline(mesh,materials,key,faceInk,clothInk) {
     material.vertexNode=modelViewProjection.add(vec4(offset,recess,0));
     return material;
   });
-  const hair=mesh.geometry.groups[materials.findIndex(m=>m.name==='发')];
-  const hull=new T.SkinnedMesh(inkGeometry(mesh.geometry,hair),ink);
-  hull.bind(mesh.skeleton,mesh.bindMatrix);
-  hull.frustumCulled=false;
-  mesh.add(hull);
+  addLayer(mesh,inkGeometry(mesh.geometry,hairGroup),ink);
 }
 
 export async function loadSkin(safetyPants,key) {
@@ -188,9 +245,6 @@ export async function loadSkin(safetyPants,key) {
   const mesh=new T.SkinnedMesh(skin(pmx),[]);
   const rig=bindSkeleton(pmx,mesh);
   await dressMesh(pmx,rig,safetyPants,key);
-  // PMX stores no tangents. Skin the bind-pose UV basis with the locks
-  // instead of reconstructing a different strand direction per triangle.
-  mesh.geometry.computeTangents();
   mesh.castShadow=true;
   return rig;
 }
