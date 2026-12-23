@@ -7,6 +7,7 @@ import { channels, inverseDynamics } from '../src/actuation.js';
 import { axleX, boltOffset, halfWidth, innerBolt, mount, outerBolt, profile, railWidth } from '../src/geometry.js';
 import { Quaternion, Vector3 } from 'three/webgpu';
 import { footMotion } from '../src/foot-motion.js';
+import { armMotion } from '../src/arms.js';
 import { rim, forefoot, toe } from '../src/sole.js';
 import { steadyGrip } from '../src/pushes.js';
 import { stockStiffness, proofLoad, progression, wheelGap } from '../src/trucks.js';
@@ -793,6 +794,32 @@ function checkBody(m,t) {
   return b;
 }
 
+function checkArms(m) {
+  const sample=armMotion(m), hand=m.settings.hand;
+  function seek(t) {
+    const body=m.moveFeet(joints,m.at(t),t,true);
+    const pose=sample(t,body);
+    for (const v of Object.values(pose)) near(v.length(),1);
+    near(pose.across.dot(pose.up),0);
+    assert.ok(pose.up.y>0 && pose.across.x*hand>0,'shoulder frame must stay upright and on the anatomical side');
+    return pose;
+  }
+  // The two-foot jump has a level hip line. Reversing the leading push
+  // reverses the shoulder bank and the relative rise of the two hands.
+  const drive=seek(120);
+  assert.ok(drive.across.y*hand*m.direction>0 && (drive.left.y-drive.right.y)*hand*m.direction>0,
+    'shoulders and arms must take up the staggered drive impulse');
+  const middle=Math.round((m.release+m.land)/2);
+  const open=seek(middle);
+  assert.ok(open.left.dot(open.right)<-.8,'spread the arms in flight');
+  const before=open.right.clone();
+  for (const t of [m.landing.rolling,0]) {
+    const rest=seek(t);
+    assert.ok(rest.left.y<-.6 && rest.right.y<-.6,'arms settle as the knees absorb the landing');
+  }
+  near(seek(middle).right.distanceTo(before),0);
+}
+
 // Change only the forefoot stagger and then only the toe angle. Neither
 // the board heading nor a memorized regular/goofy pose can pass both.
 function setupHeading(z,angle) {
@@ -935,6 +962,7 @@ for (const [trick,name] of tricks.entries()) for (const [stance,rider] of stance
   near(m.at(m.trucks.time).clearance,m.trucks.clearance);
   tightest=Math.min(tightest,m.trucks.clearance);
   checkMotion(m,id);
+  if (!trick && mode<2) checkArms(m);
   const exit=m.at(m.finish);
   assert.ok((exit.x-f.x)*m.direction>1 && exit.vx*m.direction>0,`${id}: no forward roll-away (${exit.x-f.x} m, ${exit.vx} m/s)`);
   assert.ok(exit.contact<4 && Math.abs(exit.gap)<.004 && 1-2*(exit.qx**2+exit.qz**2)>.98,`${id}: unstable roll-away (${exit.gap} m gap)`);

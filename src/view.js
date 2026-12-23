@@ -28,6 +28,9 @@ function shadow(ctx, w) {
 export async function createView(canvas, selectCamera) {
   const renderer = new T.WebGPURenderer({ canvas, alpha: true, antialias: true });
   await renderer.init();
+  // Seeks and view switches can issue more than one draw in a single
+  // animation tick. WebGPU caches the skeleton by renderer frame ID.
+  renderer.frameAutoUpdate=false;
   if (!renderer.backend.isWebGPUBackend) throw new Error('Enable WebGPU in a compatible browser to view the simulation.');
   renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
   const scene = new T.Scene();
@@ -83,6 +86,13 @@ export async function createView(canvas, selectCamera) {
   }
   const poseTail = truckView(tail), poseNose = truckView(nose);
   let azimuth, elevation, width, height, current, time;
+  let skater, loading, angle, showFeet=true;
+  async function loadSkater() {
+    const {createSkater}=await import('./skater.js');
+    skater=await createSkater();
+    skater.mesh.visible=false;
+    scene.add(skater.mesh);
+  }
   const frame = {};
   function draw() {
     if (!current || !width || !height) return;
@@ -93,11 +103,13 @@ export async function createView(canvas, selectCamera) {
     const airborne = Math.max(0,y-.082);
     drawObstacle(current,frame);
     const showRider=!rider.hasAttribute('hidden');
+    const full=skater?.mesh.visible;
     let lift=0,body;
     if (soles[0].visible || showRider) {
       body=current.moveFeet(soles,frame,Math.round(time),showRider);
       lift = Math.max(0,soles[0].position.y-y,soles[1].position.y-y);
     }
+    if (full) skater.pose(body,soles,time);
     // Height changes don't change scale in plan view. Keep the bolts a stable
     // distance apart as the feet slide, with room for the board to turn.
     const side = Math.cos(elevation);
@@ -105,9 +117,10 @@ export async function createView(canvas, selectCamera) {
     const verticalSpan = .59 + (1-side)*(current.trick>=4 ? .46 : .30);
     const dx=showRider ? frame.riderX-x : 0, dz=showRider ? frame.riderZ-z : 0;
     const separation=Math.hypot(dx,dz);
-    const top=showRider ? Math.max(body.upper.y,frame.riderY) : y+lift;
+    const top=full ? body.pelvis.y+.93 : showRider ? Math.max(body.upper.y,frame.riderY) : y+lift;
     const crossing=current.obstacle ? 1-T.MathUtils.smoothstep(Math.abs(current.obstacle.x-x),.55,1.4) : 0;
-    const framing=showRider ? Math.max((1.48+separation)/width,(1.45+side*Math.max(.75,top-.38)+separation)/height)
+    const framing=full ? Math.max((2.20+separation)/width,(2.05+side*Math.max(0,top-1.26)+separation)/height)
+      : showRider ? Math.max((1.48+separation)/width,(1.45+side*Math.max(.75,top-.38)+separation)/height)
       : Math.max(1.005/width,verticalSpan/height)*zoom;
     const scale=Math.max(framing,crossing*Math.max(1.64/width,(1.28+side*Math.max(.56,top-.14))/height))/2;
     camera.left = -width*scale; camera.right = -camera.left;
@@ -122,7 +135,9 @@ export async function createView(canvas, selectCamera) {
     centerline.position.z=lineZ;
     centerline.material.opacity=1-follow;
     const centerZ=showRider ? dz/2 : lineZ*(1-follow);
-    camera.position.set(dx/2+2*Math.sin(azimuth)*side,center+2*Math.sin(elevation),centerZ+2*Math.cos(azimuth)*side);
+    // Present the skater from the toe side instead of looking through the hair.
+    const distance=full ? -2 : 2;
+    camera.position.set(dx/2+distance*Math.sin(azimuth)*side,center+2*Math.sin(elevation),centerZ+distance*Math.cos(azimuth)*side);
     camera.lookAt(dx/2,center,centerZ);
     ground.position.x = -x % .12;
     ground.position.z = -z % .12;
@@ -131,6 +146,7 @@ export async function createView(canvas, selectCamera) {
     shade.material.opacity = .41/(1+airborne*9);
     poseTail(frame.tailLean);
     poseNose(frame.noseLean);
+    renderer.updateFrame();
     renderer.render(scene,camera);
     if (showRider) drawRider(camera,width,height,current,frame,time,body);
     drawPushes(camera,width,height,frame,current,time);
@@ -138,7 +154,8 @@ export async function createView(canvas, selectCamera) {
   }
   function setView(name) {
     azimuth = (current?.settings.hand === -1 ? 0 : Math.PI) + (name === '3D' ? .55 : 0);
-    elevation = name === '3D' ? .64 : name === 'Side' ? .08 : Math.PI/2-.001;
+    angle=name;
+    elevation = name === '3D' ? (skater?.mesh.visible ? .28 : .64) : name === 'Side' ? .08 : Math.PI/2-.001;
     selectCamera(name);
     draw();
   }
@@ -151,6 +168,7 @@ export async function createView(canvas, selectCamera) {
     if (!drag) return;
     azimuth = drag.azimuth - (e.clientX-drag.x)*.008;
     elevation = T.MathUtils.clamp(drag.elevation + (e.clientY-drag.y)*.008,.025,Math.PI/2-.001);
+    angle=null;
     selectCamera(null); draw();
   };
   canvas.onlostpointercapture = () => { drag = null; };
@@ -165,14 +183,28 @@ export async function createView(canvas, selectCamera) {
     setup(result) {
       if (current && current.settings.hand !== result.settings.hand) azimuth += Math.PI;
       current = result;
+      if (skater?.mesh.visible) skater.setup(current);
       for (const sole of soles) sole.scale.setScalar(current.settings.shoe);
     },
+    loadSkater() {
+      return loading??=loadSkater().catch(error=>{ loading=null; throw error; });
+    },
+    setDisplay(name) {
+      const full=name==='Skater';
+      if (full) skater.setup(current);
+      if (skater) skater.mesh.visible=full;
+      rider.toggleAttribute('hidden',name==='Feet');
+      rider.querySelector('.skeleton').style.display=full ? 'none' : '';
+      for (const sole of soles) sole.visible=!full && showFeet;
+      if (angle==='3D') setView(angle);
+      else draw();
+    },
     showFeet(value) {
-      for (const sole of soles) sole.visible = value;
+      showFeet=value;
+      for (const sole of soles) sole.visible=value && !skater?.mesh.visible;
       draw();
     },
     showPushes(value) { pushes.toggleAttribute('hidden',!value); draw(); },
-    showRider(value) { rider.toggleAttribute('hidden',!value); draw(); },
     seek(ms) { time = ms; draw(); },
   };
 }

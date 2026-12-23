@@ -28,13 +28,16 @@ function pictogram(i) {
   return `<svg class="pic" viewBox="0 0 41 32" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><g ${i===3 || i===5 ? 'transform="translate(41) scale(-1 1)"' : ''}>${body}</g></svg>`;
 }
 
-function buttons(selector, labels, onClick, prefix = () => '') {
+function buttonGroup(selector, labels, onClick, prefix = () => '') {
   const group = $(selector);
   group.innerHTML = labels.map((label,i) => `<button>${prefix(i)}${label}</button>`).join('');
-  const select = value => Array.from(group.children).forEach((button,i) => button.setAttribute('aria-pressed', i === value));
-  Array.from(group.children).forEach((button,i) => {
-    button.onclick = () => { select(i); onClick(i); };
-  });
+  const items = Array.from(group.children);
+  items.forEach((button,i) => { button.onclick = () => onClick(i); });
+  return value => items.forEach((button,i) => button.setAttribute('aria-pressed', i === value));
+}
+
+function buttons(selector, labels, onClick, prefix) {
+  const select = buttonGroup(selector, labels, i => { select(i); onClick(i); }, prefix);
   return select;
 }
 
@@ -360,6 +363,11 @@ function breakdown(m, seek) {
 async function init() {
   const views = ['3D','Side','Top'];
   const selectCamera = buttons('#camera', views, i => view.setView(views[i]), i => i ? '' : '<i data-lucide="box"></i>');
+  const displays = ['Skater','Legs','Feet'];
+  const selectDisplay = buttonGroup('#display', displays, i => setDisplay(displays[i]));
+  const skater = $('#display button'), displayStatus = $('#display-status');
+  let displayRequest = 0;
+  selectDisplay(displays.indexOf('Feet'));
   let trick = 2, stance = 0, mode = 0;
   let settings = preset(trick,mode,stance);
   buttons('#tricks',tricks,i => { trick = i; changePreset(); },pictogram)(trick);
@@ -370,6 +378,7 @@ async function init() {
     ['#loads','#placement','#drives'].forEach((id,j)=>$(id).hidden=i!==j);
     $('#revert').hidden=i===0;
     if(i===1) {
+      setDisplay('Feet');
       skip(landed ? model.land : 0);
       if($('#feet').getAttribute('aria-pressed')==='false') $('#feet').click();
       view.setView('Top');
@@ -538,7 +547,7 @@ async function init() {
       preview.checked=true;
       setup();
     }
-    if (panel.hidden) $('#rider').click();
+    setDisplay('Legs');
     skip(t);
   };
   function setup(group) {
@@ -582,15 +591,33 @@ async function init() {
     anklePeaks(model,skip);
     momenta=momentumPlots(model,curve);
   }
-  function showRider(value) {
-    panel.hidden=!value;
-    if (value) {
+  async function setDisplay(name) {
+    const request=++displayRequest;
+    let message='';
+    if (name==='Skater') {
+      skater.setAttribute('aria-busy','true');
+      displayStatus.textContent='Loading skater…';
+      try {
+        await view.loadSkater();
+      } catch (error) {
+        message=error.code==='MODEL_MISSING' ? 'Skater model missing. Run npm run skater -- <zip> locally.' :
+          `Could not load the skater: ${error.message}`;
+      }
+      if (request!==displayRequest) return;
+    }
+    skater.removeAttribute('aria-busy');
+    displayStatus.textContent=message;
+    if (message) return;
+    view.setDisplay(name);
+    selectDisplay(displays.indexOf(name));
+    $('#feet').hidden=name==='Skater';
+    panel.hidden=name==='Feet';
+    if (!panel.hidden) {
       if (!momenta) prepareRider();
       momenta(ms);
     }
-    view.showRider(value);
   }
-  for (const [id,show] of [['#feet',view.showFeet],['#vectors',view.showPushes],['#rider',showRider]]) {
+  for (const [id,show] of [['#feet',view.showFeet],['#vectors',view.showPushes]]) {
     $(id).onclick = e => {
       const value = e.currentTarget.getAttribute('aria-pressed') !== 'true';
       e.currentTarget.setAttribute('aria-pressed',value);

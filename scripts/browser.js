@@ -20,6 +20,9 @@ try {
   assert.equal(await page.locator('canvas').getAttribute('data-backend'), 'webgpu', errors.join('\n'));
   await page.evaluate(() => document.fonts.ready);
   const stage = page.locator('.stage');
+  const click = name => page.getByRole('button', {name, exact:true}).click();
+  const display = page.locator('#display [aria-pressed=true]');
+  assert.equal(await display.innerText(),'Feet');
   await page.screenshot({ path:'.playwright/desktop.png',fullPage:true });
   const capacity=page.locator('#capacity');
   assert.equal(await capacity.innerText(),'Within joint limits');
@@ -30,16 +33,17 @@ try {
   const lastValid=Number(await page.locator('#time').getAttribute('max'));
   assert.ok(lastValid>0 && await page.locator('#sequence').getByText('Roll away').count()===0);
   await capacity.click();
+  assert.equal(await display.innerText(),'Legs');
   assert.equal(Number(await page.inputValue('#time')),lastValid+1);
   assert.match(await capacity.innerText(),/^Requested only/);
   assert.ok(await page.locator('#joints .over:visible').count()>0);
   await page.locator('.player').screenshot({path:'.playwright/joint-limit.png'});
-  await page.click('#rider');
+  await click('Feet');
   await page.uncheck('#preview');
   assert.equal(Number(await page.locator('#time').getAttribute('max')),lastValid);
-  await page.click('#rider');
+  await click('Legs');
   assert.equal(await page.locator('#ankle-peaks tbody tr').count(),1,'no landing peaks beyond a stopped attempt');
-  await page.click('#rider');
+  await click('Feet');
   await page.getByRole('button',{name:'Reset inputs',exact:true}).click();
   await page.getByRole('button',{name:'Forces',exact:true}).click();
   await page.getByRole('button',{name:'Hippie jump',exact:true}).click();
@@ -83,8 +87,7 @@ try {
     const text = await page.locator('.estimate').nth(i).innerText();
     assert.ok(text.includes(`${side} foot`) && /\d+ N/.test(text) && /\d+ ms/.test(text) && /\d+ cm/.test(text), text);
   }
-  const click = name => page.getByRole('button', {name, exact:true}).click();
-  await click('Skater dynamics');
+  await click('Legs');
   const pass=page.locator('#passage');
   await click('Side');
   for (const [name,kind] of [['Ollie','4 decks'],['Hippie jump','Rod'],['Heelflip','3 decks'],
@@ -121,7 +124,7 @@ try {
   assert.ok(!(await page.locator('#joints').innerText()).includes('NaN'));
   await page.click('#feet');
   await click('3D');
-  await click('Skater dynamics');
+  await click('Feet');
   await click('Restart');
   assert.ok(await pass.isVisible());
   const arrows=page.locator('#pushes .shaft:visible');
@@ -163,7 +166,7 @@ try {
   const flightTime=Number(await page.inputValue('#time'))+80;
   await page.fill('#time',String(flightTime));
   await stage.screenshot({path:'.playwright/flick.png'});
-  await click('Skater dynamics');
+  await click('Legs');
   await click('Side');
   const player=page.locator('.player');
   const rider=page.locator('#rider-overlay .rider-dot');
@@ -214,7 +217,54 @@ try {
   await page.fill('#time',String(flightTime));
   assert.equal(await page.locator('#rider-overlay :is(.rider-l,.board-l):visible').count(),2);
   assert.equal(await spinLength(),flipping,'restore the same vector after seeking');
-  await click('Skater dynamics');
+  // The optional PMX is local-only. A slow first load must not switch
+  // back over a more recent selection or restart the active trick.
+  await click('Skater');
+  await click('Feet');
+  assert.equal(await display.innerText(),'Feet');
+  await click('3D');
+  await click('Skater');
+  await page.locator('#display button[aria-busy]').waitFor({state:'detached'});
+  const status=await page.locator('#display-status').innerText();
+  if (existsSync('.skater/祀.pmx')) {
+    assert.equal(await display.innerText(),'Skater',status);
+    assert.equal(await page.inputValue('#time'),String(flightTime));
+    assert.ok(await stats.isVisible() && await page.locator('.skeleton').isHidden());
+    await stage.screenshot({path:'.playwright/skater.png'});
+    const posed=await pixels();
+    assert.ok(posed.grip>1200,`expected a textured skater above the deck, got ${posed.grip} dark pixels`);
+    await click('Side');
+    await page.fill('#time','0');
+    await stage.screenshot({path:'.playwright/skater-drive.png'});
+    const drivePixels=await pixels();
+    // Two input events can land within one WebGPU animation frame. The
+    // second pose must not reuse the first event's airborne bone matrices.
+    await page.locator('#time').evaluate((slider,t)=>{
+      for (const value of [t,0]) {
+        slider.value=value;
+        slider.dispatchEvent(new Event('input',{bubbles:true}));
+      }
+    },flightTime);
+    assert.equal((await pixels()).grip,drivePixels.grip,'same grounded pose after an immediate reverse seek');
+    await pass.click();
+    await stage.screenshot({path:'.playwright/skater-air.png'});
+    await phase('Landing');
+    await stage.screenshot({path:'.playwright/skater-land.png'});
+    await click('Goofy');
+    await click('Ollie');
+    await phase('Bone');
+    await stage.screenshot({path:'.playwright/skater-goofy.png'});
+    await click('Regular');
+    await click('Kickflip');
+  } else {
+    assert.match(status,/npm run skater/);
+    assert.equal(await display.innerText(),'Feet');
+  }
+  await click('Legs');
+  await page.fill('#time',String(flightTime));
+  assert.equal(await page.locator('.skeleton .knee:visible').count(),2);
+  await click('Feet');
+  assert.ok(await stats.isHidden() && await rider.isHidden());
   await click('3D');
   assert.equal(await page.locator('#pushes text:visible').count(),0);
   const clear=await pixels();
@@ -315,7 +365,11 @@ try {
   assert.ok(trucks && trucks.slice(1).every(t=>Number(t)>=impactTime && Number(t)<=impactTime+1),'both trucks land within 1 ms');
   assert.match(await page.locator('#description').innerText(),/Centered under COM/);
   await stage.screenshot({path:'.playwright/ollie-touch.png'});
+  await click('Legs');
+  await page.click('#feet');
   await click('Foot setup');
+  assert.equal(await display.innerText(),'Feet');
+  assert.equal(await page.locator('#feet').getAttribute('aria-pressed'),'true');
   assert.match(await page.locator('#placement p').innerText(),/intended stance/);
   const aim=page.getByRole('slider',{name:'Right · tail'});
   await aim.press('ArrowLeft');
@@ -502,7 +556,7 @@ try {
   assert.equal(await page.inputValue('#time'),'0');
   await page.setViewportSize({ width:390, height:844 });
   await page.screenshot({ path:'.playwright/mobile.png',fullPage:true });
-  await click('Skater dynamics');
+  await click('Legs');
   await phase('Shove');
   await player.screenshot({path:'.playwright/rider-mobile.png'});
   assert.ok(await stats.isVisible() && await rider.isVisible());

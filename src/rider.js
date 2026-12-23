@@ -15,6 +15,7 @@ function skeleton(svg) {
     hip:g.querySelector('.hip'), knee:g.querySelector('.knee'), ankle:g.querySelector('.ankle')
   }));
   return (body,point)=>{
+    if (group.style.display==='none') return;
     const pelvis=point(body.pelvis);
     torso.setAttribute('d',`M${pelvis}L${point(body.upper,upper)}`);
     for (let i=0;i<2;i++) {

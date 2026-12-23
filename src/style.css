@@ -49,7 +49,6 @@ canvas:active { cursor:grabbing; }
 .board-dot { fill:var(--board); }
 .board-l { stroke:var(--board); }
 .horizontal, .vertical { stroke:var(--velocity); }
-#rider { width:auto; padding:0 11px; font-size:13px; gap:5px; }
 #rider-panel, #trucks { border-top:1px solid var(--line); padding:14px 23px; font-size:12px; font-variant-numeric:tabular-nums; }
 #trucks { display:grid; grid-template-columns:minmax(0,1.25fr) minmax(226px,1fr); align-items:center; gap:5px 5%; }
 #trucks table { border-collapse:collapse; table-layout:fixed; text-align:right; }
@@ -110,15 +109,21 @@ canvas:active { cursor:grabbing; }
 #pushes .axial circle:last-child { fill:white; stroke:none; }
 #pushes .magnitude rect { fill:white; stroke:currentColor; stroke-width:1.5; }
 #pushes text { fill:#202138; stroke:none; font-size:12px; font-weight:680; font-variant-numeric:tabular-nums; text-anchor:middle; }
-.title { position:absolute; top:28px; left:30px; pointer-events:none; }
+.title { position:absolute; top:28px; left:30px; right:356px; pointer-events:none; }
 h1 { font-size:clamp(30px,2.5vw,38px); line-height:1.15; letter-spacing:-1.5px; font-weight:720; }
 p, .drag, .time, footer, .estimate>span, .legend { color:var(--muted); font-size:13px; line-height:1.55; }
 .title p { margin-top:5px; font-size:14px; }
 .tools { gap:9px; position:absolute; top:25px; right:25px; }
-.tools button, #camera { background:#ffffffed; box-shadow:0 2px 5px #29314f0a; border:1px solid #dce0ec; }
-.tools button { width:39px; height:39px; color:#404559; }
+.tools>button, #display, #camera { background:#ffffffed; box-shadow:0 2px 5px #29314f0a; border:1px solid #dce0ec; }
+.tools>button { width:39px; height:39px; color:#404559; }
 .tools button:hover { color:var(--accent); }
-.tools [aria-pressed=true] { color:var(--accent); border-color:#c3b8ff; background:#f4f2ff; }
+.tools>button[aria-pressed=true] { color:var(--accent); border-color:#c3b8ff; background:#f4f2ff; }
+#display { padding:3px; }
+#display button { flex:auto; height:31px; padding:0 10px; }
+#display [aria-busy=true] { cursor:progress; color:var(--accent); }
+#display-status { position:absolute; top:calc(100% + 6px); right:0; width:100%; font-size:12px; line-height:1.45; overflow-wrap:anywhere; }
+#display-status:not(:empty) { border:1px solid var(--line); border-radius:9px; padding:7px 10px; background:white; color:#9d4406; }
+.tools:has([aria-busy=true]) #display-status { color:var(--accent); }
 .tools .lucide { width:19px; height:19px; }
 .view-controls { position:absolute; bottom:24px; left:26px; right:26px; justify-content:space-between; pointer-events:none; }
 .group { background:#f1f2f7; padding:4px; border-radius:10px; gap:2px; }
@@ -130,7 +135,7 @@ p, .drag, .time, footer, .estimate>span, .legend { color:var(--muted); font-size
 #camera { pointer-events:auto; }
 #camera button { min-width:58px; flex:auto; }
 #camera button:first-child { padding:0 12px; gap:6px; }
-#camera [aria-pressed=true] { background:var(--tint); box-shadow:none; }
+#display [aria-pressed=true], #camera [aria-pressed=true] { background:var(--tint); box-shadow:none; }
 #camera .lucide { width:16px; }
 .drag { gap:7px; font-size:12px; }
 #loading { position:absolute; top:50%; left:50%; transform:translate(-50%,-50%); font-size:14px; text-align:center; }
@@ -225,8 +230,12 @@ dialog p { font-size:14px; margin-top:12px; }
 @media (max-width:1150px) {
   #rider-panel, #trucks { padding:14px; }
   .plots { grid-template-columns:repeat(auto-fit,minmax(min(255px,100%),1fr)); }
-  #rider span { display:none; }
-  #rider { width:39px; padding:0; }
+  .title { top:22px; left:22px; right:315px; }
+  h1 { font-size:27px; }
+  .title p { font-size:13px; }
+  .tools { right:18px; top:20px; gap:6px; }
+  .tools>button { width:35px; height:35px; }
+  #display button { height:27px; padding:0 7px; }
   .wrap { width:95%; }
   #tricks button { gap:6px; }
   #tricks .pic { width:29px; }
@@ -254,13 +263,13 @@ dialog p { font-size:14px; margin-top:12px; }
   #notes .lucide,.skater .lucide { width:15px; }
   #tricks button { flex-direction:column; gap:3px; height:62px; font-size:12px; border-radius:10px; }
   .stage { min-height:350px; }
-  .title { top:17px; left:16px; }
+  .title { top:17px; left:16px; right:169px; }
   h1 { font-size:23px; letter-spacing:-.8px; }
-  .title { max-width:calc(100% - 186px); }
-  #rider { width:33px; }
   .title p { font-size:12px; max-width:205px; }
-  .tools { right:13px; top:14px; gap:5px; }
-  .tools button { width:33px; height:33px; }
+  .tools { right:13px; top:14px; gap:5px; display:grid; grid-template-columns:repeat(3,1fr); }
+  .tools>button { width:100%; height:33px; }
+  #display { grid-column:1/-1; }
+  #display button { padding:0 6px; font-size:12px; }
   .view-controls { bottom:14px; left:14px; right:14px; }
   #camera button { min-width:42px; height:27px; font-size:12px; }
   #camera button:first-child { padding:0 8px; }

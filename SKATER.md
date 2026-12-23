@@ -1,0 +1,15 @@
+# Local Skater model
+
+[《明日方舟：终末地》祀 by 茶叶味香皂](https://www.aplaybox.com/details/model/53A0yW33VBny) · Aplaybox model 53A0yW33VBny
+
+Download the original `【明日方舟：终末地】祀_by_茶叶味香皂_cebfb4069aed02a58a7eaa8da0e18bd5.zip` from the author. The supported archive has SHA-256 `b91c996ff7b482ec1d18fda34c980992479fa7b89c8d08e5e8767625f05bce52`.
+
+```sh
+npm ci
+npm run skater -- "path/to/the/downloaded.zip"
+npm run dev
+```
+
+Select **Skater**. The installer verifies the archive and extracts it into `.skater/`. The local Vite development and preview servers serve the files directly. **Legs** and **Feet** work without the download.
+
+The author's `.skater/ReadMe.txt` governs use: personal, noncommercial display only. Do not redistribute the model or extract parts for other models. Do not expose the local server publicly. The assets are ignored by Git and excluded from `dist/`.

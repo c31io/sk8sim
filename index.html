@@ -32,10 +32,11 @@
           </svg>
           <div class="title"><h1></h1><p id="description"></p></div>
           <div class="tools">
-            <button id="rider" title="Skater dynamics" aria-label="Skater dynamics" aria-pressed="false"><i data-lucide="user-round"></i><span>Skater</span></button>
+            <div id="display" class="group" role="group" aria-label="Rider view"></div>
             <button id="vectors" title="Show or hide foot push directions" aria-label="Foot push directions" aria-pressed="true"><i data-lucide="arrow-down-to-line"></i></button>
             <button id="feet" title="Show or hide foot motion" aria-label="Foot placement" aria-pressed="true"><i data-lucide="footprints"></i></button>
             <button id="expand" title="Fullscreen" aria-label="Fullscreen"><i data-lucide="maximize"></i></button>
+            <div id="display-status" role="status"></div>
           </div>
           <div class="view-controls">
             <div id="camera" class="group" role="group" aria-label="Camera angle"></div>
@@ -141,8 +142,10 @@
     <form method="dialog"><button title="Close" aria-label="Close"><i data-lucide="x"></i></button></form>
     <h2 id="notes-title">Model notes</h2>
     <p>These are approximate inputs for one possible trajectory, not measured technique or coaching advice. The skater is 170 cm and 65 kg, equally skilled in every stance.</p>
+    <h3>Rider views</h3>
+    <p>Skater animates the full PMX model. The rider opens both straight arms on takeoff for balance and swings them from the shoulders to absorb angular momentum. Legs shows the joints as colored links. Feet shows just the shoes and board. Use the footprints button to hide the shoes for a board-only view.</p>
     <h3>Skater dynamics</h3>
-    <p>Skater shows the center of mass (COM), its path and ground projection. The rider starts crouched, COM 52 cm above the deck center, moving with the board with zero angular momentum. The hips can be below the knees while the upper body carries most of the mass above them. Gravity, shoe reactions and air drag through the COM (estimated CdA 0.50 m²) determine its motion. Tucking a knee cannot change the whole rider’s flight.</p>
+    <p>Skater and Legs show the center of mass (COM), its path and ground projection. The rider starts crouched, COM 52 cm above the deck center, moving with the board with zero angular momentum. The hips can be below the knees while the upper body carries most of the mass above them. Gravity, shoe reactions and air drag through the COM (estimated CdA 0.50 m²) determine its motion. Tucking a knee cannot change the whole rider’s flight.</p>
     <h3>Joint limits</h3>
     <p>Each millisecond the skater must be able to supply both the requested torque and angular speed. The run stops at the last feasible sample. Inspect requested motion shows the original plan, including rejected pushes, catches and landings. It is not a successful attempt. Select the limit warning to inspect the transition. Adjust either leg’s shared limits in Inputs &amp; air.</p>
     <p>Knee speed is change in flexion; ankle speed combines bending and banking relative to the shin. The knee moment is about the flexion axis; the ankle value is the resultant moment. Both include gravity, segment acceleration and shoe reaction at the pressure point. Acceleration uses positions 10 ms apart, so sharper transients are estimates. No individual muscle, tendon or impact injury model is implied.</p>
@@ -152,7 +155,7 @@
     <p>The diamond marks the remaining upper mass, including pelvis and arms. Each thigh, shin and foot carries 10%, 4.65% and 1.45% of rider mass respectively. The upper mass shifts to keep the weighted center on the computed COM. Legs and upper body share linear and angular momentum; the table shows their angular contributions about that COM. The model does not resolve individual arm, spine or muscle forces.</p>
     <p>Blue arrows show horizontal and vertical velocity. Teal and rose arrows grow with angular momentum about the skater’s and board’s own centers. They use separate scales and disappear below 1 kg·m²/s for the skater and 0.125 kg·m²/s for the board. A dot means toward you, a cross means away. The ring grows with magnitude too.</p>
     <p>The signed plots use separate scales, the same time axis as Foot forces, and fixed world directions: X toward the initial nose, Y up, Z across the deck at the start. Angular momentum is not rotation speed. Shoe torques need not cancel about different centers.</p>
-    <p>The rider is free to move relative to the airborne board. Catch points must be within an estimated 55 cm horizontally of the rider’s COM. After contact the skater adjusts pressure in response to rotation and sustained lateral wheel forces. Skater shows the distance from the projected COM to the nearest edge of the four-wheel footprint as the trucks steer. Leaving that footprint ends the run at Balance lost. This conservative check does not model recovery steps or prove stability in a turn.</p>
+    <p>The rider is free to move relative to the airborne board. Catch points must be within an estimated 55 cm horizontally of the rider’s COM. After contact the skater adjusts pressure in response to rotation and sustained lateral wheel forces. Skater and Legs show the distance from the projected COM to the nearest edge of the four-wheel footprint as the trucks steer. Leaving that footprint ends the run at Balance lost. This conservative check does not model recovery steps or prove stability in a turn.</p>
     <h3>Reading the board</h3>
     <p>The longer end is the nose. The stripe marks the tail. In Top view, use Foot setup to move the L and R pressure dots. Positive angle opens the toes toward the nearest end. Shoe angle and length change the outline, not the force at a fixed dot.</p>
     <p>Dots mark the balls of the feet. The arrow starts at the modeled contact. On ollies and flips the guide shoe rolls onto its outside edge. The pressure travels up the kick during the push, with flips finishing on the outer toe or heel. The shoe paths illustrate the inputs, not measured tracking.</p>
