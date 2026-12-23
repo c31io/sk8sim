@@ -11,7 +11,7 @@ const down=new Vector3(0,-1,0), up=new Vector3(0,1,0);
 const point=()=>new Vector3();
 
 function panel(bones,[name,count,stride],samples) {
-  const tail=name==='tail';
+  const tail=name==='tail', wide=name.includes('sleeve');
   const prefix=tail ? `${name}_jnt` : `${name}_01_jnt_`;
   const joints=Array.from({length:count},(_,i)=>bones.get(prefix+(i+1)));
   const links=[];
@@ -19,12 +19,12 @@ function panel(bones,[name,count,stride],samples) {
     const rest=point();
     for (let j=i+1;j<=Math.min(i+stride,count-1);j++) rest.add(joints[j].position);
     const length=rest.length();
-    links.push({bone:joints[i],length,p:point(),prev:point(),
+    links.push({bone:joints[i],length,p:point(),prev:point(),last:wide ? point() : null,
       axis:tail ? rest.normalize() : null,
       hang:tail ? null : new Quaternion().setFromUnitVectors(rest.normalize(),down),
       rotations:new Float32Array(4*samples)});
   }
-  return {links,root:joints[0],anchor:point(),wide:name.includes('sleeve')};
+  return {links,root:joints[0],anchor:point(),wide};
 }
 
 // Bake in simulation time, never from the last displayed frame. Work in
@@ -181,12 +181,22 @@ export function clothMotion(bones,locks,model,poseBody) {
             exclude(p,leg.hip,leg.knee,wide ? .14 : .10);
             exclude(p,leg.knee,leg.ankle,wide ? .11 : .075);
             // The hanging cuff extends well past its simulated spine.
-            exclude(p,leg.wrist,leg.tip,wide ? .19 : .065);
+            exclude(p,leg.wrist,leg.tip,wide ? .20 : .065);
           }
           p.add(offset);
           p.y=Math.max(wide ? .13 : .055,p.y);
         }
         delta.subVectors(p,a).setLength(length);
+        if (wide && pass===4) {
+          // Damp rapid bends as tension reaches the free cuff. Feed the
+          // corrected direction back into Verlet, preserving link length.
+          const {last}=links[i];
+          if (sample>-100) {
+            const rate=last.angleTo(delta)/dt;
+            delta.lerp(last,1-1/Math.hypot(1,rate/26)).setLength(length);
+          }
+          last.copy(delta);
+        }
         p.copy(a).add(delta);
         a=p;
       }

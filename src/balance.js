@@ -328,12 +328,20 @@ export function balancePose(bind,legs) {
     const frame={}, feet=legs.map(()=>({position:new Vector3(),quaternion:new Quaternion()}));
     const seed=new Float64Array(n);
     let path=new Float64Array((last+1)*n), next=new Float64Array(path.length);
-    const free=t=>clamp(Math.min((t-model.release)/65,((model.catchTime??model.land)-t)/30),0,1);
+    // On a continuous grip stroke the knee must track the rolling shoe.
+    // Prefer moving the hips early over winding the shin to its stop and
+    // forcing the pelvis to turn abruptly when both contacts lock.
+    for (const l of links) l.twist.weight=model.paths ? .045 : .45;
     const ground=t=>clamp(Math.max((model.snap-t)/100,(t-model.land)/70),0,1);
     // Keep the obstacle in view on approach. As the board comes up,
     // let the head cover most of the angle and the eyes do the rest.
     const focus=Math.min(model.obstacle.time,(model.release+model.land)/2);
     const ease=t=>t<=0 ? 0 : t>=1 ? 1 : t*t*(3-2*t);
+    const meet=model.catchTime??model.land;
+    // A dragged foot settles progressively onto its edge. Close the
+    // remaining pivot freedom with zero rate at the start of the pull.
+    const free=t=>clamp(Math.min((t-model.release)/65,
+      model.paths ? ease((meet-t)/90) : (meet-t)/30),0,1);
     const {landing}=model;
     const watch=t=>.81*ease((t-model.snap)/Math.max(1,focus-model.snap))*
       (landing ? 1-ease((t-landing.rolling)/landing.rise) : 1);

@@ -77,7 +77,7 @@ export async function checkSkater(attempt) {
   }
   // The reverse heelflip tucks bring both knees close to one shoulder.
   const cases=tricks.map((_,k)=>[k,0,0]);
-  cases.push([3,2,0],[3,3,1]);
+  cases.push([1,0,1],[3,2,0],[3,3,1]);
   for (const [k,mode,stance] of cases) {
     const model=attempt(k,mode,preset(k,mode,stance));
     actor.setup(model);
@@ -90,6 +90,17 @@ export async function checkSkater(attempt) {
     const {rolling,rise}=model.landing;
     const times=new Set([0,model.release,model.obstacle.time,model.land,rolling,rolling+rise/2,rolling+rise,model.finish]);
     if (model.catchTime!==null) times.add(model.catchTime);
+    // The final contact projection can introduce a spike *between*
+    // trajectory knots. Check the displayed bones through the whole pull.
+    const rates=[];
+    const startPull=Math.floor(model.catchTime)-20;
+    const endPull=model.paths ? model.catchTime+model.returns[0].width : 0;
+    if (model.paths) {
+      for (let t=startPull;t<=endPull;t++) times.add(t);
+      for (const name of ['下半身','左足D','右足D','L_sleeveD_01_jnt_30','R_sleeveD_01_jnt_30']) {
+        rates.push({bone:rig.bones.get(name),previous:new Quaternion(),limit:name.includes('sleeve') ? 45 : 24});
+      }
+    }
     for (let t=0;t<model.finish;t+=4) times.add(t);
     const armLinks=['左','右'].map(side=>({
       shoulder:rig.bones.get(side+'腕'), elbow:rig.bones.get(side+'ひじ'),
@@ -101,6 +112,16 @@ export async function checkSkater(attempt) {
     for (const t of [...times].sort((a,b)=>a-b)) {
       const frame=model.at(t), body=model.moveFeet(soles,frame,t);
       actor.pose(body,soles,t);
+      if (rates.length && t>=startPull && t<=endPull) {
+        for (const {bone,previous,limit} of rates) {
+          bone.getWorldQuaternion(rotation);
+          if (lastTime>=startPull) {
+            const speed=1000*previous.angleTo(rotation)/(t-lastTime);
+            assert.ok(speed<limit,`Ollie: ${bone.name} snapped at ${t} ms (${speed.toFixed(1)} rad/s)`);
+          }
+          previous.copy(rotation);
+        }
+      }
       rig.bones.get('tail_jnt1').getWorldQuaternion(tailBase);
       rig.bones.get('tail_jnt13').getWorldQuaternion(tailMid);
       bend.copy(tailBase).invert().multiply(tailMid);
