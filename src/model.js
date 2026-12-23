@@ -402,11 +402,13 @@ function rideAway(run,result,settings,paths,returns,catchTime) {
   trucks.clearance=contact.clearance;
   trucks.time=land;
   const hand=settings.hand*Math.sign(nose);
-  const absorb=result.airborne ? 190 : 280, duration=900;
-  // Absorb incoming vertical momentum, then support weight. The reaction
-  // changes the rider's velocity; neither COM is reset at wheel contact.
-  const impact=65*Math.max(0,-contact.riderVy);
-  const peak=impact*Math.PI*500/absorb;
+  // For a symmetric stop the COM drops v*T/2. Use the available stroke
+  // above a deep tuck, up to 300 ms. Air and deck motion remain integrated.
+  const speed=Math.max(0,-contact.riderVy);
+  const travel=contact.riderY-contact.y-.41;
+  const ramp=40, duration=900;
+  const absorb=speed ? Math.min(300,Math.floor(2000*travel/speed)) : 300;
+  if (absorb<2*ramp) return null;
   // The saved touchdown frame already includes that substep's forces.
   // Start the full absorption curve on the next 0.5 ms step.
   const resume=land+.5;
@@ -429,14 +431,24 @@ function rideAway(run,result,settings,paths,returns,catchTime) {
     return pose;
   });
   if (feet.some((f,i)=>Math.abs(f.z)>=halfWidth(f.x) || !canPlant(contact,settings,f,i,hand,0))) return null;
-  // For the long unbraked drop load the midsole, not the ball. A
-  // toe-biased landing with this much vertical speed can bite a wheel.
-  const midsole=result.airborne && !returns.length ? hand*.025 : 0;
+  // For fixed smooth engagement/release ramps a constant middle is
+  // the lowest possible peak for this impulse. The two half-area ramps
+  // cost one ramp of effective duration. Each shoe supplies half.
+  const braking=new Float64Array(2*absorb);
+  const peak=500*65*speed/(absorb-ramp);
+  braking.fill(peak);
+  for (let j=0;j<2*ramp;j++) {
+    const u=(j+.5)/(2*ramp);
+    braking[j]=braking[braking.length-1-j]=peak*u*u*(3-2*u);
+  }
+  // Load just behind the ball to shorten the ankle lever. After a
+  // half-turn the planted balls already straddle the board centerline.
+  const midsole=hand*(nose<0 ? 0 : result.airborne && !returns.length ? .025 : .020);
   feet.forEach(({x,z},i)=>{
     z-=midsole;
     const point=[x,.024+profile(x,z),z];
     pulses.push({foot:i,point,start:resume,width:duration+.5,force:[0,-weight/2,0],flat:true});
-    pulses.push({foot:i,point,start:resume,width:absorb,force:[0,-peak/2,0]});
+    pulses.push({foot:i,point,start:resume,width:absorb,force:[0,-1,0],curve:braking});
   });
   let finish=land+duration;
   let noseTouch=contact.noseLoad>0 ? land : null, tailTouch=contact.tailLoad>0 ? land : null;

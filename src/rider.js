@@ -38,21 +38,31 @@ function jointReadout() {
       <tr><th scope="row">Ankle · N·m</th><td></td><td></td></tr>
       <tr><th scope="row">Knee · rad/s</th><td></td><td></td></tr>
       <tr><th scope="row">Ankle · rad/s</th><td></td><td></td></tr>
+      <tr class="reaction"><th scope="row">Ankle force · N</th><td></td><td></td></tr>
+      <tr><th scope="row">Compression · N</th><td></td><td></td></tr>
+      <tr><th scope="row">Shear · N</th><td></td><td></td></tr>
     </tbody>
   </table>
-  <table aria-label="Angular momentum about the skater COM">
+  <div>
+  <table id="momentum" aria-label="Angular momentum about the skater COM">
     <thead><tr><th>Angular momentum <span>about COM · kg·m²/s</span></th><th>X</th><th>Y</th><th>Z</th></tr></thead>
     <tbody>
       <tr><th scope="row">Legs</th><td></td><td></td><td></td></tr>
       <tr><th scope="row" class="upper">Upper body</th><td></td><td></td><td></td></tr>
       <tr><th scope="row" class="total">Skater</th><td></td><td></td><td></td></tr>
     </tbody>
-  </table>`;
-  const [flex,bend,bank,...loads]=panel.querySelectorAll('table:first-child tbody tr');
-  const [legs,upper,total]=panel.querySelectorAll('table:last-child tbody tr');
+  </table>
+  <table id="ankle-peaks" aria-label="Peak ankle loads">
+    <thead><tr><th>Ankle peaks<span>Seek to peak</span></th><th>Force · N</th><th>Torque · N·m</th></tr></thead>
+    <tbody></tbody>
+  </table>
+  </div>`;
+  const [flex,bend,bank,...loads]=panel.querySelectorAll(':scope > table tbody tr');
+  const [force,compression,shear]=loads.slice(channels.length);
+  const [legs,upper,total]=panel.querySelectorAll('#momentum tbody tr');
   const state={};
   function value(cell,text) {
-    if (cell.textContent!==text) cell.textContent=text;
+    if (cell.textContent!==String(text)) cell.textContent=text;
   }
   function degrees(radians) {
     return `${(Math.round(radians*1800/Math.PI)/10).toFixed(1)}°`;
@@ -69,6 +79,9 @@ function jointReadout() {
       value(bend.cells[i+1],degrees(leg.bend));
       value(bank.cells[i+1],degrees(leg.bank));
       model.joints.read(time,i,state);
+      value(force.cells[i+1],Math.round(state.ankleForce));
+      value(compression.cells[i+1],Math.round(state.ankleCompression));
+      value(shear.cells[i+1],Math.round(state.ankleShear));
       for (let j=0;j<channels.length;j++) {
         const key=channels[j],cell=loads[j].cells[i+1];
         value(cell,state[key].toFixed(1));

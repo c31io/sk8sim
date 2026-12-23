@@ -79,6 +79,11 @@ canvas:active { cursor:grabbing; }
 #joints .left-leg::before, #joints .right-leg::before, #joints .upper::before, #joints .total::before { content:''; display:inline-block; width:8px; height:8px; margin-right:6px; border-radius:50%; background:var(--leg,var(--rider)); }
 #joints .upper::before { background:#444b68; transform:rotate(45deg); border-radius:1px; }
 #joints .total { color:var(--rider); }
+#joints .reaction { border-top:1px solid var(--line); }
+#ankle-peaks { margin-top:14px; }
+#joints #ankle-peaks th:first-child { width:34%; }
+#ankle-peaks button { color:var(--accent); font-size:inherit; text-align:right; text-decoration:underline; text-underline-offset:3px; }
+#ankle-peaks button span { display:block; font-size:11px; color:var(--muted); }
 #joint-status { display:flex; gap:6px 16px; align-items:center; justify-content:space-between; flex-wrap:wrap; padding:10px 23px; border-top:1px solid var(--line); }
 #joint-status .check { margin:0; font-size:12px; }
 #capacity { font-size:12px; color:#007064; font-weight:620; text-align:left; }
@@ -95,9 +100,9 @@ canvas:active { cursor:grabbing; }
 .plots svg { display:block; width:100%; max-height:142px; margin-top:5px; fill:var(--muted); font-size:11px; }
 #board-plot strong { color:var(--board); }
 .traces { stroke-width:1.6; fill:none; stroke-linejoin:round; }
-.traces path:first-child, .axes b:first-child, #joints table+table thead th:nth-child(2) { color:#6042e7; }
-.traces path:nth-child(2), .axes b:nth-child(2), #joints table+table thead th:nth-child(3) { color:#b75500; }
-.traces path:last-child, .axes b:last-child, #joints table+table thead th:last-child { color:#15718d; }
+.traces path:first-child, .axes b:first-child, #momentum thead th:nth-child(2) { color:#6042e7; }
+.traces path:nth-child(2), .axes b:nth-child(2), #momentum thead th:nth-child(3) { color:#b75500; }
+.traces path:last-child, .axes b:last-child, #momentum thead th:last-child { color:#15718d; }
 .traces path { stroke:currentColor; }
 #pushes>g { color:#6544ed; fill:currentColor; stroke:white; stroke-width:2; stroke-linejoin:round; filter:drop-shadow(0 1px 2px #18153440); }
 #pushes>g+g { color:#ef6b23; }

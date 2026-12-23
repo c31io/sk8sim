@@ -129,9 +129,11 @@ export function footMotion(model) {
         // Plantarflex into the rebound. Do not drive the entire ankle
         // through the kick's pitch change when the wood hits the floor.
         const rise=shove ? smooth((time-snap+75)/88) : smooth((time-snap+60)/102);
-        const bank=-frame.pitch*(path ? .32 : .55)-(shove ? end*.09*rise : 0);
+        // Bank toward the loaded toe and raise the heel over it. Shorten
+        // the ankle's moment arm without moving the board pressure point.
+        const bank=-frame.pitch*(path ? .32 : .55)-end*.09*rise;
         out.quaternion.premultiply(rotation.setFromAxisAngle(longitudinal,bank));
-        out.quaternion.multiply(rotation.setFromAxisAngle(lateral,(shove ? .86 : .48)*rise));
+        out.quaternion.multiply(rotation.setFromAxisAngle(lateral,(shove ? .96 : .52)*rise));
         // Roll over the toe pad instead of driving it through the wood
         // as the heel rises. The scoop continues from that same pivot.
         anchor.set(0,0,shove ? shoe*.23*pad : shoe*.269*rise);

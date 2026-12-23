@@ -236,14 +236,34 @@ jointSolve(link,link,link,link,{...link,flex:.99,bank:.08},demand);
 near(demand.kneeTorque,50-.08*65*.0145*9.81);
 near(demand.ankleTorque,demand.kneeTorque);
 near(demand.kneeSpeed,10); near(demand.ankleSpeed,20);
+const compression=500-65*.0145*9.81;
+near(demand.ankleCompression,compression);
+near(demand.ankleForce,compression);
+near(demand.ankleShear,0);
+// The same reaction on an inclined shin is not purely axial. A free
+// twisting couple contributes to torque, never to net force.
+link.knee.set(.258,.344,0);
+link.couple.set(0,10,0);
+jointSolve(link,link,link,link,link,demand);
+near(demand.ankleCompression,.8*compression);
+near(demand.ankleShear,.6*compression);
+near(demand.ankleForce,compression);
+near(demand.ankleTorque,Math.hypot(50-.08*65*.0145*9.81,10));
+link.couple.set(0,0,0);
+link.knee.set(0,.43,0);
+link.push.set(30,0,-40);
+jointSolve(link,link,link,link,link,demand);
+near(demand.ankleCompression,-65*.0145*9.81);
+near(demand.ankleShear,50);
 link.push.set(0,0,0);
 const fallen={...link};
 for (const k of ['knee','ankle','heel','toe']) fallen[k]=link[k].clone().add(new Vector3(0,-.5*9.81*.01**2,0));
 jointSolve(fallen,link,fallen,link,link,demand);
 near(demand.kneeTorque,0); near(demand.ankleTorque,0);
+near(demand.ankleForce,0); near(demand.ankleShear,0); near(demand.ankleCompression,0);
 for (const key of channels) {
   const options=preset(0,0);
-  options[key]=key.endsWith('Speed')?1:70;
+  options[key]=key.endsWith('Speed')?1:50;
   const stop=attempt(0,0,options);
   assert.equal(stop.joints.first.key,key);
   assert.ok(!stop.landing && stop.requested.landing);
@@ -542,7 +562,12 @@ function checkMotion(m,id) {
       const s=foot.side;
       const arm=new Vector3(frame[`${s}PointX`],frame[`${s}PointY`],frame[`${s}PointZ`]);
       arm.applyQuaternion(inverse.set(frame.qx,frame.qy,frame.qz,frame.qw).invert());
-      near(arm.x,foot.x); near(arm.z,foot.z);
+      near(arm.x,foot.x);
+      // The ball stays planted while pressure moves toward the arch.
+      // The centered half-turn stance already loads over the midline.
+      const heelward=(foot.z-arm.z)*m.landing.hand;
+      if (m.trick>=4) near(heelward,0);
+      else assert.ok(heelward>0 && heelward<.35*m.settings.shoe,`${id}: brake between ball and ankle`);
       seek(m.finish);
       near(onBoard(j).x,foot.x); near(onBoard(j).z,foot.z);
     }
@@ -606,6 +631,9 @@ near(wheelGap(0),.022);
 assert.ok(proofGap(stockStiffness)>=.001 && proofGap(stockStiffness-5)<.001);
 const soft=preset(0,0);
 soft.stiffness=50;
+const cushioned=simulate(0,0,soft);
+assert.ok(cushioned.landing && cushioned.trucks.clearance>.001,'spread braking should keep the wheels clear');
+soft.stiffness=30;
 const bite=simulate(0,0,soft);
 assert.ok(bite.trucks.bite>bite.land && bite.finish===bite.trucks.bite,'stop on actual landing bite');
 assert.ok(bite.at(bite.finish-1).clearance>0 && bite.at(bite.finish).clearance<=0,'first wheel contact');
@@ -895,11 +923,12 @@ for (const [trick,name] of tricks.entries()) for (const [stance,rider] of stance
       assert.ok(f.left+f.right<=Math.max(start.left+start.right,pop[side])+.1,`${id}: double-counted jump and snap`);
     }
     near(guide[`${other}ForceZ`]/guide[other],strike.force[2]/-strike.force[1]);
-    if (m.trick===1) {
-      const peak=m.at(m.land+95), late=m.at(m.land+180);
-      assert.ok(peak.left+peak.right>late.left+late.right && late.left+late.right>65*9.81,`${id}: absorb impact on both feet`);
-    }
   }
+  const absorb=landing.rolling-m.land;
+  assert.ok(absorb*(-f.riderVy)/2000<=f.riderY-f.y-.41,`${id}: enough travel to absorb the drop`);
+  const peak=m.at(m.land+Math.floor(absorb/2)), late=m.at(landing.rolling-10);
+  assert.ok(peak.left+peak.right>late.left+late.right && late.left+late.right>65*9.81,`${id}: brake then unload`);
+  const halfSinePeak=65*9.81-65*f.riderVy*Math.PI*500/absorb;
   const clear=m.at(m.land-10);
   for (const side of ['left','right']) {
     near(Math.hypot(clear[side],clear[`${side}ForceX`],clear[`${side}ForceZ`]),0);
@@ -935,7 +964,10 @@ for (const [trick,name] of tricks.entries()) for (const [stance,rider] of stance
     }
     if (t<m.snap+m.popWidth) impulse+=(sample.left+sample.right-65*9.81)*.001;
     else if (trick>=4 && t<m.strike+24) impulse+=(sample.left+sample.right)*.001;
-    if (t>m.land && t<=landing.rolling) impact+=(sample.left+sample.right-65*9.81)*.001;
+    if (t>m.land && t<=landing.rolling) {
+      assert.ok(sample.left+sample.right<halfSinePeak,`${id}: reduce peak load for the same stopping time and impulse`);
+      impact+=(sample.left+sample.right-65*9.81)*.001;
+    }
     near(Math.hypot(sample.qx,sample.qy,sample.qz,sample.qw),1);
   }
   // Frames sample t+.25 ms. Account for the endpoint bias in the integral.

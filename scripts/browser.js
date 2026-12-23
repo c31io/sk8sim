@@ -37,6 +37,9 @@ try {
   await page.click('#rider');
   await page.uncheck('#preview');
   assert.equal(Number(await page.locator('#time').getAttribute('max')),lastValid);
+  await page.click('#rider');
+  assert.equal(await page.locator('#ankle-peaks tbody tr').count(),1,'no landing peaks beyond a stopped attempt');
+  await page.click('#rider');
   await page.getByRole('button',{name:'Reset inputs',exact:true}).click();
   await page.getByRole('button',{name:'Forces',exact:true}).click();
   await page.getByRole('button',{name:'Hippie jump',exact:true}).click();
@@ -167,6 +170,17 @@ try {
   const board=page.locator('#rider-overlay .board-dot');
   const stats=page.locator('#rider-panel');
   await player.screenshot({path:'.playwright/rider.png'});
+  const anklePeaks=page.locator('#ankle-peaks button');
+  assert.equal(await anklePeaks.count(),4);
+  for (const [i,button] of (await anklePeaks.all()).entries()) {
+    const [,side,value,time]=(await button.innerText()).match(/^([LR]) ([\d.]+)\s+(\d+) ms$/);
+    await button.click();
+    assert.equal(await page.inputValue('#time'),time);
+    const row=i%2 ? 'Ankle · N·m' : 'Ankle force · N';
+    const live=page.locator('#joints tr').filter({hasText:row}).locator('td').nth(side==='L'?0:1);
+    assert.equal(await live.innerText(),value,'seek to the ankle that actually took the peak load');
+    assert.equal(Number(time)>flightTime,i>=2,'separate takeoff and landing peaks');
+  }
   await phase('Strike');
   await stage.screenshot({path:'.playwright/kick-knee.png'});
   await click('Top');

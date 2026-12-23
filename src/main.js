@@ -56,6 +56,35 @@ function reason({side,key,demand,limit,time}) {
   return `${side} ${names[key].toLowerCase()} · ${demand.toFixed(1)} > ${limit} ${unit} at ${time} ms`;
 }
 
+// A stopped run shares its requested plan's history. Do not include
+// rejected samples or a landing the rider never reached.
+function anklePeaks(model,skip) {
+  const rows=$('#ankle-peaks tbody'), sample={};
+  rows.replaceChildren();
+  function phase(name,start,end) {
+    const force={value:-1}, torque={value:-1};
+    for (let t=start;t<=end;t++) for (let i=0;i<2;i++) {
+      model.joints.read(t,i,sample);
+      if (sample.ankleForce>force.value) {
+        force.value=sample.ankleForce; force.time=t; force.side=i;
+      }
+      if (sample.ankleTorque>torque.value) {
+        torque.value=sample.ankleTorque; torque.time=t; torque.side=i;
+      }
+    }
+    const row=rows.insertRow();
+    row.innerHTML=`<th scope="row">${name}</th>`;
+    for (const peak of [force,torque]) {
+      const button=document.createElement('button');
+      button.innerHTML=`${peak.side?'R':'L'} ${peak.value.toFixed(peak===force ? 0 : 1)}<span>${peak.time} ms</span>`;
+      button.onclick=()=>skip(peak.time);
+      row.insertCell().append(button);
+    }
+  }
+  phase('Takeoff & air',0,model.land);
+  if (model.finish>model.land) phase('Landing',model.land+1,model.finish);
+}
+
 function drawForces(model) {
   $('#handoff').hidden=!model.end;
   if (model.end) $('#handoff').textContent=`${model.overlap} ms transfer`;
@@ -537,7 +566,8 @@ async function init() {
     slider.max = model.finish;
     view.setup(model);
     curve = drawForces(model);
-    momenta=panel.hidden ? null : momentumPlots(model,curve);
+    momenta=null;
+    if (!panel.hidden) prepareRider();
     phase = breakdown(model,skip);
     const previewLanding=group==='#positions' && landed && canEditLanding;
     skip(group==='#bushings' ? model.trucks.time : previewLanding ? model.land : 0,true);
@@ -548,10 +578,14 @@ async function init() {
   };
   $('#reset').onclick = () => skip(0);
   slider.oninput = () => skip(Number(slider.value));
+  function prepareRider() {
+    anklePeaks(model,skip);
+    momenta=momentumPlots(model,curve);
+  }
   function showRider(value) {
     panel.hidden=!value;
     if (value) {
-      momenta ??= momentumPlots(model,curve);
+      if (!momenta) prepareRider();
       momenta(ms);
     }
     view.showRider(value);

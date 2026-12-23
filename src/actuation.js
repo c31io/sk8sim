@@ -4,6 +4,9 @@ import { shinShare, footShare } from './legs.js';
 // Assumed per-limb capacities, not injury thresholds. Same on either side.
 export const capacities={kneeTorque:400,ankleTorque:200,kneeSpeed:26,ankleSpeed:24};
 export const channels=Object.keys(capacities);
+// Net reaction components are measurements, not additional failure limits.
+const fields=[...channels,'ankleForce','ankleCompression','ankleShear'];
+const stride=fields.length;
 const point=()=>new Vector3();
 const ends=['knee','ankle','heel','toe'];
 function limb() {
@@ -34,9 +37,17 @@ export function inverseDynamics(mass,step) {
     moment.crossVectors(arm.subVectors(pressure,ankle),push).add(leg.couple);
     rod(ankle,heel,toe,acc.heel,acc.toe,footShare);
     out.ankleTorque=moment.length();
-    // Translate the foot wrench to the knee and add the shank once.
+    // Shank on foot = m(a_COM - g) - board on foot. Resolve in the
+    // moving shin frame: positive toward the ankle means compression.
     sum.copy(acc.heel).add(acc.toe).multiplyScalar(mass*footShare/2).add(push);
-    moment.add(cross.crossVectors(arm.subVectors(ankle,knee),sum));
+    arm.subVectors(ankle,knee);
+    const length=arm.length();
+    out.ankleForce=sum.length();
+    out.ankleCompression=sum.dot(arm)/length;
+    // The same cross product translates the foot wrench to the knee.
+    cross.crossVectors(arm,sum);
+    out.ankleShear=cross.length()/length;
+    moment.add(cross);
     rod(knee,knee,ankle,acc.knee,acc.ankle,shinShare);
     axis.crossVectors(arm.subVectors(hip,knee),sum.subVectors(ankle,knee)).normalize();
     out.kneeTorque=Math.abs(moment.dot(axis));
@@ -58,7 +69,7 @@ export function jointDemand(model) {
   const size=2*step+1, ring=Array.from({length:size},()=>[limb(),limb()]);
   const feet=[0,1].map(()=>({position:point(),quaternion:new Quaternion()}));
   const solve=inverseDynamics(riderMass,step), f={}, origin=point();
-  const values=new Float64Array((finish+1)*8), out={};
+  const values=new Float64Array((finish+1)*2*stride), out={};
   let first=null, next=0;
   for (let t=0;t<=finish;t++) {
     const mid=Math.max(step,Math.min(finish-step,t));
@@ -89,15 +100,18 @@ export function jointDemand(model) {
     for (let i=0;i<2;i++) {
       const leg=ring[t%size][i], prev=ring[Math.max(0,t-1)%size][i];
       solve(ring[(mid-step)%size][i],ring[mid%size][i],ring[(mid+step)%size][i],leg,prev,out);
-      for (let j=0;j<channels.length;j++) {
-        const key=channels[j], demand=out[key], limit=settings[key];
-        values[8*t+4*i+j]=demand;
-        if (!first && demand>limit) first={time:t,side:model.feet[i].side,key,demand,limit};
+      const offset=(2*t+i)*stride;
+      for (let j=0;j<stride;j++) values[offset+j]=out[fields[j]];
+      if (!first) for (const key of channels) {
+        if (out[key]>settings[key]) {
+          first={time:t,side:model.feet[i].side,key,demand:out[key],limit:settings[key]};
+          break;
+        }
       }
     }
   }
   return {first,read(t,i,out){
-    const offset=8*Math.round(t)+4*i;
-    for (let j=0;j<channels.length;j++) out[channels[j]]=values[offset+j];
+    const offset=(2*Math.round(t)+i)*stride;
+    for (let j=0;j<stride;j++) out[fields[j]]=values[offset+j];
   }};
 }
