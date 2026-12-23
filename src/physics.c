@@ -452,6 +452,7 @@ static double integrate(int count,int end,int resume,int trial) {
                 Frame *f=frames+step/2;
                 f->position=position; f->q=b.q; f->momentum=b.L;
                 f->velocity=b.v; f->rider=rider;
+                f->leftTwist=twist[0]; f->rightTwist=twist[1];
             }
             rider.p=add(rider.p,mul(rider.v,dt));
             drift(&b,a);
