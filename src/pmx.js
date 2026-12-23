@@ -1,5 +1,5 @@
 import * as T from 'three/webgpu';
-import { attribute, cameraProjectionMatrix, lightTargetDirection, mix, modelViewMatrix,
+import { attribute, cameraProjectionMatrix, lightTargetDirection, luminance, mix, modelViewMatrix,
   modelViewProjection, normalLocal, normalViewGeometry, positionLocal, screenDPR, screenSize,
   smoothstep, texture, vec3, vec4 } from 'three/tsl';
 import { MMDParser } from '@noname0310/mmd-parser';
@@ -10,7 +10,7 @@ const root='/.skater/';
 // Sole to crown in the bind pose, excluding hair and head ornaments.
 const unit=height/20.04432;
 
-async function materials({materials,textures},{mesh,bones},safetyPants,key) {
+async function dressMesh({materials,textures},{mesh,bones},safetyPants,key) {
   // Packed masks store independent RGB data even where A is zero.
   // Decode straight from the PNG without a premultiplied image round trip.
   const loader=new T.ImageBitmapLoader().setPath(root);
@@ -21,6 +21,10 @@ async function materials({materials,textures},{mesh,bones},safetyPants,key) {
       if (color) {
         map.colorSpace=T.SRGBColorSpace;
         map.wrapS=map.wrapT=T.RepeatWrapping;
+      } else if (/_R[DS]\.png$|_lut_D\.png$/.test(path)) {
+        // Filtering across lighting curves blurs the highlight transitions.
+        map.generateMipmaps=false;
+        map.minFilter=T.LinearFilter;
       }
       map.flipY=false;
       map.needsUpdate=true;
@@ -30,7 +34,12 @@ async function materials({materials,textures},{mesh,bones},safetyPants,key) {
   }
   const shade=studioShading(load,bones.get('頭'),safetyPants,key);
   let start=0;
-  return Promise.all(materials.map(async (m,i)=>{
+  const [surface,faceInk,clothInk]=await Promise.all([Promise.all(materials.map(makeMaterial)),
+    load('other tex/T_actor_jsspsi_face_01_ST.png'),load('other tex/T_actor_jsspsi_cloth_01_ST.png')]);
+  mesh.material=surface;
+  outline(mesh,materials,key,faceInk,clothInk);
+
+  async function makeMaterial(m,i) {
     const count=3*m.faceCount;
     mesh.geometry.addGroup(start,count,i);
     start+=count;
@@ -38,20 +47,20 @@ async function materials({materials,textures},{mesh,bones},safetyPants,key) {
     // The neutral expression has a hidden decal. The hair shadow is
     // untextured black (its normal-map entry isn't a diffuse texture).
     const shaded=r+g+b>0 && opacity>0 && m.textureIndex>=0;
-    // The PMX preview flattens the fringe coverage and skin occlusion
-    // channels. Their original D maps have the same RGB plus this data.
-    const hair=m.name==='发';
-    const original=hair || m.name==='肌' || m.name==='面';
+    // Use the original albedo: preview maps discard alpha masks for
+    // iris tint, skin occlusion, ornament reflections and fringe coverage.
     const [map,colorNode]=shaded ? await Promise.all([
-      load(original ? textures[m.textureIndex].replace('textures/','other tex/') : textures[m.textureIndex],true),shade(m.name)
+      load(textures[m.textureIndex].replace('textures/','other tex/'),true),shade(m.name)
     ]) : [null,null];
-    // Alpha-to-coverage keeps the overlapping locks depth-sorted without
-    // sending the lit color shader through its own shadow pass.
+    const sheer=m.name==='Cloth1Alpha', transparent=sheer || opacity<1;
     const material=new T.MeshBasicNodeMaterial({name:m.name,map,color:new T.Color(r,g,b),
       side:m.flag&1 ? T.DoubleSide : T.FrontSide,visible:opacity>0,
-      opacity,transparent:opacity<1,depthWrite:opacity===1});
-    material.colorNode=colorNode;
-    if (hair) {
+      opacity,transparent,depthWrite:!transparent});
+    // Three evaluates transparent colorNode.a while writing the shadow
+    // map. Keep light sampling in the camera pass; the map owns coverage.
+    if (sheer) material.fragmentNode=vec4(colorNode.rgb,texture(map).a);
+    else material.colorNode=colorNode;
+    if (m.name==='发') {
       // Let a hint of the brow show through the fringe, not the full
       // cheek through a transparent lock. Ink must use the same coverage.
       material.alphaToCoverage=true;
@@ -67,7 +76,7 @@ async function materials({materials,textures},{mesh,bones},safetyPants,key) {
       material.positionNode=positionLocal.add(attribute('drape','vec3'));
     }
     return material;
-  }));
+  }
 }
 
 export function skin({vertices,faces,bones}) {
@@ -131,26 +140,33 @@ function inkGeometry(source,hair) {
   return geometry;
 }
 
-function outline(mesh,materials,key) {
+function outline(mesh,materials,key,faceInk,clothInk) {
   const normal=modelViewMatrix.mul(vec4(normalLocal,0)).xyz.normalize();
   const pixel=screenDPR.mul(2).div(screenSize);
   const light=lightTargetDirection(key);
   const ink=materials.map((m,i)=>{
-    if (!(m.flag&16) || m.diffuse[3]!==1) return;
-    const color=new T.Color().fromArray(m.edgeColor).convertSRGBToLinear();
-    const material=new T.MeshBasicNodeMaterial({color,side:T.BackSide});
+    if (!(m.flag&16) || mesh.material[i].transparent) return;
+    const material=new T.MeshBasicNodeMaterial({side:T.BackSide});
     material.positionNode=mesh.material[i].positionNode;
     // The separation between the fringe and the next lock is often
     // sub-millimetre. A cloth-sized depth bias erases the inner lines.
     const hair=m.name==='发';
-    const recess=cameraProjectionMatrix.mul(vec4(0,0,hair ? -.00016 : -.004,0)).z;
-    const offset=normal.xy.mul(pixel).mul((hair ? 1.05 : 1.6)*m.edgeSize);
+    const face=m.name==='面', skin=face || m.name==='肌';
+    // ST controls width and depth independently, especially around eyes.
+    const stroke=face ? texture(faceInk) : m.name==='Cloth1' ? texture(clothInk) : null;
+    const depth=hair ? -.00016 : face ? -.0236 : -.001;
+    const recess=cameraProjectionMatrix.mul(vec4(0,0,depth,0)).z.mul(stroke ? stroke.g : 1);
+    const offset=normal.xy.mul(pixel).mul((hair ? 1.05 : 1.6)*m.edgeSize).mul(stroke ? stroke.r : 1);
+    const tint=texture(mesh.material[i].map).rgb;
+    const lit=normalViewGeometry.dot(light).mul(.5).add(.5);
     if (hair) {
-      const tint=texture(mesh.material[i].map);
-      const lit=normalViewGeometry.dot(light).mul(.5).add(.5);
       material.alphaToCoverage=true;
       material.opacityNode=mesh.material[i].opacityNode;
-      material.colorNode=vec4(tint.rgb.mul(mix(vec3(.022,.038,.044),vec3(.19,.21,.16),lit)),1);
+      material.colorNode=vec4(tint.mul(mix(vec3(.022,.038,.044),vec3(.19,.21,.16),lit)),1);
+    } else {
+      const ink=mix(vec3(luminance(tint)),tint,skin ? 2 : 1.5).max(0);
+      const strength=face ? .272 : skin ? .3 : .35;
+      material.colorNode=vec4(ink.mul(strength).mul(mix(.35,1,lit)),1);
     }
     material.vertexNode=modelViewProjection.add(vec4(offset,recess,0));
     return material;
@@ -171,12 +187,11 @@ export async function loadSkin(safetyPants,key) {
   const pmx=MMDParser.parsePmx(await response.arrayBuffer(),true);
   const mesh=new T.SkinnedMesh(skin(pmx),[]);
   const rig=bindSkeleton(pmx,mesh);
-  mesh.material=await materials(pmx,rig,safetyPants,key);
+  await dressMesh(pmx,rig,safetyPants,key);
   // PMX stores no tangents. Skin the bind-pose UV basis with the locks
   // instead of reconstructing a different strand direction per triangle.
   mesh.geometry.computeTangents();
   mesh.castShadow=true;
-  outline(mesh,pmx.materials,key);
   return rig;
 }
 

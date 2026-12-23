@@ -1,12 +1,12 @@
-import { LinearFilter, NormalRGPacking, RepeatWrapping } from 'three/webgpu';
-import { attribute, cameraViewMatrix, lightTargetDirection, luminance, materialColor,
+import { NormalRGPacking, RepeatWrapping } from 'three/webgpu';
+import { attribute, bitangentView, cameraViewMatrix, float, lightTargetDirection, luminance, materialColor,
   mix, normalMap, normalView, objectWorldMatrix, positionGeometry, positionViewDirection,
   shadow, smoothstep, sRGBTransferEOTF, sRGBTransferOETF, tangentGeometry, tangentView,
   texture, uv, vec2, vec3, vec4 } from 'three/tsl';
 
 // Si's default lighting in https://studio.warfarin.wiki/char?id=chr_0036_jsspsi.
-// TSL works in linear RGB and view space. Only D maps are sRGB; ramp alpha
-// is a light coefficient, not coverage. No changes to the board renderer.
+// TSL works in linear RGB and view space. Color maps are decoded as sRGB;
+// packed channels, normal maps and response curves are linear data.
 function detail(sample) {
   const normal=normalMap(sample,vec2(1,-1));
   normal.unpackNormalMode=NormalRGPacking;
@@ -15,6 +15,11 @@ function detail(sample) {
 
 function saturation(rgb,amount) {
   return mix(vec3(luminance(rgb)),rgb,amount).max(0);
+}
+
+function highlightChroma(rgb) {
+  const bright=luminance(rgb).sub(.5).clamp(0,.5);
+  return saturation(rgb,bright.mul(bright).add(1));
 }
 
 // The viewer compresses highlights in a wider gamut, then restores the
@@ -58,8 +63,8 @@ function shorts(enabled,color,light) {
 }
 
 export function studioShading(load,head,safetyPants,key) {
-  const actor=id=>load(`other tex/T_actor_jsspsi_${id}.png`);
-  const common=id=>load(`other tex/T_actor_common_${id}.png`);
+  const actor=(id,color=false)=>load(`other tex/T_actor_jsspsi_${id}.png`,color);
+  const common=(id,color=false)=>load(`other tex/T_actor_common_${id}.png`,color);
   const light=lightTargetDirection(key), visibility=shadow(key).x;
   const view=positionViewDirection, base=materialColor.rgb;
   const up=cameraViewMatrix.transformDirection(vec3(0,1,0));
@@ -69,11 +74,13 @@ export function studioShading(load,head,safetyPants,key) {
   const rim=smoothstep(.17,.52,normalView.dot(view).abs()).oneMinus()
     .mul(smoothstep(-.16,.48,normalView.dot(light))).mul(visibility);
 
-  function lighting(n,rd,occlusion,indirect,{skin=false,incidence=n.dot(light).sub(.1),cast=visibility,dye=base}={}) {
+  function lighting(n,rd,occlusion,indirect,{
+    skin=false,incidence=n.dot(light).sub(.1),cast=visibility,fillShadow=cast,dye=base
+  }={}) {
     const ramp=x=>texture(rd,vec2(x.mul(.5).add(.5).clamp(.002,.998),.5));
     const keyRamp=ramp(incidence);
     const lit=keyRamp.a.min(occlusion).min(cast);
-    const fill=skin ? occlusion : ramp(n.dot(view)).a.mul(occlusion).mul(cast);
+    const fill=occlusion.mul(fillShadow).mul(skin ? 1 : ramp(n.dot(view)).a);
     const shade=indirect.mul(.48);
     const ambient=mix(saturation(shade.mul(.65),1.2),shade,fill.add(keyRamp.a).saturate());
     const diffuse=mix(ambient,dye.mul(.96),lit);
@@ -84,18 +91,35 @@ export function studioShading(load,head,safetyPants,key) {
     const sky=skin ? vec3(1.1,.9816,.9776) : vec3(1.1);
     const tint=skin ? vec3(1.2604,.7396,.7396) : vec3(.8491,.8958,1.1509);
     const vertical=skin ? vec3(.725) : n.dot(up).add(.15).saturate().mul(1.5).add(.5);
-    const gain=sky.mul(mix(tint,vec3(1),lit).mul(vertical).mul(.2877).add(2));
+    const ambientGain=skin ? mix(vec3(luminance(sky)),sky,lit) : sky;
+    const gain=sky.mul(mix(tint,vec3(1),lit).mul(vertical).mul(.2877)).add(ambientGain.mul(2));
     return {lit,color:albedo.mul(gain),specular:gain.mul(lit.mul(.5).add(.5).pow(2))};
   }
 
-  async function skin(face) {
-    const id=face ? 'face' : 'body';
-    const [normal,rd,lut,highlight]=await Promise.all([actor(id+'_01_N'),common(id+'_01_RD'),
-      common('femaleskincolor01_lut_D'),face ? common('face_01_hl_M') : null]);
+  // Shared by skin, ornaments and the tail. Integrate the normal variance
+  // over a pixel before evaluating the narrow specular distribution.
+  function gloss(n,rough) {
+    const dx=n.dFdx(), dy=n.dFdy();
+    const variance=dx.dot(dx).add(dy.dot(dy)).mul(.3).min(.2);
+    const a2=rough.pow(4).max(1/16384).add(variance).min(1);
+    const bounce=view.add(up.mul(light.dot(up).sub(view.dot(up)))).normalize();
+    const half=light.add(bounce.mul(2)).add(view.mul(3)).normalize();
+    const nv=n.dot(view).saturate(), nh=n.dot(half);
+    const distribution=a2.div(nh.mul(nh).mul(a2.sub(1)).add(1).pow(2));
+    const strength=distribution.mul(.5).div(nv.mul(2).add(a2.sqrt()).add(.0001)).clamp(0,20);
+    return {strength,angle:nv.mul(nv),peak:distribution.mul(a2.add(.0001))};
+  }
+
+  async function skin(name) {
+    const face=name==='面', body=name==='肌';
+    const [normal,rd,lut,highlight,sdf,regions]=await Promise.all([
+      actor(body ? 'body_01_N' : 'face_01_N'),common('body_01_RD'),common('femaleskincolor01_lut_D'),
+      face && common('face_01_hl_M'),face && common('female_face_01_SDF'),face && common('female_face_01_cm_M')
+    ]);
     const n=detail(texture(normal));
-    let incidence=n.dot(light).sub(.1), cast=visibility;
+    let incidence=n.dot(light).sub(.1), cast=visibility, fillShadow=visibility;
+    let scatter=float(.3), glossMask=float(1);
     if (face) {
-      const [sdf,regions]=await Promise.all([common('female_face_01_SDF'),common('female_face_01_cm_M')]);
       const side=light.dot(right), front=light.dot(forward);
       const cosine=front.div(vec2(side,front).length().max(.0001));
       const u=side.lessThan(0).select(uv().x,uv().x.oneMinus());
@@ -104,24 +128,61 @@ export function studioShading(load,head,safetyPants,key) {
       const terminator=smoothstep(edge.sub(1).max(0),edge.min(1),field.r.add(field.g).mul(.5));
       const mask=texture(regions);
       incidence=mix(terminator.mul(2).sub(1).add(cosine.max(0)),incidence,mask.g);
-      const profile=smoothstep(.25,.75,view.dot(forward)).oneMinus();
-      cast=mix(1,visibility,mask.b.mul(profile).max(mask.g));
+      const gaze=vec2(view.dot(right),view.dot(forward));
+      const profile=gaze.y.div(gaze.length().max(.0001));
+      cast=mix(1,visibility,mask.b.mul(smoothstep(.25,.75,profile).oneMinus()).max(mask.g));
+      fillShadow=mix(1,cast,mask.g);
+      scatter=mix(.7,.3,mask.b).mul(mask.r).mul(mix(profile.add(.5).saturate(),1,mask.g));
+      glossMask=mask.g;
     }
-    const {color,lit}=lighting(n,rd,materialColor.a,skinShadow(lut,base),{skin:true,incidence,cast});
-    if (!face) return shorts(safetyPants,color,lit);
-    const eyeShift=vec2(view.dot(right).mul(-.03),0);
-    return color.add(texture(highlight,uv().add(eyeShift)).rgb.mul(lit.add(1).pow(2)).mul(.6));
+    // Only the face atlas differs appreciably from Studio's skin albedo.
+    const pigment=face ? base.pow(vec3(.847,.982,.961)) : base;
+    const edge=n.dot(view).saturate().oneMinus().mul(.85).mul(scatter);
+    const dye=pigment.mul(mix(vec3(1),vec3(.6376,.3763,.2961),edge));
+    const {color,lit,specular}=lighting(n,rd,materialColor.a,skinShadow(lut,pigment),
+      {skin:true,incidence,cast,fillShadow,dye});
+    const sheen=gloss(n,float(.742)).strength.mul(.04*.454).mul(glossMask);
+    let result=color.add(specular.mul(sheen));
+    if (face) {
+      const shift=vec2(view.dot(right).mul(-.03),0);
+      result=result.add(texture(highlight,uv().add(shift)).rgb.mul(specular));
+    }
+    return body ? shorts(safetyPants,result,lit) : result;
+  }
+
+  async function eyes(name) {
+    const iris=name==='目', glint=name==='目HL';
+    const [rd,lut,atlas,reflection]=await Promise.all([common('face_01_RD'),
+      !iris && !glint && common('femaleskincolor03_lut_D'),iris && actor('iris_01_D',true),
+      iris && common('matcap_08_D',true)]);
+    // The projected light rotates around the head without putting a
+    // hard upper-lid shadow across the whole eye.
+    const horizontal=light.sub(crown.mul(light.dot(crown)));
+    const incidence=normalView.dot(horizontal).div(horizontal.length().max(.0001)).sub(.1);
+    const options={incidence,cast:float(1)};
+    if (!iris && !glint) return lighting(normalView,rd,float(1),skinShadow(lut,base),options).color;
+
+    // The PMX splits the small painted glints out of the iris mesh.
+    // Only the circular iris receives parallax and a corneal reflection.
+    const centered=uv().sub(.5);
+    const weight=smoothstep(.05,.25,centered.dot(centered)).oneMinus();
+    const offset=vec2(tangentView.dot(view),bitangentView.dot(view)).mul(vec2(.1,.025)).mul(weight);
+    const sample=iris ? texture(atlas,uv().sub(offset)) : materialColor;
+    const pigment=sample.rgb.pow(vec3(1.011,1.074,1.062));
+    const dye=pigment.mul(mix(vec3(1),vec3(.8811,.9992,1),sample.a)).mul(glint ? 2 : 1);
+    const {color,lit}=lighting(normalView,rd,float(1),saturation(pigment,1.4).mul(.55),{...options,dye});
+    if (glint) return color;
+    const xy=centered.mul(-1.472);
+    const z=xy.dot(xy).oneMinus().max(0).sqrt();
+    const cornea=tangentView.mul(xy.x).add(bitangentView.mul(xy.y)).add(normalView.mul(z)).normalize();
+    const cap=texture(reflection,cornea.xy.mul(vec2(.5,-.5)).add(.5));
+    const reflected=cap.rgb.mul(.498).add(vec3(.3817,1.0337,2.3253).mul(cap.a));
+    return color.add(reflected.mul(lit.mul(.5).add(.5)));
   }
 
   async function hair() {
     const [n,p,rd,rs,line]=await Promise.all([actor('hair_01_HN'),actor('hair_01_P'),
       common('hair_03_RD'),actor('hair_01_RS'),common('hairline_03_M')]);
-    // These are response curves, not surface textures. Mip averaging
-    // erases the narrow gold/blue transition as the highlight moves.
-    for (const ramp of [rd,rs]) {
-      ramp.generateMipmaps=false;
-      ramp.minFilter=LinearFilter;
-    }
     const hn=texture(n), mask=texture(p);
     // RG lights the fibres; BA describes the smooth lock for both shine
     // lobes. Long locks switch from the head axis to their deformed UV flow.
@@ -160,44 +221,60 @@ export function studioShading(load,head,safetyPants,key) {
     const strokes=texture(line,vec2(uv().x.mul(8).sub(.45),uv().y)).r;
     const streak=strokes.mul(mask.g).mul(outside).mul(.3);
     const strands=saturation(color.mul(streak.oneMinus()),streak.mul(.66).add(1));
-    const lit=strands.add(shine.mul(specular));
-    const bright=luminance(lit).sub(.5).clamp(0,.5);
-    return saturation(lit,bright.mul(bright).add(1));
+    return strands.add(shine.mul(specular));
+  }
+
+  function fabricHighlight(n,surface,ramp,sheer) {
+    // The garment uses a stepped lobe, not the metal distribution.
+    // Alpha is smoothness in P; red tints the highlight with the fabric.
+    const cosine=n.dot(light.add(view).normalize()).saturate();
+    const exponent=mix(3,9,surface.a).exp2();
+    const lobe=smoothstep(.35,.6,cosine.pow(exponent).mul(surface.a));
+    const tint=texture(ramp,vec2(cosine,surface.a.oneMinus())).rgb;
+    const spec=mix(tint,tint.mul(base).mul(2),surface.r);
+    return spec.mul(lobe).mul(n.dot(light).max(0).sign()).mul(sheer ? 1.1 : .55);
+  }
+
+  function inlayReflection(pattern) {
+    // This ornament uses a single layer of parallax. Intersect the ray
+    // with the sampled height instead of sliding its painted gold detail.
+    const slope=vec2(tangentView.dot(view),bitangentView.dot(view)).div(normalView.dot(view).max(.001));
+    const ray=slope.mul(-.107);
+    const height=texture(pattern,ray).grad(uv().dFdx(),uv().dFdy()).r;
+    const reflected=texture(pattern,ray.div(height.add(1))).r;
+    return vec3(.3662,.4876,.521).mul(reflected).mul(materialColor.a);
   }
 
   async function cloth(name) {
-    const tail=name==='尾鬃', ribbon=name==='Cloth2';
-    const id=tail ? 'cloth_04' : ribbon ? 'cloth_02' : 'cloth_01';
-    const [n,p,e,rd,rs]=await Promise.all([actor(id+'_N'),actor(id+'_P'),tail ? null : actor(id+'_E'),
-      common('cloth_04_RD'),common('cloth_04_RS')]);
+    const tail=name==='尾鬃', ornament=name==='Cloth2', sheer=name==='Cloth1Alpha';
+    const id=tail ? 'cloth_04' : ornament ? 'cloth_02' : 'cloth_01';
+    const [n,p,e,rd,rs,pattern]=await Promise.all([
+      actor(id+'_N'),actor(id+'_P'),!tail && !sheer && actor(id+'_E',true),
+      common('cloth_04_RD'),common(sheer ? 'cloth_02_RS' : 'cloth_04_RS'),
+      ornament && load('other tex/T_fx_object_504_M.png',true)
+    ]);
     const normal=detail(texture(n)), surface=texture(p);
     const {color,lit,specular}=lighting(normal,rd,surface.b,base.mul(.5));
-    // Widen the specular distribution when the normal changes by more
-    // than the pixel footprint can resolve, especially on the gold trim.
-    const dx=normal.dFdx(), dy=normal.dFdy();
-    const variance=dx.dot(dx).add(dy.dot(dy)).mul(.3).min(.2);
-    const rough=surface.a.oneMinus();
-    const a2=rough.pow(4).max(1/16384).add(variance).min(1);
-    const bounce=view.add(up.mul(light.dot(up).sub(view.dot(up)))).normalize();
-    const half=light.add(bounce.mul(2)).add(view.mul(3)).normalize();
-    const nv=normal.dot(view).saturate(), nh=normal.dot(half);
-    const distribution=a2.div(nh.mul(nh).mul(a2.sub(1)).add(1).pow(2));
-    const gloss=distribution.mul(.5).div(nv.mul(2).add(a2.sqrt()).add(.0001)).min(20);
-    const f0=mix(vec3(surface.g.mul(.04)),base,surface.r);
-    const lookup=texture(rs,vec2(nv.mul(nv),rough.mul(surface.r.oneMinus()).oneMinus()));
-    let result=color.add(specular.mul(gloss).mul(f0).mul(lookup.rgb));
+    let result=color;
+    if (tail || ornament) {
+      const rough=surface.a.oneMinus();
+      const {strength,angle,peak}=gloss(normal,rough);
+      const f0=mix(vec3(surface.g.mul(.04)),base,surface.r);
+      const lookup=texture(rs,vec2(tail ? peak : angle,rough.mul(surface.r.oneMinus()).oneMinus()));
+      result=result.add(specular.mul(strength).mul(f0).mul(lookup.rgb));
+      if (ornament) result=result.add(inlayReflection(pattern));
+    } else {
+      result=result.add(fabricHighlight(normal,surface,rs,sheer));
+    }
     if (e) result=result.add(texture(e).rgb.mul(2));
     return name==='Cloth1' ? shorts(safetyPants,result,lit) : result;
   }
 
   return async name=>{
-    const isSkin=name==='面' || name==='肌';
-    let color;
-    if (isSkin) color=await skin(name==='面');
-    else if (name==='发') color=await hair();
-    else if (name.startsWith('Cloth') || name==='尾鬃') color=await cloth(name);
-    else return vec4(base.mul(name.startsWith('目') ? 1.75 : 1.15),1);
+    if (name.startsWith('目') || name==='口内') return vec4(display(highlightChroma(await eyes(name))),1);
+    const isSkin=name==='面' || name==='肌' || name==='睫眉';
+    const color=isSkin ? await skin(name) : name==='发' ? await hair() : await cloth(name);
     const highlight=vec3(.9,.98,1).mul(rim).mul(isSkin ? .08 : name==='发' ? .13 : .19);
-    return vec4(display(color.add(highlight)),1);
+    return vec4(display(highlightChroma(color).add(highlight)),1);
   };
 }
