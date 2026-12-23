@@ -114,7 +114,9 @@ typedef struct {
     Trucks trucks;
     double leftTwist,rightTwist; // shoe moments about grip normal, N m
 } Frame;
-static Pulse pulses[16];
+enum { maxPulses=48 };
+static Pulse pulses[maxPulses];
+EXPORT(capacity) int capacity(void) { return maxPulses; }
 static Initial initial;
 static Frame frames[3201];
 static double curves[2][3200];
@@ -348,7 +350,7 @@ static void balance(Body *b,Axes a,Rider *r,Shoe shoes[2],V ground,double blend)
 // A frame stores pose before drift and momenta after the contact solve. Resume
 // there, without applying the touchdown reaction twice or flattening the board.
 static double integrate(int count,int end,int resume,int trial) {
-    if (count<0 || count>16 || end<resume || end>3200 || resume<0) return -2;
+    if (count<0 || count>maxPulses || end<resume || end>3200 || resume<0) return -2;
     Body b={initial.p,initial.v,initial.L,initial.q};
     Rider rider={add(initial.p,initial.riderOffset),initial.v,{0}};
     Grip grip={.vx=initial.v.x,.vz=initial.v.z};

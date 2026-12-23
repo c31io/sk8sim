@@ -1,9 +1,9 @@
 // Finite differences on the small control vector, never on every frame.
 // The WASM instance owns the bounded normal solve and articulated stencils.
 export function shooting(wasm,view) {
-  const rows=192, columns=40;
+  const rows=wasm.rowCount(), columns=wasm.columnCount();
   const jac=view(wasm.jacobian(),rows*columns), errors=view(wasm.errors(),rows);
-  const bounds=view(wasm.bounds(),columns*2), supports=view(wasm.supports(),12*17);
+  const bounds=view(wasm.bounds(),columns*2), supports=view(wasm.supports(),wasm.capacity()*3*17);
   const cost=a=>{let s=0;for (const y of a) s+=y*y;return s;};
   let step,demand;
   function leg(i,t,u) {
@@ -11,7 +11,9 @@ export function shooting(wasm,view) {
     return demand??=view(address,4);
   }
   function shoot(controls,evaluate,passes) {
-    const n=controls.length, x=Float64Array.from(controls,c=>c.value);
+    const n=controls.length;
+    if (n>columns) throw new RangeError('Too many shooting controls');
+    const x=Float64Array.from(controls,c=>c.value);
     const trial=new Float64Array(n), r=[], sample=[];
     let damping=1;
     for (let pass=0;pass<passes;pass++) {
@@ -44,5 +46,5 @@ export function shooting(wasm,view) {
     evaluate(x,r,false,passes);
     return x;
   }
-  return {shoot,leg,supports};
+  return {shoot,leg,supports,maxCells:wasm.capacity()/2};
 }

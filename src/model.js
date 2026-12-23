@@ -276,14 +276,18 @@ function intercept(run,result,config,settings) {
   if (config.trick===1) {
     // An ollie is a continuous drag and pull, not a free-spinning catch.
     const time=strike+first.start;
-    if (time<=result.release || time>=land || first.foot!==1 || second.foot!==0 ||
-        first.force[1]>=0 || second.force[1]>=0) return null;
+    if (time<=result.release || time>=land) return null;
     const f=run.at(time);
     if (f.gap<.035 || upright(f)<Math.cos(Math.PI/6) || Math.abs(f.yaw)>.5 ||
-        f.lz*config.end<=0 || f.pitch*config.end<=0 || !reachable(f,first.point) ||
-        !reachable(run.at(strike+second.start),second.point)) return null;
-    run.integrate([...config.pulses,...config.returns],run.duration);
-    return time;
+        f.lz*config.end<=0 || f.pitch*config.end<=0) return null;
+    const applied=config.pulses.slice();
+    for (const p of config.returns) {
+      if (!reachable(run.at(strike+p.start),p.point)) break;
+      applied.push(p);
+      run.integrate(applied,run.duration);
+    }
+    config.returns.length=applied.length-config.pulses.length;
+    return config.returns.length ? time : null;
   }
   const shove=config.trick>=4;
   const time=shove ? shoveEntry(result,first,settings.shoe) : flipEntry(result,first,second);
@@ -341,9 +345,9 @@ export function supportMargin(f) {
 
 // Grip references for the joint planner and the final planted stance.
 function ollieReturn(config,settings,result,pull) {
-  const {end,returns:[rear,brake],pulses}=config;
-  const guide=pulses.find(p=>p.strike);
-  const braking=result.strike+brake.start;
+  const {end,returns,pulses}=config;
+  const rear=returns[0], brake=returns.findLast(p=>p.foot!==rear.foot);
+  const guide=pulses.find(p=>p.strike && p.foot!==rear.foot);
   // Hold the high kick through the start of the pull. Allow the guide
   // to finish retracting after the brake before locking both shoes.
   const guideStart=Math.max(result.level,pull);
@@ -354,10 +358,10 @@ function ollieReturn(config,settings,result,pull) {
     const back=i===rear.foot;
     const start=back ? pull : guideStart;
     const duration=back ? rear.width : plant-start;
-    const loadedUntil=back ? pull+rear.width : braking+brake.width/2;
-    const loadedX=back ? rear.point[0]+rear.slide/2 : brake.point[0];
-    const x0=back ? rear.point[0]-rear.slide/2 : guide.point[0]+guide.slide/2-end*.031;
-    const z0=back ? rear.point[2] : guide.point[2]-settings.hand*.012;
+    const loadedUntil=back ? pull+rear.width : brake ? result.strike+brake.start+brake.width/2 : plant;
+    const loadedX=back ? rear.point[0]+rear.slide/2 : brake?.point[0] ?? aim.x;
+    const x0=back ? rear.point[0]-rear.slide/2 : guide ? guide.point[0]+guide.slide/2-end*.031 : aim.x;
+    const z0=back ? rear.point[2] : guide ? guide.point[2]-settings.hand*.012 : aim.z;
     function at(time,f,out) {
       const u=Math.min(1,Math.max(0,(time-start)/duration));
       const s=u*u*(3-2*u);
@@ -365,7 +369,7 @@ function ollieReturn(config,settings,result,pull) {
       // its own stroke before retracting toward the bolts.
       const z=aim.z+.5*(Math.sin(f.yaw)*(f.riderX-f.x)+Math.cos(f.yaw)*(f.riderZ-f.z));
       const a=Math.min(1,Math.max(0,(time-start)/(loadedUntil-start)));
-      const b=Math.min(1,Math.max(0,(time-loadedUntil)/(plant-loadedUntil)));
+      const b=plant>loadedUntil ? Math.min(1,Math.max(0,(time-loadedUntil)/(plant-loadedUntil))) : 0;
       out.x=x0+(loadedX-x0)*a*a*(3-2*a)+(aim.x-loadedX)*b*b*(3-2*b);
       out.z=z0+(z-z0)*s;
     }
@@ -438,7 +442,11 @@ function rideAway(run,result,settings,drag,returns,catchTime) {
   // foot supplies half of m * d²/dt² of a minimum-jerk rise. The two
   // lobes cancel in impulse; air and contact forces still act throughout.
   const bottom=contact.riderY-contact.y-speed*absorb/2000;
-  const scale=30*riderMass*(.922-bottom)/(rise*.001)**2;
+  // The articulated ollie locks both soles through the rise. Give the
+  // upright trunk room above the soft knees instead of requiring a
+  // sideways lean to fit the same COM height as the reduced leg model.
+  const cruising=drag ? .932 : .922;
+  const scale=30*riderMass*(cruising-bottom)/(rise*.001)**2;
   for (let j=0;j<2*rise;j++) {
     const u=(j+.5)/(2*rise);
     effort[2*absorb+j]=scale*u*(1-u)*(1-2*u);
@@ -520,32 +528,39 @@ function enforceLimits(plan) {
   return Object.assign(bounded,takeoffPeaks(bounded));
 }
 
-export async function loadModel(bytes) {
+export async function loadModel(bytes,ollieSearch) {
   const solve = await dynamics(bytes);
   // Fit a reference effort, then perturb it open-loop just like the other
   // experiments. Don't silently rescue a disabled pop, guide or catch.
   let reference,stance;
+  // Label recovery only after the solve: the rear stroke that takes
+  // the most forward momentum out of the deck begins the return.
+  function applyContacts(config,contacts,{guideScale,catchScale}) {
+    let pull=null;
+    for (const p of contacts) if (p.foot===1 && p.force[0]<0 &&
+        (!pull || p.force[0]*p.width<pull.force[0]*pull.width)) pull=p;
+    for (const {foot,start,width,point,slide,rise,force,brakeRadius} of contacts) {
+      const recovery=pull && start>=pull.start;
+      const scale=recovery ? catchScale : foot===config.lead ? guideScale : 1;
+      if (recovery && !scale) continue;
+      const contact={foot,start,width,point:point.slice(),slide,rise,brakeRadius,strike:true,force:force.map(v=>v*scale)};
+      (recovery ? config.returns : config.pulses).push(contact);
+    }
+  }
   function planOllie(config,settings) {
-    const {shoe,landing,guideScale,catchScale}=settings;
+    const {shoe,landing}=settings;
     const key=[shoe,...landing.flatMap(p=>[p.x,p.z,p.angle])].join('/');
     if (key!==stance) {
       const baseline={...preset(1,shoe),landing};
       const launch=solve({...experiment(1,baseline),duration:snap+110});
       reference=ollieFlight(launch,baseline,contacts=>{
         const trial=experiment(1,baseline);
-        trial.pulses.push(...contacts.slice(0,2));
-        trial.returns=contacts.slice(2);
+        applyContacts(trial,contacts,baseline);
         return assemble(trial,baseline);
-      });
+      },ollieSearch);
       stance=key;
     }
-    for (const {j,foot,start,width,point,slide,rise,force,brakeRadius} of reference) {
-      const recovery=j>=2;
-      if (recovery && !catchScale) continue;
-      const scale=recovery ? catchScale : guideScale;
-      const contact={foot,start,width,point:point.slice(),slide,rise,brakeRadius,strike:true,force:force.map(v=>v*scale)};
-      (recovery ? config.returns : config.pulses).push(contact);
-    }
+    applyContacts(config,reference,settings);
   }
   function assemble(config,settings) {
     const {trick}=config;
@@ -567,7 +582,7 @@ export async function loadModel(bytes) {
     if (trick===1) planOllie(config,settings);
     const model=assemble(config,settings);
     model.joints=jointDemand(model);
-    model.obstacle=obstacleClearance(model);
+    model.obstacle??=obstacleClearance(model);
     return enforceLimits(model);
   };
 }

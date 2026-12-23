@@ -1,6 +1,10 @@
 // Columns are dimensionless derivatives of the same normalized residuals.
 // One workspace per simulation instance; no per-iteration allocations.
-enum { columns=40, rows=192 };
+// Up to two independent load components per grid cell. Refinement uses
+// eight controls per connected component (at most every other cell).
+enum { columns=4*maxPulses+1, rows=16*maxPulses };
+EXPORT(rowCount) int rowCount(void) { return rows; }
+EXPORT(columnCount) int columnCount(void) { return columns; }
 static double J[columns][rows], residual[rows], bounds[columns][2], step[columns];
 EXPORT(jacobian) double *jacobian(void) { return J[0]; }
 EXPORT(errors) double *errors(void) { return residual; }
@@ -10,8 +14,10 @@ EXPORT(bounds) double *limits(void) { return bounds[0]; }
 // others: simply clipping the answer loses terminal momentum constraints.
 EXPORT(direction) double *direction(int n,int m,double damping) {
     if (n<1 || n>columns || m<1 || m>rows) return 0;
-    double gram[columns][columns], rhs[columns], a[columns][columns], b[columns];
-    unsigned long long held=0;
+    static double gram[columns][columns], a[columns][columns];
+    double rhs[columns], b[columns];
+    int held[columns];
+    for (int i=0;i<n;i++) held[i]=0;
     for (int i=0;i<n;i++) {
         double v=0;
         for (int k=0;k<m;k++) v-=residual[k]*J[i][k];
@@ -25,13 +31,13 @@ EXPORT(direction) double *direction(int n,int m,double damping) {
     for (;;) {
         // Cholesky with reciprocal diagonals and simultaneous forward solve.
         for (int i=0;i<n;i++) {
-            if ((held>>i)&1) continue;
+            if (held[i]) continue;
             b[i]=rhs[i];
             double diagonal=gram[i][i];
-            for (int j=0;j<n;j++) if ((held>>j)&1) b[i]-=gram[i][j]*step[j];
-            for (int j=0;j<i;j++) if (!((held>>j)&1)) {
+            for (int j=0;j<n;j++) if (held[j]) b[i]-=gram[i][j]*step[j];
+            for (int j=0;j<i;j++) if (!held[j]) {
                 double x=gram[i][j];
-                for (int k=0;k<j;k++) if (!((held>>k)&1)) x-=a[i][k]*a[j][k];
+                for (int k=0;k<j;k++) if (!held[k]) x-=a[i][k]*a[j][k];
                 a[i][j]=x*=a[j][j];
                 b[i]-=x*b[j];
                 diagonal-=x*x;
@@ -39,16 +45,16 @@ EXPORT(direction) double *direction(int n,int m,double damping) {
             a[i][i]=1/sqrt(diagonal);
             b[i]*=a[i][i];
         }
-        for (int i=n-1;i>=0;i--) if (!((held>>i)&1)) {
+        for (int i=n-1;i>=0;i--) if (!held[i]) {
             step[i]=b[i]*a[i][i];
-            for (int j=0;j<i;j++) if (!((held>>j)&1)) b[j]-=a[i][j]*step[i];
+            for (int j=0;j<i;j++) if (!held[j]) b[j]-=a[i][j]*step[i];
         }
-        unsigned long long before=held;
+        int changed=0;
         for (int i=0;i<n;i++) {
             double x=clamp(step[i],bounds[i][0],bounds[i][1]);
-            if (x!=step[i]) { held|=1ULL<<i; step[i]=x; }
+            if (!held[i] && x!=step[i]) { held[i]=changed=1; step[i]=x; }
         }
-        if (before==held) return step;
+        if (!changed) return step;
     }
 }
 
@@ -61,7 +67,7 @@ typedef struct {
     V hip, pole, ankleFromPad, kneeInertia, ankleInertia;
     double thigh,shin;
 } Support;
-static Support supports[12];
+static Support supports[3*maxPulses];
 static double demand[4];
 EXPORT(supports) Support *supportData(void) { return supports; }
 EXPORT(demand) double *supportDemand(int i,double t,double u) {

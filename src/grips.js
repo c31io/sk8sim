@@ -34,7 +34,7 @@ export function gripPlan(model) {
   const flip = trick===2 || trick===3;
   const bone=!!model.drag;
   const guide = model.pulses.find(p=>p.strike && !model.feet[p.foot].pop);
-  const rear = model.pulses.find(p=>p.strike && model.feet[p.foot].pop);
+  const rear = trick>=4 && model.pulses.find(p=>p.strike && model.feet[p.foot].pop);
 
   function planted(out,frame,x,z,heading,setup=false) {
     board.set(frame.qx,frame.qy,frame.qz,frame.qw);
@@ -65,7 +65,7 @@ export function gripPlan(model) {
     const slideStart = snap+model.overlap*(end ? .5 : 1);
     const sliding = !foot.pop && guide && strike>slideStart;
     const shove = rear && strike>slideStart;
-    const off = shove || sliding ? strike+guide.width : foot.pop ? snap+model.popWidth : slideStart;
+    const off = shove || sliding ? strike+guide.start+guide.width : foot.pop ? snap+model.popWidth : slideStart;
     const push = foot.pop ? rear : guide;
     const scoop = shove ? push.force[2]*push.width*2/(1000*Math.PI) : 0;
     const flick = sliding && flip ? (trick===2 ? -1 : 1)*hand*spinScale : 0;
@@ -121,7 +121,7 @@ export function gripPlan(model) {
       if (pad) z=mix(z,rear.point[2],pad);
       if (sliding) {
         const u=(time-slideStart)/(strike-slideStart);
-        stroke=Math.max(0,Math.min(1,(time-strike+.25)/guide.width));
+        stroke=Math.max(0,Math.min(1,(time-strike-guide.start+.25)/guide.width));
         x=mix(x,guide.point[0]-guide.slide/2,smooth(u))+stroke*guide.slide;
         z=mix(z,guide.point[2],smooth((u-.3)/.7));
         if (!shove) angle+=twist*smooth((time-snap)/(off-snap));

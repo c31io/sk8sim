@@ -260,11 +260,13 @@ export function planFlight(model,grips,seed,constrain,body,feet) {
   // tipped-up shoe. Roll onto the local grip tangent, keeping the foot's
   // heading and knee plane. Support the flat pad on the concave's rim.
   const pad=new Quaternion(), slope=vec(), toe=vec(), padPivot=vec().set(0,0,.264*shoe);
-  const pads=pull ? [...model.pulses.filter(p=>p.strike && p.start>0),model.returns[1]] : [];
+  const guide=model.pulses.find(p=>p.strike && p.foot===model.lead);
+  const pads=pull ? [...model.pulses,...model.returns].filter(p=>p.strike && p!==pull && p!==guide) : [];
   function seatPad(l,foot,i,f,t,p) {
     const elapsed=t-strike-p.start+.25;
     const after=Math.max(1,Math.min(75,end-strike-p.start-p.width));
-    const weight=smooth(1+Math.min(elapsed,p.width-elapsed)/(elapsed<0 ? 85 : after));
+    const before=Math.max(1,Math.min(85,strike+p.start-grips[i].free));
+    const weight=smooth(1+Math.min(elapsed,p.width-elapsed)/(elapsed<0 ? before : after));
     if (!weight) return;
     const s=(ramp(elapsed)-ramp(elapsed-p.width))/p.width-.5;
     const px=p.point[0]+s*p.slide, pz=p.point[2];
@@ -279,9 +281,19 @@ export function planFlight(model,grips,seed,constrain,body,feet) {
     foot.position.lerp(target,weight);
     foot.quaternion.slerp(pad,weight);
     const gap=rimGap(foot,i ? -1 : 1,f);
-    const settle=smooth((end-t)/35);
+    // Only the guiding edge stays against the board while unloaded.
+    // Let a free rear shoe lift out with the same blend it came in on.
+    const settle=i ? 0 : smooth((end-t)/35);
     foot.position.addScaledVector(normal,(.0007-gap)*(gap>.0007 ? settle : 1));
-    constrain(l,foot,i,padPivot,0);
+    // An ankle stop can rotate the far rim through the grip even if
+    // the pad stays put. Restore clearance and joint closure together.
+    for (let pass=0;pass<5;pass++) {
+      constrain(l,foot,i,padPivot,0);
+      if (pass===4) break;
+      const clearance=rimGap(foot,i ? -1 : 1,f);
+      if (clearance>=.0006) break;
+      foot.position.addScaledVector(normal,.0007-clearance);
+    }
   }
   // While one limb is free, constrain only the other limb's loaded
   // pivot. On approach, align above the grip without planting early.
@@ -344,6 +356,9 @@ export function planFlight(model,grips,seed,constrain,body,feet) {
       forward(l,foot,k);
       if (!pull || t<=leave) {
         intercept(l,foot,i,f,t);
+        // The other foot may still be launching while this one is
+        // already approaching an independently discovered contact.
+        if (pull && t>g.free) for (const p of pads) if (i===p.foot) seatPad(l,foot,i,f,t,p);
         continue;
       }
       const load=i===pull.foot ? smooth(1+Math.min(elapsed,pull.width-elapsed)/24) : 0;

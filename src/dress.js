@@ -77,6 +77,7 @@ export function dressMotion(mesh,bones,hipCenter) {
   // Press the skirt in toward the hips rather than pushing a fold
   // through to the other side of a closing hand.
   function clearHands(p,stack=false) {
+    let moved=false;
     for (const {start,axis,length,inward} of hands) {
       delta.subVectors(p,start);
       delta.addScaledVector(axis,-Math.max(0,Math.min(length,delta.dot(axis))));
@@ -84,8 +85,14 @@ export function dressMotion(mesh,bones,hipCenter) {
       if (d2>.10**2) continue;
       const depth=delta.dot(inward);
       const compression=stack ? .7*Math.max(0,.068-depth) : Math.max(0,.052-depth);
+      if (!compression) continue;
       p.addScaledVector(inward,compression*saturate((.10**2-d2)/(.10**2-.062**2)));
+      moved=true;
     }
+    // Palm compression is the last operation on the rendered layers.
+    // It can consume the loose drape allowance, not the thigh itself.
+    // Keep 8 mm over the tapered thigh for the spans between vertices.
+    if (stack && moved) clearLegs(p,.095);
   }
 
   function clearLegs(p,radius) {

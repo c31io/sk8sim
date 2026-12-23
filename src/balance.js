@@ -304,10 +304,10 @@ export function balancePose(bind,legs) {
       // wood impact and the boned tuck. The optimizer remains free to
       // choose the bend plane, hip hike, trunk and shoulder motion.
       if (ollie) {
-        l.flex.high=Math.min(l.flex.high,(150-(i ? 145*extension : 112*bone))*rad,(150-119*rise)*rad);
+        l.flex.high=Math.min(l.flex.high,(150-(i ? 145*extension : 112*bone))*rad,(150-116*rise)*rad);
         if (i) {
           l.bend.high=Math.min(l.bend.high,(38-88*extension**2)*rad);
-          l.tilt.low=Math.max(l.tilt.low,(-30+13*bone)*rad);
+          l.tilt.low=Math.max(l.tilt.low,(-30+15*bone)*rad);
         }
       }
       // Heel can swing about the ball only between release and catch.
@@ -438,6 +438,18 @@ export function balancePose(bind,legs) {
           r[rows++]=coordination*(l.bend.value-.34*(l.flex.value-40*rad));
         }
         plan.linearize(start,rows,r);
+        // A rolling shoe can turn the knee even at constant ankle twist.
+        // Differentiate the physical hinge axis, which stays well defined
+        // even at extension. Ollie sole orientations are locked inputs.
+        if (ollie) for (const l of links) {
+          const h=l.flex.axis, cols=l.hingeColumns;
+          cols[3].crossVectors(l.bend.axis,h);
+          cols[4].crossVectors(l.tilt.axis,h);
+          cols[5].crossVectors(l.twist.axis,h);
+          if (start) plan.hinge(start+l.bend.index,delta.subVectors(h,l.previousAxis),cols,.012);
+          l.previousAxis.copy(h);
+          for (let k=0;k<3;k++) cols[k].copy(cols[k+3]).negate();
+        }
         return result;
       }
       step(rows,.001);
@@ -446,14 +458,20 @@ export function balancePose(bind,legs) {
 
   // Project a smoothed trajectory, not the previous displayed pose. A seek
   // gets the same bend plane as playback, and the projection at display
-  // time preserves the mass and contacts even between the 8 ms knots.
+  // time preserves the mass and contacts even between knots.
   return (model,armMotion)=>{
     travel.setFromAxisAngle(Y,model.direction*Math.PI/2);
     ollie=model.trick===1 && model.strike>0;
-    const dt=8, last=Math.ceil(model.finish/dt), n=params.length;
+    const dt=model.trick===1 ? 6 : 8, last=Math.ceil(model.finish/dt), n=params.length;
     const frame={}, feet=legs.map(()=>({position:new Vector3(),quaternion:new Quaternion()}));
     const seed=new Float64Array(n);
-    for (const l of links) l.flex.rate=.001*dt*model.settings.kneeSpeed;
+    for (const l of links) {
+      l.flex.rate=.001*dt*model.settings.kneeSpeed;
+      if (ollie) {
+        l.previousAxis=new Vector3();
+        l.hingeColumns=Array.from({length:6},()=>new Vector3());
+      }
+    }
     // On a continuous grip stroke the knee must track the rolling shoe.
     // Prefer moving the hips early over winding the shin to its stop and
     // forcing the pelvis to turn abruptly when both contacts lock.
@@ -491,7 +509,7 @@ export function balancePose(bind,legs) {
     const effort=poseEffort(model,dt,footOffset);
     function fit(raised) {
       overhead=raised;
-      plan=trajectory(params,last);
+      plan=trajectory(params,last,ollie);
       const {path}=plan;
       const knots=Array.from({length:last+1},(_,i)=>path.subarray(i*n,(i+1)*n));
       for (let i=0;i<armControls.length;i++) armControls[i].weight=mobility[i];

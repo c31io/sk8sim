@@ -98,7 +98,7 @@ function drawEffort(model) {
   // the phase boundary; never include expenditure past the stop.
   const landing=model.landing ?? model.requested?.landing;
   const rolling=finish>land ? Math.min(finish,landing.rolling) : land;
-  const stroke=model.trick===1 ? 'Guide' : model.trick>=4 ? 'Shove' : 'Flick';
+  const stroke=model.trick===1 ? 'Lift' : model.trick>=4 ? 'Shove' : 'Flick';
   const recovery=model.trick===1 ? 'Return' : 'Catch';
   const caught=model.catchTime===null ? land : Math.min(land,Math.round(model.catchTime));
   const sample={}, {energy}=model.joints;
@@ -199,7 +199,7 @@ function drawEffort(model) {
   if (transfer && takeoff>snap+transfer) label(snap+transfer,'Pop');
   if (strike>=0 && strike<caught) {
     const pulse=model.pulses.find(p=>p.strike && p.foot===model.lead);
-    label(Math.min(caught,strike+pulse.width/2),stroke);
+    if (pulse) label(Math.min(caught,strike+pulse.start+pulse.width/2),stroke);
   }
   if (caught<land) label(caught,recovery);
   if (rolling>land) {
@@ -307,10 +307,21 @@ function breakdown(m, seek) {
           const turn=Math.round(Math.abs(m.at(m.level).yaw)*180/Math.PI);
           phases.push([m.level,'Level',`Deck passes through level at ${turn}° of turn. ${pop.side} foot finishes the scoop and clears the rail.`]);
         }
-      } else {
+      } else if (pulse) {
         const action=m.trick===2 ? 'flicks off the toe' : m.trick===3 ? 'flicks off the heel' : 'slides up the kick on its outside edge';
-        const peak=Math.round(m.strike+pulse.width/2);
+        const peak=Math.round(m.strike+pulse.start+pulse.width/2);
         phases.push([Math.round(m.strike),'Strike',`The ${guide.side} foot ${action} · ${newtons(m.at(peak)[guide.side])} down at mid-stroke.`,peak]);
+      }
+      if (m.trick===1) {
+        for (const p of [...m.pulses,...(m.catchTime===null ? [] : m.returns)]) {
+          if (!p.strike || p===pulse || p===m.returns[0] || !p.force[1]) continue;
+          const start=Math.round(m.strike+p.start), stop=Math.round(m.strike+p.start+p.width);
+          const peak=Math.round(m.strike+p.start+p.width/2);
+          if (peak>=m.land) continue;
+          const side=m.feet[p.foot].side;
+          phases.push([start,`${p.foot ? 'Right' : 'Left'} pressure`,
+            `${start}–${stop} ms · ${newtons(m.at(peak)[side])} down at peak.`,peak]);
+        }
       }
       if (m.catchTime!==null) {
         const t=Math.round(m.catchTime);
@@ -326,7 +337,7 @@ function breakdown(m, seek) {
             while (bone<t && m.at(bone).pitch*m.end<Math.PI/360) bone++;
           }
           phases.push([bone,'Bone',`${guide.side} leg extends along the kick, sole on the grip. ${relativeOffset(m.at(peak))}.`,peak]);
-          if (peak+1<m.land) phases.push([peak+1,'Back drag',`${pop.side} foot pulls back on its outside edge. ${guide.side} foot checks the rotation as the board comes under the skater.`,Math.min(Math.round(m.catchTime+rear.width*.75),m.land)]);
+          if (peak+1<m.land) phases.push([peak+1,'Back drag',`${pop.side} foot pulls back on its outside edge. ${newtons(m.at(peak)[pop.side])} down at peak.`,Math.min(Math.round(m.catchTime+rear.width*.75),m.land)]);
         } else if (m.trick>=4) {
           const x=m.returns[0].point[0];
           const rear=m.returns[1]?.grip;
@@ -345,6 +356,7 @@ function breakdown(m, seek) {
     phases.push([m.release, 'Lift off', 'Release both feet together. The wheels stay on the ground.']);
     phases.push([Math.round((m.release+m.land)/2), 'Clear', 'The unloaded deck keeps rolling under the jump.']);
   }
+  if (m.trick===1) phases.sort((a,b)=>a[0]-b[0]);
   const label = m.requested ? 'Joint limit' : bite!==null && bite<=m.land ? 'Wheel bite' : !pop ? 'Rolling' : !m.airborne ? 'No launch' : m.inFlight ? 'Still airborne' : m.wheels ? 'Wheel contact' : 'Deck contact';
   if (m.requested) {
     while (phases.length && phases.at(-1)[0]>=m.finish) phases.pop();

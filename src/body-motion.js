@@ -3,6 +3,7 @@ import { balanceMass, bodyFrame, legSolver, momentumSolver } from './legs.js';
 import { gripPlan } from './grips.js';
 import { planFlight } from './flight.js';
 import { skeleton } from './skeleton.js';
+import { obstacleClearance } from './obstacle.js';
 
 const soles=()=>[0,1].map(()=>({position:new Vector3(),quaternion:new Quaternion()}));
 
@@ -75,5 +76,9 @@ export function bodyMotion(model) {
     };
   }
   const seed=sampler(null);
-  return model.trick===1 ? sampler(skeleton({...model,poseAt:seed})) : seed;
+  if (model.trick!==1) return seed;
+  // The ollie projection locks the sole transforms. Locate the crossing
+  // from those tracks before solving the neck and trunk, not from airtime.
+  model.obstacle=obstacleClearance({...model,poseAt:seed});
+  return sampler(skeleton({...model,poseAt:seed}));
 }

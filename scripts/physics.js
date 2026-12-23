@@ -435,7 +435,9 @@ function checkMotion(m,id) {
     const start=Math.abs(m.feet[i].x);
     seek(Math.round((m.snap+m.overlap+m.strike)/2));
     const halfway=Math.abs(onBoard(i).x);
-    seek(Math.round(m.strike+12));
+    const guide=m.pulses.find(p=>p.strike && p.foot===i);
+    const stroke=u=>Math.round(m.strike+guide.start+guide.width*u);
+    seek(stroke(.5));
     assert.ok(start<halfway && halfway<Math.abs(onBoard(i).x),`${id}: guide must slide toward the raised end`);
     const flip=m.trick===2 || m.trick===3;
     const pressure=()=>new Vector3(frame[`${side}PointX`],frame.y+frame[`${side}PointY`],frame[`${side}PointZ`]);
@@ -450,8 +452,8 @@ function checkMotion(m,id) {
       if (m.trick===3) assert.ok(along<-.48,`${id}: use the outer heel`);
       if (!flip) assert.ok(outer>.16 && Math.abs(along)<.12,`${id}: drag with the side of the forefoot`);
       let first;
-      for (const ms of [3,21]) {
-        seek(Math.round(m.strike+ms));
+      for (const u of [.125,.875]) {
+        seek(stroke(u));
         near(atTip().distanceTo(pressure()),0,.0006);
         const point=pressure();
         point.y-=frame.y;
@@ -460,7 +462,7 @@ function checkMotion(m,id) {
         else first=point;
         assert.ok(Math.abs(point.z)<=halfWidth(point.x),`${id}: drag off deck`);
       }
-      seek(Math.round(m.strike+12));
+      seek(stroke(.5));
     }
     if (m.trick>=4) {
       const rear=m.feet[1-i].side;
@@ -580,7 +582,9 @@ function checkMotion(m,id) {
       const endPull=onBoard(1-i).x;
       assert.ok((endPull-startPull)*m.end>.03 && (endPull-rearX)*m.end>0 && frame.lz*m.end<0,`${id}: rear drag reverses pitch`);
       assert.ok((pressure()-pressureX)*m.end>.05,`${id}: pressure travels toward the tail in the deck frame`);
-      assert.ok(frame[`${back}ForceZ`]*hand<0 && m.at(m.strike+m.returns[1].start+12)[`${side}ForceZ`]*hand<0,`${id}: sequential lateral recovery`);
+      const brake=m.returns.findLast(p=>p.foot===i);
+      assert.ok(frame[`${back}ForceZ`]*hand<0 && brake &&
+        m.at(m.strike+brake.start+brake.width/2)[`${side}ForceZ`]*hand<0,`${id}: sequential lateral recovery`);
       assert.ok(Math.abs(m.at(m.land).z-m.centerZ)<across,`${id}: return toward takeoff line`);
       // Measure in the deck frame so pitch and approach speed don't count
       // as foot slip. Even the shortest flights must plant early.
@@ -740,7 +744,7 @@ assert.equal(escaped.landing,null);
 // Count angular travel, not just coincident start/end poses: an ankle
 // stuck at its stop for half the kick can still finish on time.
 function checkExtension(m,id) {
-  const [pull,brake]=m.returns;
+  const pull=m.returns[0], brake=m.returns.findLast(p=>p.foot!==pull.foot);
   const feet=[0,1].map(()=>({position:new Vector3(),quaternion:new Quaternion()}));
   const frame={};
   function together(i,start,end,phase) {
@@ -762,8 +766,8 @@ function checkExtension(m,id) {
       `${id}: ${m.feet[i].side} knee and ankle must extend together during ${phase}`);
   }
   for (let i=0;i<2;i++) together(i,m.snap-100,m.snap,'drive');
-  together(brake.foot,m.level-25,Math.round(m.catchTime+pull.width/2),'guide kick');
-  together(pull.foot,Math.round(m.catchTime+pull.width),Math.round(m.strike+brake.start+brake.width/2),'return');
+  together(m.lead,m.level-25,Math.round(m.catchTime+pull.width/2),'guide kick');
+  together(pull.foot,Math.round(m.catchTime+pull.width),brake ? Math.round(m.strike+brake.start+brake.width/2) : m.land,'return');
 }
 
 function checkRearEdge(m,id) {
@@ -974,9 +978,23 @@ function checkObstacle(m,id) {
     for (let t=0;t<m.finish;t+=16) checkBody(m,t);
     for (const t of [Math.round(m.strike+12),600,o.time,m.land,m.finish]) checkBody(m,t);
     if (trick===1) {
-      const t=Math.round(m.catchTime+24), f=m.at(t);
+      const t=Math.round(m.catchTime+m.returns[0].width/2), f=m.at(t);
       const i=m.feet.findIndex(foot=>!foot.pop);
       checkOllieSwing(m,1-i,id);
+      // A smooth flexion trace can hide fast changes of the bend plane.
+      // Measure the actual hinge from the three joint centers, not yaw
+      // in the rotating shoe frame, over a sliding 16 ms display frame.
+      const history=Array.from({length:16},()=>[new Vector3(),new Vector3()]);
+      const axis=new Vector3(), thigh=new Vector3(), shin=new Vector3();
+      for (let ms=m.snap;ms<m.land;ms++) {
+        const legs=m.poseAt(joints,m.at(ms),ms).legs;
+        for (let j=0;j<2;j++) {
+          const {hip,knee,ankle}=legs[j], prev=history[ms%16][j];
+          axis.crossVectors(thigh.subVectors(hip,knee),shin.subVectors(knee,ankle)).normalize();
+          if (ms>=m.snap+16) assert.ok(axis.angleTo(prev)<15/deg,`${id}: knee plane whips at ${ms} ms`);
+          prev.copy(axis);
+        }
+      }
       const body=checkBody(m,t), lead=body.legs[i], trail=body.legs[1-i];
       const opening=Math.atan2((trail.hip.z-lead.hip.z)*p.hand,(lead.hip.x-trail.hip.x)*-m.end);
       assert.ok(opening>15/deg && opening<40/deg,`${id}: open hips toward the extended shoe`);
@@ -1039,7 +1057,7 @@ function checkObstacle(m,id) {
         }
       }
       const rear=m.feet[1-i].side;
-      assert.ok(f[rear]>0 && f[rear+'ForceX']*m.end>0 && m.at(t+24).lz*m.end<0,
+      assert.ok(f[rear]>0 && f[rear+'ForceX']*m.end>0 && m.at(m.catchTime+m.returns[0].width).lz*m.end<0,
         `${id}: pop foot must pull the board back to level`);
       assert.ok(Math.abs(m.at(m.land-3).pitch)<1/deg,id);
       assert.ok([m.landing.noseTouch,m.landing.tailTouch].every(time=>time>=m.land && time<=m.land+1),
@@ -1115,8 +1133,10 @@ for (const [trick,id] of tricks.entries()) {
   const extend=m.at(landing.rolling+quarter), slow=m.at(landing.rolling+3*quarter);
   assert.ok(extend.left+extend.right>weight && slow.left+slow.right<weight &&
     extend.riderVy>0 && slow.riderVy>0,`${id}: push up, then ease off before standing`);
-  assert.ok(exit.riderY>bottom.riderY && Math.abs(exit.riderY-exit.y-.922)<.01,`${id}: rise out of compression`);
+  assert.ok(exit.riderY>bottom.riderY && Math.abs(exit.riderY-exit.y-(m.drag ? .932 : .922))<.01,`${id}: rise out of compression`);
   const upright=checkBody(m,m.finish);
+  if (m.drag) assert.ok(new Vector3(0,1,0).applyQuaternion(upright.articulation.chest).y>Math.cos(10/deg),
+    `${id}: finish upright on the planted stance`);
   for (const leg of upright.legs) assert.ok(leg.flex>10/deg && leg.flex<35/deg,`${id}: roll away on soft knees`);
   if (trick) {
     const pop=m.at(m.snap+m.overlap), guide=m.at(Math.round(m.strike+12));
@@ -1381,20 +1401,23 @@ assert.ok(Math.abs(edited.roll)>20/deg && !edited.landing,
   'offsetting the loaded shoe can tip the board too far for a ride-out');
 const reach=preset(1);
 const standard=simulate(1,reach);
-// Compare the actual moments about the board COM. The fit can recover
-// nearly the same angular momentum with a different arm and peak force.
-function pullMoment(m) {
+// The optimizer can recover the same torque by pushing harder. Compare
+// the perpendicular moment arm about the COM and the solved impulse.
+function pullArm(m) {
   const f=m.at(m.catchTime+m.returns[0].width/2);
   const r=new Vector3(0,.018,0).applyQuaternion(new Quaternion(f.qx,f.qy,f.qz,f.qw));
-  return -(f.rightPointX+r.x)*f.right-(f.rightPointY+r.y)*f.rightForceX;
+  const moment=-(f.rightPointX+r.x)*f.right-(f.rightPointY+r.y)*f.rightForceX;
+  return moment/Math.hypot(f.right,f.rightForceX);
 }
-const torque=pullMoment(standard);
-const pullImpulse=standard.returns[0].width*standard.returns[0].force[1];
+const armLength=pullArm(standard);
+const impulseOf=p=>new Vector3(...p.force).multiplyScalar(p.width/(500*Math.PI));
+const pullImpulse=impulseOf(standard.returns[0]);
 const plant=standard.landing.feet[1].x;
+const contacts=contactRuns(standard);
 reach.landing[1].x=.195;
 const narrow=simulate(1,reach);
-assert.ok(Math.abs(pullMoment(narrow)-torque)>.2,'stance adjustment must change the pull torque');
-assert.ok(Math.abs(narrow.returns[0].width*narrow.returns[0].force[1]/pullImpulse-1)>.01,
+assert.ok(pullArm(narrow)<armLength-.005,'narrowing the stance must shorten the pull lever');
+assert.ok(impulseOf(narrow.returns[0]).distanceTo(pullImpulse)>.01*pullImpulse.length(),
   'a shorter lever must change the solved impulse, not just relocate the force');
 assert.ok(narrow.landing.feet[1].x>plant+.005,'rear plant must follow the narrower stance');
 checkMotion(narrow,'narrow ollie');
@@ -1402,6 +1425,27 @@ const loadedFoot=narrow.at(narrow.land+30);
 const loadArm=new Vector3(loadedFoot.rightPointX,loadedFoot.rightPointY,loadedFoot.rightPointZ)
   .applyQuaternion(new Quaternion(loadedFoot.qx,loadedFoot.qy,loadedFoot.qz,loadedFoot.qw).invert());
 near(loadArm.x,narrow.landing.feet[1].x);
+// Count actual loaded intervals per shoe, not solver variables or phase
+// labels. Removing light contacts must re-solve the pass, not zero out
+// samples on the old trajectory or insist on a specific contact count.
+function contactRuns(m) {
+  const starts=[];
+  let prev=m.at(m.strike);
+  for (let t=Math.floor(m.strike)+1;t<m.land;t++) {
+    const f=m.at(t);
+    for (const side of ['left','right']) if (f[side]>0 && !prev[side]) starts.push(side);
+    prev=f;
+  }
+  return starts;
+}
+const coarser=(await loadModel(bytes,{gridMs:60}))(1);
+const firm=(await loadModel(bytes,{minimumLoad:15}))(1);
+for (const m of [coarser,firm]) {
+  assert.ok(!m.joints.first && m.landing && m.obstacle.clearance>.01,'feasible re-fit after changing contact search');
+  assert.ok(Math.abs(m.landing.noseTouch-m.landing.tailTouch)<=1,'re-fit both truck contacts');
+}
+assert.deepEqual(contactRuns(coarser),contacts,'coarser time grid changes the loaded foot sequence');
+assert.ok(contactRuns(firm).length<contacts.length,'light touches must be removable without prescribing the sequence');
 const adjusted=preset(1);
 const baseline=simulate(1,adjusted);
 adjusted.feet[1].x=-.26;

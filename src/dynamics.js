@@ -21,7 +21,7 @@ export async function dynamics(bytes) {
   const curves=[0,1].map(i=>view(wasm.curve(i),3200));
   const initial = view(wasm.state(),31);
   const stride=14;
-  const commands = view(wasm.inputs(),16*stride);
+  const commands = view(wasm.inputs(),wasm.capacity()*stride);
   const optimizer=shooting(wasm,view);
   panels(view(wasm.airfoil(),64*7));
   contactHull(view(wasm.probes(),18*4));
@@ -71,7 +71,7 @@ export async function dynamics(bytes) {
     });
     if (trial) return wasm.flight(pulses.length,duration,linear);
     const strike = wasm.simulate(pulses.length,duration,resume);
-    if (strike === -2) throw new RangeError('Expected at most 16 pulses and 3200 ms');
+    if (strike === -2) throw new RangeError(`Expected at most ${wasm.capacity()} pulses and 3200 ms`);
     return strike;
   }
   return function run({position=[0,.064,0], velocity=[3.6,0,0], momentum=[0,0,0], orientation=[0,0,0,1],

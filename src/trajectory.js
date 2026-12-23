@@ -1,8 +1,7 @@
-// Linearize all poses together. A task row touches one knot, a velocity
-// row touches the same coordinate at consecutive knots. Thus J'J has
-// half-bandwidth n even though the correction propagates through the run.
-export function trajectory(params,last) {
-  const n=params.length, count=(last+1)*n, stride=n+1;
+// Each temporal row couples adjacent knots. An axis depending on three
+// consecutive angles adds two diagonals to the scalar velocity band.
+export function trajectory(params,last,hinges=false) {
+  const n=params.length, count=(last+1)*n, span=n+(hinges ? 2 : 0), stride=span+1;
   const matrix=new Float64Array(count*stride), rhs=new Float64Array(count);
   const low=new Float64Array(count), high=new Float64Array(count);
   const path=new Float64Array(count), held=new Int8Array(count);
@@ -28,6 +27,19 @@ export function trajectory(params,last) {
     }
   }
 
+  // Accumulate J'J and -J'r for the change of a world-space hinge axis.
+  // Columns are ordered [previous three (negated), current three].
+  function hinge(i,delta,cols,weight) {
+    for (let j=0;j<6;j++) {
+      const x=i+j%3-(j<3 ? n : 0);
+      rhs[x]-=weight*cols[j].dot(delta);
+      for (let k=0;k<=j;k++) {
+        const y=i+k%3-(k<3 ? n : 0);
+        matrix[x*stride+x-y]+=weight*cols[j].dot(cols[k]);
+      }
+    }
+  }
+
   function advance(tension,damping) {
     for (let i=0;i<count;i++) {
       const p=params[i%n], base=stride*i;
@@ -40,7 +52,7 @@ export function trajectory(params,last) {
       const k=tension*weight*(p.rate ? 1+9*Math.min(1,(d/(p.rate/1.3))**4) : 1);
       rhs[i]-=k*d; rhs[i-n]+=k*d;
       matrix[base]+=k; matrix[base-n*stride]+=k;
-      matrix[base+n]=-k;
+      matrix[base+n]-=k;
     }
     for (let sweep=0;sweep<2;sweep++) {
       band.set(matrix);
@@ -49,11 +61,11 @@ export function trajectory(params,last) {
         if (!held[i] && low[i]!==high[i]) continue;
         const d=(held[i]===1 ? high[i] : low[i])-path[i];
         const base=stride*i;
-        for (let j=1;j<=n && j<=i;j++) {
+        for (let j=1;j<=span && j<=i;j++) {
           step[i-j]-=d*band[base+j];
           band[base+j]=0;
         }
-        for (let j=1;j<=n && i+j<count;j++) {
+        for (let j=1;j<=span && i+j<count;j++) {
           step[i+j]-=d*band[base+(stride+1)*j];
           band[base+(stride+1)*j]=0;
         }
@@ -66,8 +78,8 @@ export function trajectory(params,last) {
         if (held[i]) {
           const base=stride*i;
           let g=rhs[i]-matrix[base]*step[i];
-          for (let j=1;j<=n && j<=i;j++) g-=matrix[base+j]*step[i-j];
-          for (let j=1;j<=n && i+j<count;j++) g-=matrix[base+(stride+1)*j]*step[i+j];
+          for (let j=1;j<=span && j<=i;j++) g-=matrix[base+j]*step[i-j];
+          for (let j=1;j<=span && i+j<count;j++) g-=matrix[base+(stride+1)*j]*step[i+j];
           if (held[i]*g>=0) continue;
           held[i]=0;
         } else {
@@ -89,7 +101,7 @@ export function trajectory(params,last) {
   function solve() {
     const matrix=band, rhs=step;
     for (let i=0;i<count;i++) {
-      const base=i*stride, width=Math.min(i,n);
+      const base=i*stride, width=Math.min(i,span);
       for (let d=width;d>0;d--) {
         let v=matrix[base+d];
         const prev=base-d*stride;
@@ -103,11 +115,11 @@ export function trajectory(params,last) {
       rhs[i]*=matrix[base];
     }
     for (let i=count-1;i>=0;i--) {
-      const base=i*stride, width=Math.min(i,n);
+      const base=i*stride, width=Math.min(i,span);
       const d=rhs[i]*matrix[base];
       for (let j=1;j<=width;j++) rhs[i-j]-=d*matrix[base+j];
       rhs[i]=d;
     }
   }
-  return {path,linearize,advance};
+  return {path,linearize,hinge,advance};
 }
