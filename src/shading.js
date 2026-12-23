@@ -1,7 +1,8 @@
-import { NormalRGPacking, RepeatWrapping } from 'three/webgpu';
-import { attribute, bitangentView, cameraViewMatrix, lightTargetDirection, luminance, materialColor,
+import { LinearFilter, NormalRGPacking, RepeatWrapping } from 'three/webgpu';
+import { attribute, cameraViewMatrix, lightTargetDirection, luminance, materialColor,
   mix, normalMap, normalView, objectWorldMatrix, positionGeometry, positionViewDirection,
-  shadow, smoothstep, sRGBTransferEOTF, sRGBTransferOETF, texture, uv, vec2, vec3, vec4 } from 'three/tsl';
+  shadow, smoothstep, sRGBTransferEOTF, sRGBTransferOETF, tangentGeometry, tangentView,
+  texture, uv, vec2, vec3, vec4 } from 'three/tsl';
 
 // Si's default lighting in https://studio.warfarin.wiki/char?id=chr_0036_jsspsi.
 // TSL works in linear RGB and view space. Only D maps are sRGB; ramp alpha
@@ -68,14 +69,14 @@ export function studioShading(load,head,safetyPants,key) {
   const rim=smoothstep(.17,.52,normalView.dot(view).abs()).oneMinus()
     .mul(smoothstep(-.16,.48,normalView.dot(light))).mul(visibility);
 
-  function lighting(n,rd,occlusion,indirect,skin=false,incidence=n.dot(light).sub(.1),cast=visibility) {
+  function lighting(n,rd,occlusion,indirect,{skin=false,incidence=n.dot(light).sub(.1),cast=visibility,dye=base}={}) {
     const ramp=x=>texture(rd,vec2(x.mul(.5).add(.5).clamp(.002,.998),.5));
     const keyRamp=ramp(incidence);
     const lit=keyRamp.a.min(occlusion).min(cast);
     const fill=skin ? occlusion : ramp(n.dot(view)).a.mul(occlusion).mul(cast);
     const shade=indirect.mul(.48);
     const ambient=mix(saturation(shade.mul(.65),1.2),shade,fill.add(keyRamp.a).saturate());
-    const diffuse=mix(ambient,base.mul(.96),lit);
+    const diffuse=mix(ambient,dye.mul(.96),lit);
     const {r,g,b}=keyRamp;
     const chroma=r.max(g).max(b).sub(r.min(g).min(b));
     const dyed=diffuse.mul(mix(vec3(1),keyRamp.rgb,chroma));
@@ -106,7 +107,7 @@ export function studioShading(load,head,safetyPants,key) {
       const profile=smoothstep(.25,.75,view.dot(forward)).oneMinus();
       cast=mix(1,visibility,mask.b.mul(profile).max(mask.g));
     }
-    const {color,lit}=lighting(n,rd,materialColor.a,skinShadow(lut,base),true,incidence,cast);
+    const {color,lit}=lighting(n,rd,materialColor.a,skinShadow(lut,base),{skin:true,incidence,cast});
     if (!face) return shorts(safetyPants,color,lit);
     const eyeShift=vec2(view.dot(right).mul(-.03),0);
     return color.add(texture(highlight,uv().add(eyeShift)).rgb.mul(lit.add(1).pow(2)).mul(.6));
@@ -115,30 +116,53 @@ export function studioShading(load,head,safetyPants,key) {
   async function hair() {
     const [n,p,rd,rs,line]=await Promise.all([actor('hair_01_HN'),actor('hair_01_P'),
       common('hair_03_RD'),actor('hair_01_RS'),common('hairline_03_M')]);
+    // These are response curves, not surface textures. Mip averaging
+    // erases the narrow gold/blue transition as the highlight moves.
+    for (const ramp of [rd,rs]) {
+      ramp.generateMipmaps=false;
+      ramp.minFilter=LinearFilter;
+    }
     const hn=texture(n), mask=texture(p);
     // RG lights the fibres; BA describes the smooth lock for both shine
     // lobes. Long locks switch from the head axis to their deformed UV flow.
     const fibre=detail(hn), lock=detail(vec4(hn.ba,0,1));
-    const {color,specular}=lighting(fibre,rd,mask.b,saturation(base,1.12).mul(.5));
-    const down=lock.mul(lock.dot(crown)).sub(crown);
-    const strand=mix(down,bitangentView,mask.r);
+    // Median linear-light powers from corresponding texels of the
+    // archive and Studio albedo. Leave the two shine lobes untinted.
+    // Reserve the reflective fraction before tone mapping. Otherwise
+    // the broad key alone drives pale locks into the highlight shoulder.
+    const reflectance=mask.g.mul(.37);
+    const dye=base.pow(vec3(1.225,1.216,1.234)).mul(reflectance.oneMinus());
+    const {color,specular}=lighting(fibre,rd,mask.b,saturation(dye,1.12).mul(.5),{dye});
+    // The bent lock, not the geometric normal, defines the shine plane.
+    // PMX V increases down the atlas, opposite Studio's tangent frame.
+    const across=mix(lock.cross(crown),tangentView.negate(),mask.r);
+    const strand=lock.cross(across).mul(mix(1,tangentGeometry.w,mask.r));
     const horizontal=v=>vec2(v.dot(right),v.dot(forward));
     const azimuth=v=>v.div(v.length().max(.0001));
     const facing=azimuth(horizontal(lock)).dot(azimuth(horizontal(view))).saturate().pow(2.32);
     const reflected=right.mul(view.dot(right)).add(forward.mul(view.dot(forward))).add(crown.mul(light.dot(up)));
     const half=reflected.mul(2).add(light).normalize().add(view).normalize();
     const along=strand.normalize().dot(half);
-    const primary=along.mul(along).oneMinus().saturate().pow(100).mul(mask.g);
+    // The fringe can be only a few pixels tall at skating distance.
+    // Broaden the lobe by the pixel's angular variance (box filter,
+    // variance 1/12), conserving its area after the nonlinear lookup.
+    const dx=along.dFdx(), dy=along.dFdy();
+    const width=dx.mul(dx).add(dy.mul(dy)).mul(200/12).add(1).sqrt();
+    const angle=along.div(width);
+    const primary=angle.mul(angle).oneMinus().saturate().pow(100).mul(mask.g);
     const row=along.greaterThan(0).select(facing.mul(facing),0);
-    const band=texture(rs,vec2(primary,row.oneMinus()).clamp(.002,.998)).rgb.mul(primary).mul(facing);
+    const band=texture(rs,vec2(primary,row.oneMinus()).clamp(.002,.998)).rgb.mul(primary).mul(facing).div(width);
     const outside=band.r.max(band.g).max(band.b).oneMinus();
     const shift=strand.sub(lock.mul(.16)).normalize().dot(half);
     const secondary=shift.mul(shift).oneMinus().saturate().pow(23).mul(mask.a).mul(facing).mul(outside);
-    const shine=band.mul(mask.g).mul(.37).add(vec3(.0414,.088,.0856).mul(secondary));
+    const shine=band.mul(reflectance).add(vec3(.0414,.088,.0856).mul(secondary));
     line.wrapS=RepeatWrapping;
     const strokes=texture(line,vec2(uv().x.mul(8).sub(.45),uv().y)).r;
     const streak=strokes.mul(mask.g).mul(outside).mul(.3);
-    return saturation(color.mul(streak.oneMinus()),streak.mul(.66).add(1)).add(shine.mul(specular));
+    const strands=saturation(color.mul(streak.oneMinus()),streak.mul(.66).add(1));
+    const lit=strands.add(shine.mul(specular));
+    const bright=luminance(lit).sub(.5).clamp(0,.5);
+    return saturation(lit,bright.mul(bright).add(1));
   }
 
   async function cloth(name) {

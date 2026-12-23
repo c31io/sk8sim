@@ -11,13 +11,19 @@ const root='/.skater/';
 const unit=height/20.04432;
 
 async function materials({materials,textures},{mesh,bones},safetyPants,key) {
-  const loader=new T.TextureLoader().setPath(root);
+  // Packed masks store independent RGB data even where A is zero.
+  // Decode straight from the PNG without a premultiplied image round trip.
+  const loader=new T.ImageBitmapLoader().setPath(root);
   const maps=new Map();
   function load(path,color=false) {
-    if (!maps.has(path)) maps.set(path,loader.loadAsync(path).then(map=>{
-      if (color) map.colorSpace=T.SRGBColorSpace;
+    if (!maps.has(path)) maps.set(path,loader.loadAsync(path).then(image=>{
+      const map=new T.Texture(image);
+      if (color) {
+        map.colorSpace=T.SRGBColorSpace;
+        map.wrapS=map.wrapT=T.RepeatWrapping;
+      }
       map.flipY=false;
-      if (color) map.wrapS=map.wrapT=T.RepeatWrapping;
+      map.needsUpdate=true;
       return map;
     }));
     return maps.get(path);
@@ -166,6 +172,9 @@ export async function loadSkin(safetyPants,key) {
   const mesh=new T.SkinnedMesh(skin(pmx),[]);
   const rig=bindSkeleton(pmx,mesh);
   mesh.material=await materials(pmx,rig,safetyPants,key);
+  // PMX stores no tangents. Skin the bind-pose UV basis with the locks
+  // instead of reconstructing a different strand direction per triangle.
+  mesh.geometry.computeTangents();
   mesh.castShadow=true;
   outline(mesh,pmx.materials,key);
   return rig;
