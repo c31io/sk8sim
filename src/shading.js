@@ -36,9 +36,7 @@ export function studioShading(load,head,safetyPants,key) {
   const halfway=light.add(view).normalize();
   const base=materialColor.rgb;
   const facing=normalView.dot(view).abs();
-  // Keep the ink edge on the geometric silhouette, not on normal-map
-  // details. Put the rim just inside it, on the illuminated side only.
-  const contour=smoothstep(.035,.23,facing);
+  // Rim light belongs to the lit surface, inside the separate ink hull.
   const rim=smoothstep(.17,.52,facing).oneMinus().mul(smoothstep(-.16,.48,normalView.dot(light)))
     .mul(visibility);
 
@@ -109,8 +107,7 @@ export function studioShading(load,head,safetyPants,key) {
     else if (name==='发') color=await hair();
     else if (name.startsWith('Cloth') || name==='尾鬃') color=await cloth(name);
     else return vec4(base.mul(name.startsWith('目') ? 1.75 : 1.15),1);
-    const edge=mix(skin ? .74 : .28,1,contour);
     const highlight=vec3(.9,.98,1).mul(rim).mul(skin ? .08 : name==='发' ? .33 : .19);
-    return vec4(color.add(highlight).mul(edge),1);
+    return vec4(color.add(highlight),1);
   };
 }

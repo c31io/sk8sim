@@ -1,5 +1,6 @@
 import * as T from 'three/webgpu';
-import { attribute, positionLocal } from 'three/tsl';
+import { attribute, cameraProjectionMatrix, modelViewMatrix, modelViewProjection, normalLocal,
+  positionLocal, screenDPR, screenSize, vec4 } from 'three/tsl';
 import { MMDParser } from '@noname0310/mmd-parser';
 import { height } from './anthropometry.js';
 import { studioShading } from './shading.js';
@@ -79,6 +80,29 @@ export function skin({vertices,faces,bones}) {
   return geometry;
 }
 
+// An inverted hull draws ink outside the silhouette, including where a
+// limb overlaps the torso. The PMX edge flag omits eye and mouth detail.
+function outline(mesh,materials) {
+  const normal=modelViewMatrix.mul(vec4(normalLocal,0)).xyz.normalize();
+  const pixel=screenDPR.mul(2).div(screenSize);
+  // Recess the shell slightly so the backs of thin, double-sided panels
+  // don't paint over their own surface. This camera is orthographic.
+  const recess=cameraProjectionMatrix.mul(vec4(0,0,-.004,0)).z;
+  const ink=materials.map((m,i)=>{
+    if (!(m.flag&16) || m.diffuse[3]!==1) return;
+    const color=new T.Color().fromArray(m.edgeColor).convertSRGBToLinear();
+    const material=new T.MeshBasicNodeMaterial({color,side:T.BackSide});
+    material.positionNode=mesh.material[i].positionNode;
+    const offset=normal.xy.mul(pixel).mul(2*m.edgeSize);
+    material.vertexNode=modelViewProjection.add(vec4(offset,recess,0));
+    return material;
+  });
+  const hull=new T.SkinnedMesh(mesh.geometry,ink);
+  hull.bind(mesh.skeleton,mesh.bindMatrix);
+  hull.frustumCulled=false;
+  mesh.add(hull);
+}
+
 export async function loadSkin(safetyPants,key) {
   const response=await fetch(root+'祀.pmx');
   if (response.status===404 || response.headers.get('content-type')?.includes('text/html')) {
@@ -90,6 +114,7 @@ export async function loadSkin(safetyPants,key) {
   const rig=bindSkeleton(pmx,mesh);
   mesh.material=await materials(pmx,rig,safetyPants,key);
   mesh.castShadow=true;
+  outline(mesh,pmx.materials);
   return rig;
 }
 
