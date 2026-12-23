@@ -13,7 +13,8 @@ const point=()=>new Vector3();
 
 function panel(bones,[name,count,stride],samples) {
   const hair=name.endsWith('hairE');
-  const prefix=hair ? `${name}_jnt` : `${name}_01_jnt_`;
+  const tail=name==='tail';
+  const prefix=hair || tail ? `${name}_jnt` : `${name}_01_jnt_`;
   const joints=Array.from({length:count},(_,i)=>bones.get(prefix+(i+1)));
   const links=[];
   for (let i=0;i<count-1;i+=stride) {
@@ -21,7 +22,8 @@ function panel(bones,[name,count,stride],samples) {
     for (let j=i+1;j<=Math.min(i+stride,count-1);j++) rest.add(joints[j].position);
     const length=rest.length();
     links.push({bone:joints[i],length,p:point(),prev:point(),
-      hang:new Quaternion().setFromUnitVectors(rest.normalize(),down),
+      axis:tail ? rest.normalize() : null,
+      hang:tail ? null : new Quaternion().setFromUnitVectors(rest.normalize(),down),
       rotations:new Float32Array(4*samples)});
   }
   return {links,root:joints[0],anchor:point(),wide:name.includes('sleeve'),hair};
@@ -33,6 +35,13 @@ function panel(bones,[name,count,stride],samples) {
 export function clothMotion(bones,model,poseBody) {
   const last=Math.ceil(model.finish/step);
   const panels=strips.map(spec=>panel(bones,spec,last+1));
+  // Alternate tail joints carry the skin weights. Preserve the curved
+  // bind offsets and let the last weighted joint carry its ornament.
+  const tail=panel(bones,['tail',17,2],last+1);
+  const chains=[...panels,tail];
+  const lift=new Quaternion().setFromAxisAngle(new Vector3(1,0,0),.52);
+  const tailFrame=new Quaternion(), target=new Quaternion();
+  const rest=point(), direction=point(), previousRoot=point(), carry=point();
   const drift=new Vector3().fromArray(model.velocity);
   const wind=new Vector3().fromArray(model.wind).sub(drift).multiplyScalar(dt);
   const offset=point(), move=point(), flow=point(), delta=point(), span=point();
@@ -52,6 +61,44 @@ export function clothMotion(bones,model,poseBody) {
     delta.addScaledVector(span,-Math.max(0,Math.min(1,delta.dot(span)/span.lengthSq())));
     const r2=delta.lengthSq();
     if (r2<radius*radius && r2>0) p.addScaledVector(delta,radius/Math.sqrt(r2)-1);
+  }
+  // Weightless, one-way inertial follow. A moving root leaves the free
+  // endpoints behind. Restore the original bend, progressively softer
+  // toward the tip, with no downward force or time-driven wag.
+  function advanceTail(sample) {
+    let a=tail.anchor;
+    if (sample===-100) previousRoot.copy(a);
+    carry.subVectors(a,previousRoot);
+    previousRoot.copy(a);
+    parent.copy(tailFrame);
+    for (let i=0;i<tail.links.length;i++) {
+      const {p,prev,axis,length,rotations}=tail.links[i];
+      const u=i/(tail.links.length-1);
+      const frequency=42-20*u;
+      target.copy(tailFrame).slerp(parent,.45);
+      rest.copy(axis).applyQuaternion(target);
+      if (sample===-100) {
+        p.copy(a).addScaledVector(rest,length);
+        prev.copy(p);
+      }
+      // Dampen bending, not the entire skater's velocity. Each pin
+      // carries the next link with it during sustained rise or descent.
+      move.subVectors(p,prev).lerp(carry,1.5*frequency*dt);
+      prev.copy(p);
+      flow.subVectors(wind,move);
+      p.add(move).addScaledVector(flow,.12*model.density*flow.length());
+      p.lerp(delta.copy(a).addScaledVector(rest,length),(frequency*dt)**2);
+      // Spread sharp changes over the chain instead of kinking one
+      // joint. Apply a swing, not a new twist about the link axis.
+      direction.subVectors(p,a).normalize();
+      turn.setFromUnitVectors(rest,direction).multiply(target);
+      parent.rotateTowards(turn,.24);
+      direction.copy(axis).applyQuaternion(parent);
+      p.copy(a).addScaledVector(direction,length);
+      carry.subVectors(p,prev);
+      if (sample>=0) parent.toArray(rotations,4*sample);
+      a=p;
+    }
   }
   function advance({links,anchor,wide,hair},sample) {
     // Damped Verlet. Effective projected area per kg is lower for the
@@ -119,6 +166,11 @@ export function clothMotion(bones,model,poseBody) {
       }
       delta.subVectors(legs[0].hip,legs[1].hip);
       orientation.setFromAxisAngle(up,Math.atan2(-delta.z,delta.x));
+      tail.root.getWorldPosition(tail.anchor).add(offset);
+      tail.root.parent.getWorldQuaternion(turn);
+      target.copy(orientation).slerp(turn,.25).multiply(lift);
+      if (sample<0) tailFrame.copy(target);
+      else tailFrame.slerp(target,1-Math.exp(-dt/.04));
       for (const {root,anchor,links} of panels) {
         root.getWorldPosition(anchor).add(offset);
         if (sample<0) {
@@ -132,10 +184,11 @@ export function clothMotion(bones,model,poseBody) {
       }
     }
     for (const strip of panels) advance(strip,sample);
+    advanceTail(sample);
   }
   return time=>{
     const s=Math.min(time/step,last), i=Math.floor(s), j=Math.min(i+1,last);
-    for (const {root,links} of panels) {
+    for (const {root,links} of chains) {
       root.parent.getWorldQuaternion(parent);
       for (const {bone,rotations} of links) {
         orientation.fromArray(rotations,4*i).slerp(turn.fromArray(rotations,4*j),s-i);

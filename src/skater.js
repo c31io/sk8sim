@@ -5,7 +5,7 @@ import { clothMotion } from './cloth.js';
 import { dressMotion } from './dress.js';
 import { loadSkin } from './pmx.js';
 
-const up=new Vector3(0,1,0), across=new Vector3(1,0,0);
+const up=new Vector3(0,1,0);
 const sides=['左','右'];
 
 export async function createSkater() {
@@ -15,10 +15,10 @@ export async function createSkater() {
 export function animateSkater({mesh,bind,bones}) {
   const center=bones.get('センター'), origin=center.position.clone();
   const chest=bones.get('上半身'), hips=bones.get('下半身');
-  const neck=bones.get('首'), head=bones.get('頭'), tail=bones.get('tail_jnt1');
+  const neck=bones.get('首'), head=bones.get('頭');
   const hipCenter=bind.get('左足D').clone().lerp(bind.get('右足D'),.5);
   const delta=new Vector3();
-  const inverse=new Quaternion(), turn=new Quaternion(), lower=new Quaternion();
+  const inverse=new Quaternion(), lower=new Quaternion();
   const legs=sides.map(side=>{
     const thigh=bones.get(side+'足'), shin=bones.get(side+'ひざ'), foot=bones.get(side+'足首');
     // The model's boot has a different ankle height and heel from the
@@ -58,10 +58,6 @@ export function animateSkater({mesh,bind,bones}) {
     inverse.copy(chest.quaternion).invert();
     neck.quaternion.copy(inverse).multiply(pose.neck);
     head.quaternion.copy(neck.quaternion);
-    delta.copy(across).applyQuaternion(pose.pelvis);
-    const yaw=Math.atan2(-delta.z,delta.x);
-    tail.quaternion.copy(inverse).multiply(turn.setFromAxisAngle(up,yaw))
-      .multiply(turn.setFromAxisAngle(across,Math.max(.35,1-pose.root.y)));
 
     for (let i=0;i<2;i++) {
       const {arm,elbow,humerus,forearm}=arms[i];

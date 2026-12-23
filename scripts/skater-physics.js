@@ -16,6 +16,8 @@ export async function checkSkater(attempt) {
   // the centroid reported by the pose solver.
   const position=name=>rig.bones.get(name).getWorldPosition(new Vector3());
   const rotation=new Quaternion(), chest=new Quaternion(), relativeTurn=new Quaternion();
+  const tailBase=new Quaternion(), tailMid=new Quaternion(), bend=new Quaternion();
+  const tip=rig.bones.get('tail_jnt17');
   let worstCOM=0,worstBoot=0;
   const {position:vertex,drape}=rig.mesh.geometry.attributes;
   const fabric=pmx.vertices.flatMap((v,i)=>v.skinIndices.some((n,j)=>
@@ -34,12 +36,23 @@ export async function checkSkater(attempt) {
   for (let k=0;k<tricks.length;k++) {
     const model=attempt(k,0);
     actor.setup(model);
+    const initialBend=new Quaternion(), startTip=new Vector3();
+    let flex=0;
     // Include both asymmetric tucks and the deepest part of absorption.
     const times=new Set([0,model.release,model.catchTime??model.obstacle.time,model.land,model.landing.rolling,model.finish]);
     for (let t=0;t<model.finish;t+=4) times.add(t);
     for (const t of times) {
       const body=model.moveFeet(soles,model.at(t),t);
       actor.pose(body,soles,t);
+      rig.bones.get('tail_jnt1').getWorldQuaternion(tailBase);
+      rig.bones.get('tail_jnt13').getWorldQuaternion(tailMid);
+      bend.copy(tailBase).invert().multiply(tailMid);
+      if (t===0) {
+        initialBend.copy(bend);
+        tip.getWorldPosition(startTip);
+      }
+      if (t>=model.release && t<=model.land) flex=Math.max(flex,initialBend.angleTo(bend));
+      assert.ok(tip.getWorldPosition(p).y>.27,`${tricks[k]}: tail ornament too close to ground at ${t} ms`);
       rig.bones.get('頭').getWorldQuaternion(rotation);
       rig.bones.get('上半身').getWorldQuaternion(chest);
       const gaze=p.set(0,0,1).applyQuaternion(rotation);
@@ -93,6 +106,9 @@ export async function checkSkater(attempt) {
       }
       worstCOM=Math.max(worstCOM,mass.distanceTo(body.center));
     }
+    assert.ok(flex>.12,`${tricks[k]}: tail must flex independently of the torso`);
+    actor.pose(model.moveFeet(soles,model.at(0),0),soles,0);
+    assert.ok(tip.getWorldPosition(p).distanceTo(startTip)<1e-6,'reverse seek restores the tail');
   }
   assert.ok(minimum>=0,`dress penetrates the thigh by ${-minimum} m`);
   console.log(`Minimum sampled native dress clearance: ${(minimum*1000).toFixed(2)} mm.`);
