@@ -50,24 +50,39 @@ function fabric(mesh) {
 function hipSurface(mesh,hipCenter,legs) {
   const {position,shorts,drape}=mesh.geometry.attributes;
   const samples=[];
-  const rest=point(), skinned=point(), target=point(), other=point();
+  const rest=point(), skinned=point(), target=point(), other=point(), innerPoint=point();
   const rotation=new Quaternion();
   const halfWidth=legs[0].hip.position.x;
   for (let i=0;i<position.count;i++) {
     if (!shorts.getX(i)) continue;
     rest.fromBufferAttribute(position,i).sub(hipCenter);
     const {x,y,z}=rest;
-    const mask=MathUtils.smoothstep(-z,.008,.064)*MathUtils.smoothstep(y,-.15,-.065)
-      *(1-MathUtils.smoothstep(y,.03,.085))*(1-MathUtils.smoothstep(Math.abs(x),.115,.155));
+    // The inner seam has nearly rigid thigh weights within millimetres
+    // of a shared pelvis vertex. Distribute the turn over both layers
+    // (skin and fitted fabric) before separating into the two legs.
+    const rear=MathUtils.smoothstep(-z,.008,.064);
+    const inner=1-MathUtils.smoothstep(Math.abs(x),.05,.10);
+    const mask=Math.max(rear,inner)*MathUtils.smoothstep(y,-.16,-.085)
+      *(1-MathUtils.smoothstep(y,.005,.075))*(1-MathUtils.smoothstep(Math.abs(x),.115,.155));
     if (!mask) continue;
-    samples.push({i,rest:rest.clone(),mask,left:MathUtils.smoothstep(x,-.035,.035),
+    const width=halfWidth*MathUtils.smoothstep(y,-.16,-.075);
+    samples.push({i,rest:rest.clone(),mask,rear,left:MathUtils.smoothstep(x,-width,width),
       bend:MathUtils.smoothstep(-y,-.074,.13)});
   }
 
   function wrap(out,leg,sample,x) {
-    out.copy(sample.rest);
+    const {bend,rear,rest}=sample;
+    // Allow compression on the inside of the bend, not on its outer arc.
+    if (rear<1) {
+      innerPoint.copy(rest);
+      innerPoint.x-=x;
+      innerPoint.applyQuaternion(leg.hip.quaternion);
+      innerPoint.x+=x;
+      innerPoint.lerp(rest,1-bend);
+      if (!rear) return out.copy(innerPoint);
+    }
+    out.copy(rest);
     out.x-=x;
-    const {bend}=sample;
     out.applyQuaternion(rotation.identity().slerp(leg.hip.quaternion,bend));
     // In a tuck the lower panel spans the bend under tension instead
     // of following a circular arc. Keep both ends and hip width fixed.
@@ -75,6 +90,7 @@ function hipSurface(mesh,hipCenter,legs) {
     out.y*=span;
     out.z*=span;
     out.x+=x;
+    if (rear<1) out.lerp(innerPoint,1-rear);
   }
 
   return (seat,pelvis,rise,back)=>{
@@ -92,8 +108,9 @@ function hipSurface(mesh,hipCenter,legs) {
         if (left) target.lerp(other,1-left);
         else target.copy(other);
       }
-      target.applyQuaternion(pelvis).add(seat).sub(skinned).multiplyScalar(mask*flex*.82);
+      target.applyQuaternion(pelvis).add(seat).sub(skinned).multiplyScalar(mask*flex);
       drape.setXYZ(i,target.x,target.y,target.z);
+      if (!sample.rear) continue;
       const depth=target.add(skinned).sub(seat).dot(back);
       const leg=legs[left>.5 ? 0 : 1];
       leg.depth=Math.max(leg.depth,depth);

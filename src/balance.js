@@ -48,6 +48,10 @@ export function balancePose(bind,legs) {
   const armPose=sockets.map(()=>({upper:new Vector3(),fore:new Vector3(),moment:new Vector3()}));
   const result={root,chest,pelvis,neck:new Quaternion(),arms:armPose};
   const tuck=angle(-18,32,1);
+  // In pelvis space a flexed thigh points from -Y toward +Z. The
+  // half-plane remains continuous even if the knee passes behind +Y.
+  const flexLimit=new Vector3(0,Math.sin(125*rad),Math.cos(125*rad));
+  const flexNormal=new Vector3(), correction=new Vector3();
   // Prefer a forward hinge over twisting or tipping the shoulders
   // away from the travel line to make up a reach error.
   const swivel=angle(-28,28,.08), open=angle(-26,26,.7);
@@ -395,18 +399,26 @@ export function balancePose(bind,legs) {
             for (let k=0;k<n;k++) seed[k]+=path[start+k]/(2*radius+1);
           }
         }
-        const pose=poseAt(t,body,feet,pass ? seed : null,next.subarray(i*n,(i+1)*n),frame.y);
+        const knot=next.subarray(i*n,(i+1)*n);
+        const pose=poseAt(t,body,feet,pass ? seed : null,knot,frame.y);
         if (pass===passes-1) continue;
-        // A leg raised out to the side needs the pelvis to turn with
-        // it. Descend on abduction beyond 45° about the two hip-line
-        // axes; the next projection closes both feet around the COM.
+        // Reducing abduction alone can drop the raised hip so far that
+        // the femur folds back past the spine. Turn the pelvis out of
+        // both violations together, then reproject the contacts and COM.
+        flexNormal.copy(flexLimit).applyQuaternion(pelvis);
+        correction.set(0,0,0);
         for (const l of links) {
           const abduction=Math.asin(clamp(l.offset.dot(l.thigh)/(half*l.rig.upper),-1,1));
-          if (abduction<=45*rad) continue;
-          delta.crossVectors(l.offset,l.thigh).normalize().multiplyScalar(abduction-45*rad);
-          next[i*n+open.index]-=delta.y;
-          next[i*n+hike.index]-=delta.dot(hike.axis);
+          if (abduction>45*rad) correction.addScaledVector(
+            delta.crossVectors(l.thigh,l.offset).normalize(),abduction-45*rad);
+          // As with arm clearance, establish the bend plane first.
+          const excess=l.thigh.dot(flexNormal)/l.rig.upper;
+          if (pass && excess>0) correction.addScaledVector(
+            delta.crossVectors(l.thigh,flexNormal).normalize(),Math.asin(Math.min(1,excess)));
         }
+        knot[open.index]+=correction.y;
+        knot[hike.index]+=correction.dot(hike.axis);
+        knot[tuck.index]+=correction.dot(tuck.axis);
         if (pass && !refining && t===i*dt) effort(pose,frame,i,next,(i-1)*n);
       }
       const previous=path; path=next; next=previous;

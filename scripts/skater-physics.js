@@ -36,6 +36,18 @@ export async function checkSkater(attempt) {
       && rig.mesh.geometry.attributes.shorts.getX(i) ? [i] : [];
   });
   assert.ok(rearPanel.some(i=>vertex.getX(i)>0) && rearPanel.some(i=>vertex.getX(i)<0));
+  const innerSeam=pmx.vertices.flatMap((_,i)=>{
+    const y=vertex.getY(i)-pivot.y;
+    return Math.abs(vertex.getX(i))<.04 && y>-.10 && y<-.05
+      && rig.mesh.geometry.attributes.shorts.getX(i) ? [i] : [];
+  });
+  const seam=new Map(innerSeam.map(i=>[i,new Vector3().fromBufferAttribute(vertex,i)]));
+  const seamEdges=[];
+  for (const {indices} of pmx.faces) for (let j=0;j<3;j++) {
+    const a=seam.get(indices[j]), b=seam.get(indices[(j+1)%3]);
+    if (a && b) seamEdges.push({a,b,length:a.distanceTo(b)});
+  }
+  assert.ok(seamEdges.length,'fitted inner thigh edges');
   const panels=pmx.faces.filter(f=>f.indices.every(i=>cloth.has(i))).map(f=>f.indices.map(i=>cloth.get(i)));
   const sleeves=new Map();
   for (const [i,v] of pmx.vertices.entries()) {
@@ -100,6 +112,7 @@ export async function checkSkater(attempt) {
     const {rolling,rise}=model.landing;
     const times=new Set([0,model.release,model.obstacle.time,model.land,rolling,rolling+rise/2,rolling+rise,model.finish]);
     if (model.catchTime!==null) times.add(model.catchTime);
+    if (k===2) times.add(410);
     // The final contact projection can introduce a spike *between*
     // trajectory knots. Check the displayed bones through the whole pull.
     const rates=[];
@@ -193,6 +206,18 @@ export async function checkSkater(attempt) {
       const hips=position('左足D').lerp(position('右足D'),.5);
       rig.bones.get('下半身').getWorldQuaternion(rotation);
       back.set(0,0,-1).applyQuaternion(rotation);
+      if (k===2 && t>=370 && t<=490) {
+        const side=model.lead ? '右' : '左';
+        axis.subVectors(position(side+'ひざD'),position(side+'足D')).applyQuaternion(relativeTurn.copy(rotation).invert());
+        const flexion=Math.atan2(axis.z,-axis.y);
+        assert.ok(flexion>0 && flexion<140*Math.PI/180,`Kickflip: lead hip folded past its range at ${t} ms`);
+        for (const [i,v] of seam) {
+          rig.mesh.applyBoneTransform(i,v.fromBufferAttribute(vertex,i));
+          v.add(offset.fromBufferAttribute(drape,i));
+        }
+        for (const {a,b,length} of seamEdges) assert.ok(a.distanceTo(b)<3*length+.004,
+          `Kickflip: inner thigh edge stretched from ${length} to ${a.distanceTo(b)} m at ${t} ms`);
+      }
       if (t===rolling || t===0 || t===model.finish) {
         for (const i of rearPanel) {
           rig.mesh.applyBoneTransform(i,p.fromBufferAttribute(vertex,i));
