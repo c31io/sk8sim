@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { loadModel, preset, tricks, stances, modes, supportMargin } from '../src/model.js';
 import { dynamics } from '../src/dynamics.js';
+import { inputs } from '../src/loads.js';
 import { channels, inverseDynamics } from '../src/actuation.js';
 import { axleX, boltOffset, halfWidth, innerBolt, mount, outerBolt, profile, railWidth } from '../src/geometry.js';
 import { Quaternion, Vector3 } from 'three/webgpu';
@@ -786,7 +787,8 @@ const margins=tricks.map(()=>Infinity);
 function checkObstacle(m,id) {
     const {trick,mode,settings:p,obstacle:o}=m;
     near(o.height,trick<=1 ? .8128 : .6096);
-    assert.ok(o.clearance>0 && o.time>m.release && o.time<m.land,`${id}: missed obstacle ${o.clearance}`);
+    assert.ok(o.clearance>=.010 && o.clearance<=.030 && o.time>m.release && o.time<m.land,
+      `${id}: expected a controlled pass with 10–30 mm to spare, got ${o.clearance*1000} mm`);
     margins[trick]=Math.min(margins[trick],o.clearance);
     assert.ok(m.landing && m.trucks.clearance>.001 && m.finish===m.land+900,`${id}: failed roll-away`);
     if (trick===2 || trick===3) near(m.roll*deg,(trick===2?-360:360)*p.hand,8);
@@ -851,8 +853,13 @@ function checkObstacle(m,id) {
       assert.ok(o.rod && m.height<.1);
       const launch=checkBody(m,m.release+120);
       const early=launch.legL.clone(), upper=launch.upperL.clone();
-      const b=checkBody(m,o.time);
-      assert.ok(joints.every(j=>j.position.y>o.height),'both shoes tuck over the rod');
+      // The closest pass can be the leading toe while the trailing shoe
+      // is still rising. Both feet must be up as they straddle the bar.
+      const mid=Math.round((m.release+m.land)/2);
+      const b=checkBody(m,mid);
+      const x=m.at(mid).x;
+      assert.ok(joints.every(j=>j.position.y>o.height) &&
+        (x+joints[0].position.x-o.x)*(x+joints[1].position.x-o.x)<0,'both shoes tuck over the rod');
       const exchange=b.legL.clone().sub(early);
       assert.ok(exchange.length()>.1,'legs carry changing momentum in free flight');
       near(b.upperL.clone().sub(upper).add(exchange).length(),0);
@@ -914,13 +921,16 @@ for (const [trick,name] of tricks.entries()) for (const [stance,rider] of stance
     const strike=m.pulses.find(p=>p.strike && m.feet[p.foot].side===other);
     near(pop[`${side}ForceZ`],0);
     const drive=m.at(m.driveTime), start=m.at(m.snap-1);
+    // The frame at the end of the overlap samples 0.25 ms into unloading.
+    // Bound the crossfade by the actual crest, not that smaller sample.
+    const snapPeak=inputs(trick,mode,hand).snapForce;
     assert.ok(drive.left>500 && drive.right>500 && start[side]>400,`${id}: shared drive until transfer`);
     for (let t=m.snap;t<m.snap+m.overlap;t++) {
       const f=m.at(t), prev=m.at(t-1);
       assert.ok(f[side]>=prev[side] && f[other]>0 && f[other]<prev[other],`${id}: handoff at ${t}`);
       // Shorter kick leverage can make the snap higher than the drive.
       // The combined load must stay inside their crossfade envelope.
-      assert.ok(f.left+f.right<=Math.max(start.left+start.right,pop[side])+.1,`${id}: double-counted jump and snap`);
+      assert.ok(f.left+f.right<=Math.max(start.left+start.right,snapPeak)+.1,`${id}: double-counted jump and snap`);
     }
     near(guide[`${other}ForceZ`]/guide[other],strike.force[2]/-strike.force[1]);
   }
@@ -941,7 +951,8 @@ for (const [trick,name] of tricks.entries()) for (const [stance,rider] of stance
     assert.ok(Math.abs(foot.z)<halfWidth(foot.x) && Math.abs(Math.abs(foot.x)-mount)<=outerBolt-mount,`${id}: not over bolts`);
     assert.ok(m.at(foot.time)[foot.side]>exit[foot.side],`${id}: no impact load`);
   }
-  let impulse=0,impact=0;
+  let impulse=0,impact=0,peakPush=0,peakTorque=0;
+  const joint={};
   const sample={};
   for (let t=0;t<=m.finish;t++) {
     m.at(t,sample);
@@ -962,7 +973,14 @@ for (const [trick,name] of tricks.entries()) for (const [stance,rider] of stance
         assert.ok(Math.abs(sample[`${side}ForceX`])<=.8*sample[side]+1e-6,`${id}: takeoff traction at ${t} ms`);
       }
     }
-    if (t<m.snap+m.popWidth) impulse+=(sample.left+sample.right-65*9.81)*.001;
+    for (let i=0;i<2;i++) {
+      m.joints.read(t,i,joint);
+      peakTorque=Math.max(peakTorque,joint.ankleTorque);
+    }
+    if (t<m.snap+m.popWidth) {
+      peakPush=Math.max(peakPush,sample.left+sample.right);
+      impulse+=(sample.left+sample.right-65*9.81)*.001;
+    }
     else if (trick>=4 && t<m.strike+24) impulse+=(sample.left+sample.right)*.001;
     if (t>m.land && t<=landing.rolling) {
       assert.ok(sample.left+sample.right<halfSinePeak,`${id}: reduce peak load for the same stopping time and impulse`);
@@ -980,7 +998,10 @@ for (const [trick,name] of tricks.entries()) for (const [stance,rider] of stance
       impulse+=.001*p.force[1]*Math.sin(Math.PI*(t+.25-m.strike)/p.width);
     }
   }
-  near(impulse-.00025*65*9.81,65*[2.70,2.96,2.90,2.80,2.80,2.80][trick],.01);
+  near(impulse-.00025*65*9.81,m.jumpImpulse,.01);
+  // Performance budgets for these obstacles, not physiological limits.
+  assert.ok(peakPush<=2.65*65*9.81 && peakTorque<=115,
+    `${id}: excessive effort (${peakPush} N takeoff, ${peakTorque} N·m ankle)`);
   assert.ok(f.riderVy<0 && f.riderY>m.at(0).riderY,`${id}: rider should be descending into contact`);
   near(impact,-65*f.riderVy,.05);
   near(exit.riderVy,0,.01);
@@ -1037,9 +1058,13 @@ for (const trick of [4,5]) {
   const off=preset(trick,0);
   off.spinScale=0;
   const straight=simulate(trick,0,off);
-  // Without the scoop this attempt pitches past vertical, where Euler
-  // yaw jumps by pi. Test the actual yaw momentum and the early turn.
-  assert.ok(Math.abs(straight.at(straight.strike+200).yaw)<.25 && Math.abs(straight.at(straight.land-1).ly)<.01 &&
+  // The missed turn pitches past vertical. Euler yaw can jump by pi,
+  // and air can change angular momentum even without a scoop.
+  const release=Math.ceil(straight.release);
+  let airYaw=0;
+  const frame={};
+  for (let t=release;t<straight.land;t++) airYaw+=straight.at(t,frame).torqueY*.001;
+  assert.ok(Math.abs(straight.at(straight.strike+200).yaw)<.25 && Math.abs(straight.at(straight.land-1).ly-airYaw)<.01 &&
     straight.catchTime===null,'no automatic shove or catch');
   off.spinScale=1;
   off.guideScale=0;
@@ -1125,7 +1150,7 @@ near(rebalanced.left+rebalanced.right,settled.left+settled.right);
 goofy.landing[1].x=.195;
 const shorter=simulate(4,0,goofy);
 near(shorter.returns[0].point[0],shorter.landing.feet[1].x);
-goofy.landing[1].z=.005;
+goofy.landing[1].z=.010;
 goofy.landing[1].angle=22;
 const edited=simulate(4,0,goofy);
 assert.deepEqual(edited.at(edited.catchTime-1),beforeCatch,'catch placement must not steer the approach');
@@ -1133,7 +1158,7 @@ const caught=edited.at(edited.catchTime+25);
 assert.ok(Math.hypot(caught.lx-afterCatch.lx,caught.lz-afterCatch.lz)>.02,'moving the catching shoe must change airborne momentum');
 near(edited.returns[0].point[0]-normal.returns[0].point[0],.01);
 near(edited.returns[0].point[0],edited.returns[0].grip.x);
-near(edited.returns[0].point[2]-normal.returns[0].point[2],.005);
+near(edited.returns[0].point[2]-normal.returns[0].point[2],goofy.landing[1].z);
 assert.ok(Math.abs(edited.roll)>20/deg && !edited.landing,
   'offsetting the loaded shoe can tip the board too far for a ride-out');
 const reach=preset(1,0);

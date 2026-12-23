@@ -189,7 +189,7 @@ export function footMotion(model) {
       const x=mix(push.point[0],check.point[0],u), z=mix(push.point[2],check.point[2],u);
       // Let the ankle unwind as the grip turns beneath the toe pad.
       planted(out,frame,x,z,initial-.75*frame.yaw,true);
-      out.quaternion.multiply(rotation.setFromAxisAngle(lateral,.46));
+      out.quaternion.multiply(rotation.setFromAxisAngle(lateral,.55));
       if (u<1) out.quaternion.slerp(rotation.multiplyQuaternions(board,first.quaternion),1-u);
       anchor.set(0,0,mix(startToe,.269*shoe,u));
       out.position.sub(shift.copy(anchor).applyQuaternion(out.quaternion));
@@ -382,13 +382,14 @@ export function footMotion(model) {
           : mix(peak,to.position.y,fall*fall);
         out.quaternion.slerpQuaternions(from.quaternion,airborne,smooth(u/.45)).slerp(to.quaternion,drift);
 
-        // Match the moving grip horizontally before taking pressure.
-        const follow=smooth((u-.42)/.42);
+        // Begin reaching along the deck while the ankle unwinds. Keep
+        // the lateral sweep clear of the turning truck until near the crest.
+        const follow=smooth((u-.10)/.74);
         if (follow) {
           board.set(frame.qx,frame.qy,frame.qz,frame.qw);
           shift.copy(grip.position).applyQuaternion(board);
           out.position.x=mix(out.position.x,shift.x,follow);
-          out.position.z=mix(out.position.z,shift.z,follow);
+          out.position.z=mix(out.position.z,shift.z,smooth((u-.42)/.42));
           out.quaternion.slerp(rotation.multiplyQuaternions(board,grip.quaternion),follow*follow);
         }
       };

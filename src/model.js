@@ -18,7 +18,9 @@ const weight = 65*9.81;
 // rear ball sits heel-side and the guide toes hang over the opposite rail.
 const ballOffset=[.035,.035,-.005,.070,.033,.033];
 const rearOffset=[0,0,0,-.040,-.025,.025];
-const obstacleSpeed=[2.70,2.96,2.90,2.80,2.80,2.80];
+// Fitted net drive impulse per kg, not launch velocity. Lower the drive
+// and peak snap together, leaving room for the catch and wheel clearance.
+const obstacleSpeed=[2.57,2.83,2.76,2.69,2.33,2.33];
 
 // Ball-of-foot locations in deck coordinates. Angles are measured
 // from across the deck toward the end closest to the shoe. Not universal fits.
@@ -29,7 +31,8 @@ export function preset(trick, mode, stance = 0, shoe = .27) {
   const guideX=trick===0 ? mount : innerBolt-.030-shoe*leadingEdge(guideAngle);
   const feet = [hand,-hand].map((sign,i) => {
     const pop = trick !== 0 && sign === end;
-    const x = pop ? (sign > 0 ? .365 : .34) : guideX;
+    const popX=(sign > 0 ? .365 : .34)+(trick===1 ? .015 : 0);
+    const x = pop ? popX : guideX;
     const z = pop ? rearOffset[trick] : ballOffset[trick];
     const angle = pop ? 5 : guideAngle;
     return {side:i ? 'right' : 'left', pop, x:sign*x,z:hand*z,angle};
@@ -109,10 +112,13 @@ function experiment(trick,mode,settings) {
       const rear=feet[pop];
       // Start on the same pressure line used during the shared drive;
       // the staggered ball marker rolls onto this point as the tail drops.
-      airbornePush(pulses,pop,0,width,rear.x,pulses[pop].point[2],commands.rear*spinScale,0,commands.scoop*spinScale);
+      // Push slightly toward the guide end as the tail rises. This keeps
+      // the turning couple within the grip available on the tilted kick.
+      const down=commands.rear*spinScale;
+      airbornePush(pulses,pop,0,width,rear.x,pulses[pop].point[2],down,.18*down,commands.scoop*spinScale);
     }
     // Aim at the pocket, independent of how far back the slide starts.
-    const x = -end*(trick===2 || trick===3 ? .295 : commands.scoop ? .34 : .30);
+    const x = -end*(trick===2 || trick===3 ? .335 : commands.scoop ? .34 : .30);
     const drag=commands.scoop ? 0 : -end*(trick===1 ? .066 : .036);
     const limit = Math.min(.098,halfWidth(x+drag/2));
     // Removing a scoop also removes the guide's offset turning lever.
@@ -137,7 +143,7 @@ function experiment(trick,mode,settings) {
         const {x,z}=stancePoint(settings.landing[i],i,-hand);
         const front=i!==pop;
         const across=front ? commands.frontPressure : commands.backPressure;
-        airbornePush(returns,i,null,40,x,z+across,(front ? commands.front : commands.back)*catchScale,
+        airbornePush(returns,i,null,37,x,z+across,(front ? commands.front : commands.back)*catchScale,
           (front ? commands.frontX : commands.backX)*catchScale,(front ? commands.frontZ : commands.backZ)*catchScale);
         returns.at(-1).brakeRadius=.175*settings.shoe;
       }
@@ -202,13 +208,18 @@ function analyze(run,config) {
         land=i;
         break;
       }
-    } else if (f.gap<=.00001) { land=i;break; }
-    else if (level===null && f.pitch*end>=0) level=i;
+    } else if (f.gap<=.00001 || f.noseLoad>0 || f.tailLoad>0) {
+      // A wheel can rebound within one saved frame. The load records
+      // the first contact even if the final half-step has a positive gap.
+      land=i;
+      break;
+    } else if (level===null && f.pitch*end>=0) level=i;
   }
+  const inFlight=airborne && !land;
   if (!land) land=duration;
   const wheels=f.contact<4 && f.gap<.003 && (airborne || !end);
   return {snap,release,land,level,roll,yaw,pitch:f.pitch,wheels,height,airPeak,airborne,strike:strike<=land ? strike : -1,at,trucks,
-    inFlight:airborne && f.gap>.00001};
+    inFlight};
 }
 
 // Coarse horizontal reach and deck-tilt gates precede the leg solve.
