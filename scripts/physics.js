@@ -764,13 +764,17 @@ function checkRearEdge(m,id) {
   const f={};
   function sample(t) {
     m.at(t,f);
-    m.moveFeet(feet,f,t);
+    const leg=m.moveFeet(feet,f,t).legs[i];
     rotation.set(f.qx,f.qy,f.qz,f.qw).invert();
     across.set(sign,0,0).applyQuaternion(feet[i].quaternion).applyQuaternion(rotation);
+    return leg;
   }
   for (let t=Math.ceil(m.catchTime);t<m.catchTime+m.returns[0].width;t++) {
-    sample(t);
-    pressure.set(f[side+'PointX'],f.y+f[side+'PointY'],f[side+'PointZ']).sub(feet[i].position)
+    const {ankle}=sample(t), ball=feet[i].position;
+    const roll=ankle.x-ball.x;
+    assert.ok(m.end*roll>0 && f[side+'ForceX']*roll>0,
+      `${id}: rear ankle should roll from the ball toward the pull at ${t} ms`);
+    pressure.set(f[side+'PointX'],f.y+f[side+'PointY'],f[side+'PointZ']).sub(ball)
       .applyQuaternion(rotation.copy(feet[i].quaternion).invert());
     assert.ok(f[side]>0 && across.y<-.25 && pressure.distanceTo(local)<.006,
       `${id}: keep the loaded pull on the outside edge at ${t} ms`);

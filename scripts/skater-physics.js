@@ -99,6 +99,12 @@ export async function checkSkater(attempt) {
           assert.ok(axis.subVectors(hip,knee).angleTo(relative.subVectors(knee,ankle))<123*Math.PI/180,
             `${tricks[k]}: loaded squat too deep at ${t}`);
         }
+        if (k===1 && i!==model.lead && t>=model.catchTime && t<model.catchTime+model.returns[0].width) {
+          rig.bones.get(side+'足首D').getWorldQuaternion(rotation);
+          const normal=axis.set(0,1,0).applyQuaternion(rotation);
+          assert.ok(normal.x*model.end>0 && (ankle.x-soles[i].position.x)*model.end>0,
+            `back boot should bank toward the popping end at ${t} ms`);
+        }
         if (k===1 && i===model.lead && t>=model.catchTime && t<=model.catchTime+24) {
           rig.bones.get(side+'足首D').getWorldQuaternion(rotation);
           const normal=axis.set(0,1,0).applyQuaternion(rotation);

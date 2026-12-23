@@ -260,6 +260,10 @@ export function footMotion(model) {
       const unbank=(path.start-off)*.57;
       const pull=foot.pop ? model.returns[0] : null;
       const flatten=pull ? Math.min(120,path.plant-path.start-pull.width) : 0;
+      // Share the pull direction between downward support and tailward
+      // roll. Use the stroke vector, not its vanishing endpoint load.
+      const lean=pull ? .5*Math.atan2(end*pull.force[0],-pull.force[1]) : 0;
+      const outward=sign*Math.cos(bearing.a), towardToe=Math.sin(bearing.a);
       return (out,frame,time)=>{
         if (time<=off) return pushOff(out,frame,time);
         if (time>=path.plant) {
@@ -289,7 +293,15 @@ export function footMotion(model) {
         if (foot.pop) {
           const rise=.54*(1-smooth((time-off)/108));
           if (rise) out.quaternion.multiply(rotation.setFromAxisAngle(lateral,rise));
-          if (bankIn) drag(out,bankIn,0,.68);
+          if (bankIn) {
+            // The rear kick climbs as the nose dips. Measure the slope
+            // along the actual forefoot bearing in world space; a fixed
+            // bank relative to the wood can roll the ankle noseward.
+            shift.set(outward,0,towardToe).applyQuaternion(out.quaternion);
+            normal.copy(up).applyQuaternion(out.quaternion);
+            const slope=Math.atan2(shift.y,normal.y);
+            drag(out,bankIn,0,slope+lean);
+          }
         } else {
           // As the nose tips down, let the shoe keep bearing on its
           // edge. Following the kick tangent all the way would force
@@ -298,7 +310,7 @@ export function footMotion(model) {
           const extend=smooth((time-level+45)/(path.start-level+65))*
             (1-smooth((time-path.start-20)/(path.plant-path.start-20)));
           const roll=sign*(.45*extend-1.02*(1-smooth((time-off)/unbank)));
-          if (extend) out.quaternion.multiply(rotation.setFromAxisAngle(lateral,-.50*extend));
+          if (extend) out.quaternion.multiply(rotation.setFromAxisAngle(lateral,-.62*extend));
           if (roll) out.quaternion.multiply(rotation.setFromAxisAngle(longitudinal,roll));
         }
         const recover=foot.pop ? 50 : 12;

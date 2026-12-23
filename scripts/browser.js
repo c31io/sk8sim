@@ -320,6 +320,8 @@ try {
     await click('Side');
     await page.fill('#time','700');
     await stage.screenshot({path:'.playwright/ollie-ankle.png'});
+    await phase('Back drag');
+    await stage.screenshot({path:'.playwright/skater-back-drag.png'});
     await click('Kickflip');
   } else {
     assert.match(status,/npm run skater/);

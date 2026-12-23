@@ -253,8 +253,7 @@ export function legSolver({settings,trick,snap,end,strike,overlap,catchTime,land
       // or translate the integrated rider COM to close a reach error.
       tilt=-end*hand*.59*Math.exp(-(((t-58)/36)**2));
     }
-    // Hike the guide hip as the feet reach away and the rear shoe
-    // rises. A low landing squat alone must not trigger the extension.
+    // A low landing squat alone must not trigger the extension.
     let fold=0;
     if (bone) {
       // Keep the knee tucked out over the rear shoe until the pull back.
@@ -263,8 +262,10 @@ export function legSolver({settings,trick,snap,end,strike,overlap,catchTime,land
       const reach=-end*hand*ahead;
       fold=follow*ease(reach/.08)*ease((.89-rearHeight)/.30);
       const stretch=follow*ease((reach-.045)/.13)*ease((.94-rearHeight)/.39);
-      tilt-=end*hand*.48*stretch;
-      body.pelvis.x+=end*.048*stretch;
+      // Sit toward the raised kick rather than dropping that hip. The
+      // rolled shoe lifts the rear ankle; leave room for the folded knee
+      // so the outside forefoot can stay on the grip throughout the pull.
+      body.pelvis.x+=end*.104*stretch;
       body.pelvis.y+=(.060+.038*ease((.68-body.center.y+f.y)/.10))*stretch;
     }
     if (trick>=4 && catchTime!==null) {
