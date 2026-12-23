@@ -1,11 +1,31 @@
 import * as T from 'three/webgpu';
-import { attribute, positionLocal } from 'three/tsl';
+import { attribute, materialColor, mix, normalView, normalWorld, positionGeometry, positionLocal, positionViewDirection, smoothstep, vec3, vec4 } from 'three/tsl';
 import { MMDParser } from '@noname0310/mmd-parser';
 import { height } from './anthropometry.js';
 
 const root='/.skater/';
 // Sole to crown in the bind pose, excluding hair and head ornaments.
 const unit=height/20.04432;
+
+// Studio reference: https://studio.warfarin.wiki/char?id=chr_0036_jsspsi
+// A broad two-tone key, soft face fill and a narrow, lit rim. Keep the
+// board's physical lighting independent of the operator's shading.
+function shade(name) {
+  const face=name==='面' || name.startsWith('目') || name==='睫眉' || name==='口内';
+  const hair=name==='发';
+  const key=normalWorld.y.mul(.7).add(normalView.dot(vec3(-.36,.24,.48)));
+  const light=smoothstep(-.09,.09,key);
+  const shadow=face ? vec3(.88,.75,.77) : hair ? vec3(.48,.64,.64) : vec3(.48,.51,.62);
+  // Use bind height, not posed height, so the teal ends don't change
+  // color when lifted by a jump.
+  const tint=hair ? mix(vec3(.24,.54,.56),vec3(1),smoothstep(.72,1.45,positionGeometry.y)) : vec3(1);
+  const lit=materialColor.rgb.mul(tint).mul(mix(shadow,vec3(1.08,1.055,1.015),light));
+  const facing=normalView.dot(positionViewDirection).abs();
+  const edge=smoothstep(.035,.21,facing);
+  const rim=smoothstep(.55,.84,facing.oneMinus()).mul(smoothstep(.25,.85,key));
+  const color=lit.mul(mix(face ? .8 : .39,1,edge)).add(vec3(.9,1,.93).mul(rim).mul(hair ? .23 : .085));
+  return vec4(color,materialColor.a);
+}
 
 async function materials({materials,textures},geometry) {
   const loader=new T.TextureLoader().setPath(root);
@@ -31,11 +51,13 @@ async function materials({materials,textures},geometry) {
     const params={name:m.name,map,color:new T.Color(r,g,b),
       side:m.flag&1 ? T.DoubleSide : T.FrontSide,visible:opacity>0,
       opacity,transparent:opacity<1,depthWrite:opacity===1,alphaTest:.05};
-    if (m.name!=='Cloth1' && m.name!=='Cloth1Alpha') return new T.MeshLambertMaterial(params);
+    const material=new T.MeshBasicNodeMaterial(params);
+    if (shaded) material.colorNode=shade(m.name);
     // The correction is in posed mesh space, after PMX skinning.
-    const fabric=new T.MeshLambertNodeMaterial(params);
-    fabric.positionNode=positionLocal.add(attribute('drape','vec3'));
-    return fabric;
+    if (m.name==='Cloth1' || m.name==='Cloth1Alpha') {
+      material.positionNode=positionLocal.add(attribute('drape','vec3'));
+    }
+    return material;
   }));
 }
 
@@ -90,5 +112,36 @@ export function bindSkeleton(pmx,mesh) {
   mesh.bind(new T.Skeleton(joints));
   // A rest-pose bounding sphere does not follow the moving skater.
   mesh.frustumCulled=false;
-  return {mesh,bind,bones:new Map(joints.map(j=>[j.name,j]))};
+  const bones=new Map(joints.map(j=>[j.name,j]));
+  // The hair bodies are centered halfway down their links, including
+  // the final weighted joints with no child. Ignore PMX helper weights.
+  const locks=[], hair=new Map();
+  for (const {name,boneIndex,position} of pmx.rigidBodies) {
+    if (!/^(?:[LMR]_hairE_jnt\d+|(?:[LMR]_hair[A-D]|strand[AB])_\d+_jnt)$/.test(name)) continue;
+    const bone=joints[boneIndex];
+    const end=new T.Vector3().fromArray(position).multiplyScalar(unit).sub(bind.get(name)).multiplyScalar(2);
+    hair.set(bone,{bone,end});
+  }
+  for (const c of pmx.constraints) {
+    const link=hair.get(bones.get(c.name));
+    if (!link) continue;
+    link.min=c.rotationLimitation1;
+    link.max=c.rotationLimitation2;
+  }
+  for (const root of hair.keys()) {
+    if (root.parent!==bones.get('頭')) continue;
+    const long=root.name.includes('hairE');
+    const links=[];
+    // Only alternating joints carry the long hair's skin weights.
+    for (let bone=root;bone;) {
+      links.push(hair.get(bone));
+      bone=bone.children.find(child=>hair.has(child));
+      if (long && bone) bone=bone.children.find(child=>hair.has(child));
+    }
+    for (let i=0;i<links.length-1;i++) {
+      links[i].end.subVectors(bind.get(links[i+1].bone.name),bind.get(links[i].bone.name));
+    }
+    locks.push({root,long,links});
+  }
+  return {mesh,bind,bones,locks};
 }

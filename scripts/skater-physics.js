@@ -38,10 +38,14 @@ export async function checkSkater(attempt) {
     actor.setup(model);
     const initialBend=new Quaternion(), startTip=new Vector3();
     let flex=0;
+    const locks=['L_hairE_jnt17','R_hairE_jnt17','L_hairC_03_jnt','R_hairC_03_jnt','M_hairA_02_jnt'].map(name=>({
+      bone:rig.bones.get(name),initial:new Quaternion(),motion:0,previous:new Vector3()
+    }));
     // Include both asymmetric tucks and the deepest part of absorption.
     const times=new Set([0,model.release,model.catchTime??model.obstacle.time,model.land,model.landing.rolling,model.finish]);
     for (let t=0;t<model.finish;t+=4) times.add(t);
-    for (const t of times) {
+    let lastTime=0;
+    for (const t of [...times].sort((a,b)=>a-b)) {
       const body=model.moveFeet(soles,model.at(t),t);
       actor.pose(body,soles,t);
       rig.bones.get('tail_jnt1').getWorldQuaternion(tailBase);
@@ -54,6 +58,19 @@ export async function checkSkater(attempt) {
       if (t>=model.release && t<=model.land) flex=Math.max(flex,initialBend.angleTo(bend));
       assert.ok(tip.getWorldPosition(p).y>.27,`${tricks[k]}: tail ornament too close to ground at ${t} ms`);
       rig.bones.get('頭').getWorldQuaternion(rotation);
+      const scalp=rig.bones.get('頭').getWorldPosition(offset);
+      relativeTurn.copy(rotation).invert();
+      for (const lock of locks) {
+        lock.bone.getWorldQuaternion(bend).premultiply(relativeTurn);
+        if (t===0) lock.initial.copy(bend);
+        lock.motion=Math.max(lock.motion,bend.angleTo(lock.initial));
+        assert.ok(lock.bone.getWorldPosition(p).y>0,`${tricks[k]}: hair below ground at ${t} ms`);
+        p.sub(scalp);
+        if (t) assert.ok(p.distanceTo(lock.previous)<.013*(t-lastTime),
+          `${tricks[k]}: ${lock.bone.name} snapped at ${t} ms`);
+        lock.previous.copy(p);
+      }
+      lastTime=t;
       rig.bones.get('上半身').getWorldQuaternion(chest);
       const gaze=p.set(0,0,1).applyQuaternion(rotation);
       const eyes=axis.set(1,0,0).applyQuaternion(rotation);
@@ -109,6 +126,14 @@ export async function checkSkater(attempt) {
     assert.ok(flex>.12,`${tricks[k]}: tail must flex independently of the torso`);
     actor.pose(model.moveFeet(soles,model.at(0),0),soles,0);
     assert.ok(tip.getWorldPosition(p).distanceTo(startTip)<1e-6,'reverse seek restores the tail');
+    rig.bones.get('頭').getWorldQuaternion(rotation).invert();
+    for (const {bone,initial,motion} of locks) {
+      assert.ok(motion>.005,`${tricks[k]}: ${bone.name} stuck to the head`);
+      assert.ok(bone.getWorldQuaternion(bend).premultiply(rotation).angleTo(initial)<1e-6,
+        'reverse seek restores the hair');
+    }
+    assert.ok(locks[0].motion>locks[4].motion && locks[1].motion>locks[4].motion,
+      `${tricks[k]}: long hair should swing more freely than the fringe`);
   }
   assert.ok(minimum>=0,`dress penetrates the thigh by ${-minimum} m`);
   console.log(`Minimum sampled native dress clearance: ${(minimum*1000).toFixed(2)} mm.`);

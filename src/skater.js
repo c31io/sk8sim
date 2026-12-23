@@ -12,7 +12,7 @@ export async function createSkater() {
   return animateSkater(await loadSkin());
 }
 
-export function animateSkater({mesh,bind,bones}) {
+export function animateSkater({mesh,bind,bones,locks}) {
   const center=bones.get('センター'), origin=center.position.clone();
   const chest=bones.get('上半身'), hips=bones.get('下半身');
   const neck=bones.get('首'), head=bones.get('頭');
@@ -43,7 +43,7 @@ export function animateSkater({mesh,bind,bones}) {
     if (current===model) return;
     current=model;
     trajectory=balance(model,armMotion(model));
-    fabric=clothMotion(bones,model,poseBody);
+    fabric=clothMotion(bones,locks,model,poseBody);
   }
 
   // The center is the only translated bone. All other transforms use
