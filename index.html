@@ -19,7 +19,7 @@
       <section class="player panel" aria-label="Board simulation">
         <div class="stage">
           <canvas aria-label="3D skateboard. Drag to orbit."></canvas>
-          <svg id="pushes" role="img" aria-label="Forces applied to the board by the left and right feet"></svg>
+          <svg id="pushes" role="img" aria-label="Foot push directions and net work since the start in joules"></svg>
           <svg id="rider-overlay" role="img" aria-label="Skater and board centers of mass, velocity and angular momentum vectors" hidden>
             <clipPath id="trail-area"><rect y="75" width="100%" height="100%"/></clipPath>
             <polyline class="trajectory" clip-path="url(#trail-area)"/>
@@ -33,7 +33,7 @@
           <div class="title"><h1></h1><p id="description"></p></div>
           <div class="tools">
             <div id="display" class="group" role="group" aria-label="Rider view"></div>
-            <button id="vectors" title="Show or hide foot push directions" aria-label="Foot push directions" aria-pressed="true"><i data-lucide="arrow-down-to-line"></i></button>
+            <button id="vectors" title="Show or hide push directions and work since start (J)" aria-label="Foot push directions" aria-pressed="true"><i data-lucide="arrow-down-to-line"></i></button>
             <button id="feet" title="Show or hide foot motion" aria-label="Foot placement" aria-pressed="true"><i data-lucide="footprints"></i></button>
             <button id="expand" title="Fullscreen" aria-label="Fullscreen"><i data-lucide="maximize"></i></button>
             <div id="display-status" role="status"></div>
@@ -98,16 +98,21 @@
             <button type="button" disabled><span></span>Rough · To-do</button>
           </div>
         </section>
-        <section class="forces">
+        <section class="analysis">
           <div class="group" id="panes" role="group" aria-label="Analysis panel"></div>
-          <div id="loads">
-            <h2><i data-lucide="activity"></i>Foot forces</h2>
-            <p id="load-label"></p>
-            <div id="estimates"></div>
+          <div id="energy">
+            <h2><i data-lucide="activity"></i>Mechanical work</h2>
+            <p>Positive adds energy. Negative absorbs it.</p>
+            <table id="work-table" aria-label="Net foot work per phase in joules">
+              <thead><tr><th>Phase</th><th>Left</th><th>Right</th><th>Total</th></tr></thead>
+              <tbody></tbody>
+            </table>
             <div id="chart"></div>
+            <div class="legend">Work since start (J) <span>Elapsed time (ms)</span></div>
             <div id="curve-key"></div>
-            <div class="legend">Force (N) <span>Elapsed time (ms)</span></div>
             <div class="scale-key"><span id="handoff"></span><span id="compressed">Compressed time</span></div>
+            <h3 id="position-label"></h3>
+            <div id="estimates"></div>
           </div>
           <div id="placement" hidden>
             <div class="group" id="poses" role="group" aria-label="Foot placement phase"></div>
@@ -125,7 +130,9 @@
             <p>Tests both trucks at the same stiffness, in 5 N·m/rad steps. Requires a supported roll-away and 1 mm of landing clearance.</p>
             <h3>Joint limits · per leg</h3>
             <div id="capacity-controls"></div>
-            <div id="forces"></div>
+            <h3>Push inputs</h3>
+            <p>Left drive share splits the shared push. Other percentages scale the preset inputs, not work.</p>
+            <div id="push-inputs"></div>
             <p>Approach lean shifts both pressure points toward the toes (+) or heels (−).</p>
             <label class="check"><input type="checkbox" id="air" checked> Air · 1.225 kg/m³</label>
             <div id="wind"></div>
@@ -145,27 +152,31 @@
     <h3>Rider views</h3>
     <p>Skater uses the model’s original skeleton. The hips, spine and limbs move together to keep the estimated center of mass on the path set by the forces. The mass distribution is an estimate, not a measurement of the mesh. The rider opens both straight arms on takeoff for balance and swings them from the shoulders to absorb angular momentum. Sleeves and ribbons respond to motion, gravity and airflow. Their motion is visual only and adds no forces to the rider. Legs shows the simulated joints as colored links. Feet shows just the shoes and board. Use the footprints button to hide the shoes for a board-only view.</p>
     <h3>Skater dynamics</h3>
-    <p>Skater and Legs show the center of mass (COM), its path and ground projection. The rider starts crouched, COM 55 cm above the deck center (48 cm on hippie jumps), moving with the board with zero angular momentum. The hips can be below the knees while the upper body carries most of the mass above them. Gravity, shoe reactions and air drag through the COM (estimated CdA 0.416 m²) determine its motion. Tucking a knee cannot change the whole rider’s flight.</p>
+    <p>Skater and Legs show the center of mass (COM), its path and ground projection. The rider starts moving with the board with zero angular momentum. The COM starts 58 cm above deck center for ollies and shove-its, 61 cm for flips and hippie jumps. Gravity, shoe reactions and air drag through the COM (estimated CdA 0.416 m²) determine its motion. Tucking a knee cannot change the whole rider’s flight.</p>
     <h3>Joint limits</h3>
-    <p>Each millisecond the skater must be able to supply both the requested torque and angular speed. The run stops at the last feasible sample. Inspect requested motion shows the original plan, including rejected pushes, catches and landings. It is not a successful attempt. Select the limit warning to inspect the transition. Adjust either leg’s shared limits in Inputs &amp; air.</p>
+    <p>The Legs model tests torque and angular speed every millisecond. The run stops at the last feasible sample. Inspect requested motion shows the original plan, including rejected pushes, catches and landings. It is not a successful attempt. Select the limit warning to inspect the transition. Adjust the limits shared by both legs in Inputs &amp; air.</p>
+    <p>Skater fits the original skeleton to those contacts and COM. It allows a deeper knee tuck in flight than in a loaded squat. It favors smoother joint motion and smaller fractions of available knee and ankle strength, using the active torque curves from <a href="https://pmc.ncbi.nlm.nih.gov/articles/PMC6820133/">Anderson et al., Eq. 9 and Table 3</a> (young adult female group, scaled to the selected capacities). These are posture preferences, not measurements of this rider or a metabolic efficiency model. Matching the feet and COM can override those preferences. The limit indicator refers to Legs, not a guarantee about the rendered joints.</p>
     <p>Knee speed is change in flexion; ankle speed combines bending and banking relative to the shin. The knee moment is about the flexion axis; the ankle value is the resultant moment. Both include gravity, segment acceleration and shoe reaction at the pressure point. Acceleration uses positions 10 ms apart, so sharper transients are estimates. No individual muscle, tendon or impact injury model is implied.</p>
     <p>Ankle force is the net force the shin applies to the foot, not just the board reaction. Compression is the component along the shin toward the ankle (negative means tension); shear is the perpendicular magnitude. The ankle can carry a large force with little torque when it lines up over the pressure point. In Skater dynamics, select a force or torque peak to see the loaded side and pose. These estimates do not measure tissue stress or injury risk.</p>
     <p>The capacities are adjustable assumptions for a strong rider, not measured maxima. For context, <a href="https://media.isbweb.org/images/conf/2005/abstracts/0196.pdf">Clowers and Zhang, Table 1</a> report landing moments in N·m per kg, not universal limits.</p>
     <p>The colored links connect hips, knees and ankles. Each thigh is 38.3 cm and each shin 39.2 cm. Knee flexion runs from 5° to 150°. Ankle bend is measured from the shin perpendicular to the sole: 38° toward the toes, 50° toward the heel and up to 30° sideways. These are assumed limits. During a boned ollie, watch knee flexion and ankle bend decrease together as the guide leg kicks out and again as the back leg reaches down. The solver adjusts the requested shoe pose at a joint stop. A board outside leg reach cannot be caught or loaded on landing.</p>
     <p>The diamond marks the remaining upper mass, including pelvis and arms. Each thigh, shin and foot carries 10%, 4.65% and 1.45% of rider mass respectively. The upper mass shifts to keep the weighted center on the computed COM. Legs and upper body share linear and angular momentum; the table shows their angular contributions about that COM. The model does not resolve individual arm, spine or muscle forces.</p>
     <p>Blue arrows show horizontal and vertical velocity. Teal and rose arrows grow with angular momentum about the skater’s and board’s own centers. They use separate scales and disappear below 1 kg·m²/s for the skater and 0.125 kg·m²/s for the board. A dot means toward you, a cross means away. The ring grows with magnitude too.</p>
-    <p>The signed plots use separate scales, the same time axis as Foot forces, and fixed world directions: X toward the initial nose, Y up, Z across the deck at the start. Angular momentum is not rotation speed. Shoe torques need not cancel about different centers.</p>
+    <p>The signed plots use separate scales, the same time axis as Energy, and fixed world directions: X toward the initial nose, Y up, Z across the deck at the start. Angular momentum is not rotation speed. Shoe torques need not cancel about different centers.</p>
     <p>The rider is free to move relative to the airborne board. Catch points must be within an estimated 55 cm horizontally of the rider’s COM. After contact the skater adjusts pressure in response to rotation and sustained lateral wheel forces. Skater and Legs show the distance from the projected COM to the nearest edge of the four-wheel footprint as the trucks steer. Leaving that footprint ends the run at Balance lost. This conservative check does not model recovery steps or prove stability in a turn.</p>
     <h3>Reading the board</h3>
     <p>The longer end is the nose. The stripe marks the tail. In Top view, use Foot setup to move the L and R pressure dots. Positive angle opens the toes toward the nearest end. Shoe angle and length change the outline, not the force at a fixed dot.</p>
     <p>Dots mark the balls of the feet. The arrow starts at the modeled contact. On ollies and flips the guide shoe rolls onto its outside edge. The pressure travels up the kick during the push, with flips finishing on the outer toe or heel. The shoe paths illustrate the inputs, not measured tracking.</p>
     <p>Boned ollie: the guide shoe slides on its outside edge, then rolls onto the grip as the leg extends. The board moves out toward that foot. The popping knee folds up. The outside edge of the back shoe draws the board back under the rider, then the sole rolls flat for landing. Over the stack, the leading truck rises first, then the trailing truck. Fakie and nollie lead with the popped end, so the pull starts earlier. Foot setup → Landing sets the intended stance, not a fixed destination. The positions reached when grip takes hold carry through touchdown and roll-away. Landing shows the actual positions and each truck’s first load to the millisecond.</p>
     <p>Positive pitch means the end opposite the pop is high. The dashed line marks the original travel line; the lateral offset above the board is relative to the moving skater.</p>
-    <p>On flips, the toe or heel pushes forward and down off the pocket. The popping foot meets the rising rail when the remaining roll matches the estimated braking distance at the current rotation speed. The guide foot can join when that rail comes within 6 mm of level after the first push. Change the flick or Catch force to see how the timing changes.</p>
+    <p>On flips, the toe or heel pushes forward and down off the pocket. The popping foot meets the rising rail when the remaining roll matches the estimated braking distance at the current rotation speed. The guide foot can join when that rail comes within 6 mm of level after the first push. Change the flick or Catch scale to see how the timing changes.</p>
     <p>The shoes aim for the catch instead of following the spinning deck. The model allows up to 20° of sole tilt from horizontal at interception and budgets 10 radians per second for flattening the shoe afterward. These are motion assumptions, not measured ankle limits. The pressure can move under a planted foot without the whole shoe sliding.</p>
     <p>Stance sets the rider’s natural front foot: left for Regular, right for Goofy. Either stance can ride all four modes. Normal rolls nose-first and pops the tail. Switch rolls tail-first and pops the nose. Fakie rolls tail-first and pops the tail. Nollie rolls nose-first and pops the nose. A hippie jump has no pop, so modes with the same rolling direction can give identical results.</p>
-    <h3>Forces and rotation</h3>
-    <p>Arrows show each foot’s push on the board in newtons. During the two-foot push and after landing, the display averages grip direction over up to 90 ms on each side of the current time. Downward loads, pop, scoop and flick are instantaneous. The chart shows only downward load. A cross in a circle points away from you, a dot points toward you. Choose Pop or Strike to inspect the peak push.</p>
+    <h3>Foot energy and push directions</h3>
+    <p>Work measures energy transferred, in joules (1 J = 1 N·m). Positive work adds mechanical energy; negative work absorbs it. A foot can support weight and do no work if nothing moves along the push and the shoe applies no turning work. On landing a downward push can absorb energy as the skater sinks.</p>
+    <p>For each foot, the solver multiplies its push on the board by the velocity of the board at contact relative to the skater’s COM, counting only motion along the push. It also multiplies the shoe’s twisting torque by the board’s angular velocity along that torque. It sums both rates over time using the motion of the board material, not the speed at which pressure moves across it. This estimates work between the skater’s COM and the board, not board energy alone, total muscle work or calories. Opposite contributions can cancel.</p>
+    <p>Each row shows the change during that phase. Indented rows split takeoff into jump, transfer and pop. Strike starts the guide stroke, flick or shove. The catch or return runs through touchdown. Landing covers absorption only; Roll away includes standing back up. Stopped runs include only the time reached. The graph and arrow badges show net work since 0 ms, not just the current phase. Gray bands mark compressed time on the plots; playback and the scrubber stay linear.</p>
+    <p>Arrows show the direction of each foot’s push, not the direction of work. A cross in a circle points away from you, a dot points toward you. During the two-foot push and after landing, the display averages grip direction over up to 90 ms on each side of the current time. This smoothing does not change the work calculation. Pop, scoop and flick directions are instantaneous.</p>
     <h3>Obstacle clearance</h3>
     <p>The deck is 8″ wide and 31.69″ long, with a 14″ wheelbase between the inner mounting holes. The trucks put the axles 17″ apart. Each deck on edge adds 20.32 cm. Ollies cross four, flips and shove-its three. For a hippie jump the board rolls under a bar 81.28 cm high. Select the clearance to inspect the closest pass.</p>
     <p>For each run the simulator compares possible fixed obstacle positions near the apex and shows the best crossing. It sweeps samples of both deck faces, wheels and shoes through the obstacle. A negative gap means the attempt clips. This is a clearance measurement, not an impact simulation; the obstacle does not apply a force.</p>
@@ -173,7 +184,7 @@
     <h3>Jump and pop</h3>
     <p>Playback starts with the upward push. The guide foot peaks first as the popping foot builds pressure. Together they make one broad crest. At 280 ms the guide foot starts to unload. The popping foot takes over in 20 ms, then rolls off the toe over 26 ms. A shove-it keeps light toe pressure into the rebound. In a hippie jump the leading foot peaks first and both feet release together. Select Transfer to inspect the overlap.</p>
     <p>This idealized shape follows the timing pattern in <a href="https://www.thedailypush.com/content/how-to-increase-your-pop" target="_blank" rel="noopener">The Daily Push</a>, not a replay of a particular jump. Jump and pop share one impulse budget. The pop uses part of that budget. Left drive share sets how much of the remaining impulse comes from the left foot, not its share at every instant.</p>
-    <p>We fitted the presets to clear the assigned obstacle by 1–3 cm while reducing peak shoe force, ankle torque and excess height. The net upward impulse per kilogram is 2.57 m/s for the hippie jump, 2.875 for the ollie, 2.76 for the kickflip, 2.69 for the heelflip and 2.435 for either pop shove-it. These are inputs, not the skater’s measured takeoff speeds. Edits do not trigger a new fit.</p>
+    <p>We fitted the presets to clear the assigned obstacle by 1–3 cm while reducing peak shoe force, ankle torque and excess height. The net upward impulse per kilogram is 2.57 m/s for the hippie jump, 2.875 for the ollie, 2.76 for the kickflip, 2.69 for the heelflip and 2.36 for either pop shove-it. These are inputs, not the skater’s measured takeoff speeds. Edits do not trigger a new fit.</p>
     <p>The <a href="https://moticon.com/publications/bipedal-in-shoe-kinetics-of-skateboarding-the-ollie" target="_blank" rel="noopener">rolling ollie study</a> reported a mean peak takeoff force of 2.55 times body weight. That’s a comparison for the combined push, not a target for one foot or another trick.</p>
     <p>The boned ollie uses a 44 ms guide stroke, a 48 ms rear drag and a 36 ms braking load. Over the stack, normal and switch add a 70 ms guide push; fakie and nollie finish with a 42 ms check from the popping foot. Other popped tricks use a 24 ms guide stroke. These are fitted inputs, not measured forces or prescribed board angles.</p>
     <p>Along-track push scales a fitted push or pull on the deck during the loaded snap. A hippie jump shares it between the unloading feet. It changes the relative speed of the skater and board before release. It does not pull them together in flight.</p>
@@ -191,7 +202,7 @@
     <h3>Landing and roll-away</h3>
     <p>Foot setup → Landing sets a reach from the skater’s hips. At grip, the feet share the horizontal offset between skater and board. The actual positions carry through impact and roll-away. Changing either catching foot’s reach changes airborne torque and can cause a miss. On shove-its both feet keep their chosen across-deck line.</p>
     <p>On a hippie jump the feet line up during descent without adding a catch force. The board stays unloaded until the skater returns to it. For a wheels-down return within 20° of upright and 30° of the travel axis, both feet begin absorbing the landing at contact.</p>
-    <p>Landing time depends on downward speed and room to bend the legs. The skater uses up to 300 ms, reserving 38 cm between the center of mass and the deck. Braking builds over 40 ms, stays steady, then fades over 40 ms. This spreads the stopping impulse without changing the incoming momentum. If the legs lack room for both ramps, there is no supported roll-away.</p>
+    <p>Landing time depends on downward speed and room to bend the legs. The skater budgets 54 cm between COM and deck center at maximum compression. Braking takes 80–300 ms, building and easing off over up to 40 ms each. A shorter stroke requires stronger braking. If the legs lack room to stop, there is no supported roll-away.</p>
     <p>Pressure starts just behind the balls of the feet to reduce ankle torque, or under the balls for a centered shove-it stance. Starting 80 ms after contact the skater shifts load between the feet and pressure up to 35 mm across the deck to damp body rotation. The soles stay planted. Shoe friction acts at the moving pressure points.</p>
     <p>After absorbing the landing, the skater pushes through both feet, then eases off to finish standing with slightly bent knees. The rise takes 850 ms, followed by 150 ms of steady riding.</p>
     <h3>Air</h3>

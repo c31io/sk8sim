@@ -291,9 +291,14 @@ export function footMotion(model) {
           if (rise) out.quaternion.multiply(rotation.setFromAxisAngle(lateral,rise));
           if (bankIn) drag(out,bankIn,0,.68);
         } else {
-          // Come off the dragging edge onto the kick's local tangent.
-          // Extension turns the toes out, not the sole away from the grip.
-          const roll=-sign*1.02*(1-smooth((time-off)/unbank));
+          // As the nose tips down, let the shoe keep bearing on its
+          // edge. Following the kick tangent all the way would force
+          // the ankle to point and bank simultaneously at full reach.
+          const level=model.level??path.start;
+          const extend=smooth((time-level+45)/(path.start-level+65))*
+            (1-smooth((time-path.start-20)/(path.plant-path.start-20)));
+          const roll=sign*(.45*extend-1.02*(1-smooth((time-off)/unbank)));
+          if (extend) out.quaternion.multiply(rotation.setFromAxisAngle(lateral,-.50*extend));
           if (roll) out.quaternion.multiply(rotation.setFromAxisAngle(longitudinal,roll));
         }
         const recover=foot.pop ? 50 : 12;

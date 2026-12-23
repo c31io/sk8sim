@@ -217,8 +217,6 @@ export function legSolver({settings,trick,snap,end,strike,overlap,catchTime,land
     const l=feet[0].position, r=feet[1].position;
     const soleHeight=(l.y+r.y)/2;
     pelvis(body.pelvis,f,hand,soleHeight);
-    // Sit into the wider popped stance before extending through the drive.
-    if (end) body.pelvis.y-=.029*(1-ease(time/170));
     const t=time-snap;
     // Unwind for the snap. Once the shoes have left their setup,
     // face the midpoint of their reach relative to the rider, biased
@@ -233,7 +231,7 @@ export function legSolver({settings,trick,snap,end,strike,overlap,catchTime,land
     const guide=end*hand<0 ? l : r;
     const thrust=trick===3 ? ease((-end*(guide.x-body.center.x)-.24)/.21) : 0;
     const yaw=stance*(1-ease((t+120)/110))-end*hand*.14*sweep+
-      follow*((bone ? .88 : .24)*Math.atan(ahead/.32)-.14*stagger);
+      follow*((bone ? .80 : .24)*Math.atan(ahead/.32)-.14*stagger);
     facing.set(hand*Math.sin(yaw),0,hand*Math.cos(yaw));
     let tilt=0;
     if (end && t>-115 && t<265) {
@@ -266,8 +264,8 @@ export function legSolver({settings,trick,snap,end,strike,overlap,catchTime,land
       fold=follow*ease(reach/.08)*ease((.89-rearHeight)/.30);
       const stretch=follow*ease((reach-.045)/.13)*ease((.94-rearHeight)/.39);
       tilt-=end*hand*.48*stretch;
-      body.pelvis.x+=end*.061*stretch;
-      body.pelvis.y+=(.080+.038*ease((.68-body.center.y+f.y)/.10))*stretch;
+      body.pelvis.x+=end*.048*stretch;
+      body.pelvis.y+=(.060+.038*ease((.68-body.center.y+f.y)/.10))*stretch;
     }
     if (trick>=4 && catchTime!==null) {
       // Bone the catch over the incoming truck. Sit toward the tucked

@@ -5,6 +5,7 @@ import { createIcons, UserRound, Info, Footprints, Maximize, Orbit, Play, Pause,
 import { loadModel, preset, tricks, stances, modes } from './model.js';
 import { leadingEdge } from './sole.js';
 import { createView } from './view.js';
+import { joules } from './pushes.js';
 import { momentumPlots } from './rider.js';
 import { channels } from './actuation.js';
 import { proofLoad, stockStiffness, steering } from './trucks.js';
@@ -41,16 +42,15 @@ function buttons(selector, labels, onClick, prefix) {
   return select;
 }
 
-function showPeaks(model,landed) {
+function showPositions(model,landed) {
   const {feet:contacts}=landed ? model.landing : model;
   const {hand}=landed ? model.landing : model.settings;
-  $('#load-label').textContent = landed ? 'Landing positions · peak impact load' : `Takeoff peaks · ${Math.round(model.drivePeak)} N shared drive`;
+  $('#position-label').textContent = landed ? 'Landing positions' : 'Takeoff positions';
   $('#estimates').innerHTML = contacts.map((foot,i) => {
-      const offset = foot.z === 0 ? 'centered' : `${Math.round(Math.abs(foot.z)*1000)} mm ${foot.z*hand < 0 ? 'heel' : 'toe'} side`;
-      return `<div class="estimate" style="--color:${colors[i]}"><div class="foot-label"><b>${i?'R':'L'}</b>${i?'Right':'Left'} foot</div>
-        <strong>${Math.round(foot.peak)} <span>N</span></strong>
-        <span>${Math.round(Math.abs(foot.x)*1000)/10} cm toward ${foot.x>0?'nose':'tail'} · ${offset}</span><span>at ${foot.time} ms</span></div>`;
-    }).join('');
+    const offset = foot.z === 0 ? 'centered' : `${Math.round(Math.abs(foot.z)*1000)} mm ${foot.z*hand < 0 ? 'heel' : 'toe'} side`;
+    return `<div class="estimate foot-label" style="--color:${colors[i]}"><b>${i?'R':'L'}</b>
+      ${Math.round(Math.abs(foot.x)*1000)/10} cm toward ${foot.x>0?'nose':'tail'} · ${offset}</div>`;
+  }).join('');
 }
 
 const names={kneeTorque:'Knee torque',ankleTorque:'Ankle torque',kneeSpeed:'Knee speed',ankleSpeed:'Ankle speed'};
@@ -88,47 +88,78 @@ function anklePeaks(model,skip) {
   if (model.finish>model.land) phase('Landing',model.land+1,model.finish);
 }
 
-function drawForces(model) {
-  $('#handoff').hidden=!model.end;
-  if (model.end) $('#handoff').textContent=`${model.overlap} ms transfer`;
-  const labels=['Left','Right','Total'];
-  $('#curve-key').innerHTML=labels.map((label,i)=>`<span style="color:${colors[i]}">${label}</span>`).join('');
-  // Preserve every change in either shoe's load. A run of identical
-  // samples needs just its endpoints, including at the end of roll-away.
-  const values=new Float64Array((model.finish+1)*3);
+function drawWork(model) {
+  const {snap,overlap,land,finish}=model;
+  const strike=Math.round(model.strike);
+  const takeoff=Math.min(land,!model.end ? model.release : strike>=0 ? strike : snap+model.popWidth);
+  // A joint stop can cut absorption short. Only use the plan to locate
+  // the phase boundary; read work from the accepted trajectory.
+  const landing=model.landing ?? model.requested?.landing;
+  const rolling=finish>land ? Math.min(finish,landing.rolling) : land;
+  const stroke=model.trick===1 ? 'Guide' : model.trick>=4 ? 'Shove' : 'Flick';
+  const recovery=model.trick===1 ? 'Return' : 'Catch';
+  const caught=model.catchTime===null ? land : Math.min(land,Math.round(model.catchTime));
   const sample={};
-  let peak=0, count=0, flat=false;
-  for (let t=0;t<=model.finish;t++) {
+  let rows='';
+  function phase(name,start,end,part=false) {
+    const {leftWork,rightWork}=model.at(start,sample);
+    model.at(end,sample);
+    const a=sample.leftWork-leftWork, b=sample.rightWork-rightWork;
+    rows+=`<tr title="${start}–${end} ms"${part?' class="part"':''}><th scope="row">${name}</th>
+      <td>${joules(a)}</td><td>${joules(b)}</td><td>${joules(a+b)}</td></tr>`;
+  }
+  phase('Takeoff',0,takeoff);
+  const transfer=model.end ? Math.max(0,Math.min(overlap,takeoff-snap)) : 0;
+  if (transfer) {
+    phase('Jump',0,snap,true);
+    phase('Transfer',snap,snap+transfer,true);
+    if (takeoff>snap+transfer) phase('Pop',snap+transfer,takeoff,true);
+  }
+  if (strike>=0 && strike<caught) phase(stroke,strike,caught);
+  if (caught<land) phase(recovery,caught,land);
+  if (rolling>land) phase('Landing',land,rolling);
+  if (finish>rolling) phase('Roll away',rolling,finish);
+  $('#work-table tbody').innerHTML=rows;
+  $('#handoff').hidden=!transfer;
+  if (transfer) $('#handoff').textContent=`${transfer} ms transfer`;
+  const labels=['Left','Right','Total'];
+  $('#curve-key').innerHTML=labels.map((label,i)=>`<span style="color:${colors[i]}">${label}<b></b></span>`).join('');
+  const [left,right,total]=$('#curve-key').querySelectorAll('b');
+  // Preserve every change in either shoe's work. A run of identical
+  // samples needs just its endpoints, including at the end of roll-away.
+  const values=new Float64Array((finish+1)*3);
+  let low=0, high=0, count=0, flat=false;
+  for (let t=0;t<=finish;t++) {
     model.at(t,sample);
-    const a=sample.left, b=sample.right;
+    const a=sample.leftWork, b=sample.rightWork;
     const same=count>0 && a===values[count-2] && b===values[count-1];
     if (flat && same) count-=3;
     values[count++]=t;
     values[count++]=a;
     values[count++]=b;
     flat=same;
-    peak=Math.max(peak,a+b);
+    low=Math.min(low,a,b,a+b);
+    high=Math.max(high,a,b,a+b);
   }
 
   // Budget plot width in equivalent milliseconds. Keep the transfer,
   // pop and airborne pushes at full scale, without retiming playback.
   const compressed=[];
-  let span=Math.max(1,model.finish);
+  let span=Math.max(1,finish);
   function compress(start,end,width) {
     const saved=end-start-width;
     if (saved<=0) return;
     compressed.push({start,end,saved});
     span-=saved;
   }
-  compress(0,Math.min(model.snap,model.finish),48);
+  compress(0,Math.min(snap,finish),48);
   for (let i=3;i<count;i+=3) {
-    const start=Math.max(model.snap,values[i-3]), end=Math.min(model.land,values[i]);
+    const start=Math.max(snap,values[i-3]), end=Math.min(land,values[i]);
     if (end-start>40) compress(start,end,18);
   }
-  if (model.landing) {
-    compress(model.land,model.landing.rolling,34);
-    compress(model.landing.rolling,model.finish,16);
-  }
+  compress(land,rolling,34);
+  compress(rolling,finish,16);
+  $('#compressed').hidden=!compressed.length;
   function x(t) {
     let visual=t;
     for (const {start,end,saved} of compressed) {
@@ -137,45 +168,47 @@ function drawForces(model) {
     }
     return 37+285*visual/span;
   }
-  const limit=Math.ceil(peak/200)*200;
-  const y = n => 111 - n*100/limit;
-  let svg = model.end && model.finish>model.snap ? `<rect x="${x(model.snap)}" y="6" width="${x(Math.min(model.finish,model.snap+model.overlap))-x(model.snap)}" height="105" fill="#e7e1ff"/>` : '';
+  const unit=high-low>100 ? 25 : high-low>10 ? 5 : .5;
+  const step=unit*Math.max(1,Math.ceil((high-low)/(4*unit)));
+  const min=Math.floor(low/step)*step, max=Math.max(min+step,Math.ceil(high/step)*step);
+  const y = n => 111 - (n-min)*100/(max-min);
+  let svg = transfer ? `<rect x="${x(snap)}" y="6" width="${x(snap+transfer)-x(snap)}" height="105" fill="#e7e1ff"/>` : '';
   for (const {start,end} of compressed) {
     svg+=`<rect x="${x(start)}" y="6" width="${x(end)-x(start)}" height="105" fill="#eef1f6"/>`;
   }
   const bands=svg;
-  const label=(t,name)=>`<text x="${x(t)}" y="0" text-anchor="middle">${name}</text>`;
-  svg+=label(Math.min(model.snap,model.finish)/2,'Jump');
-  if (model.end && model.finish>=model.snap+model.overlap) svg+=label(model.snap+model.overlap,'Pop');
-  if (model.landing) {
-    svg+=label((model.land+model.landing.rolling)/2,'Landing');
-    svg+=`<path d="M${x(model.land)} 5V111" stroke="#858ba2" stroke-dasharray="2 3"/>`;
+  let labelEdge=0;
+  function label(t,name) {
+    const halfWidth=name.length*3.5, at=Math.min(338-halfWidth,x(t));
+    if (at-halfWidth<labelEdge) return;
+    svg+=`<text x="${at}" y="0" text-anchor="middle">${name}</text>`;
+    labelEdge=at+halfWidth+4;
   }
-  const flick=model.pulses.at(-1);
-  let annotation='';
-  if ((model.trick===2 || model.trick===3) && model.strike>=0 && model.strike+flick.width/2<=model.finish && flick.force[1]<0) {
-    const t=model.strike+flick.width/2, load=-flick.force[1];
-    svg+=label(t,'Flick');
-    const at=x(t);
-    annotation=`<text x="${at}" y="${y(load)-24}" text-anchor="middle" stroke="white" stroke-width="3" paint-order="stroke">
-      ${Math.round(load)} N<tspan x="${at}" dy="14">${Math.round(t)} ms</tspan></text>`;
+  if (takeoff) label(Math.min(snap,takeoff)/2,'Jump');
+  if (transfer && takeoff>snap+transfer) label(snap+transfer,'Pop');
+  if (strike>=0 && strike<caught) {
+    const pulse=model.pulses.find(p=>p.strike && p.foot===model.lead);
+    label(Math.min(caught,strike+pulse.width/2),stroke);
   }
-  for (let i = 0; i <= 2; i++) {
-    const n = limit*i/2;
-    svg += `<path d="M37 ${y(n)}H322" stroke="#e2e4ee" stroke-dasharray="${i?'3 3':'none'}"/><text x="29" y="${y(n)+4}" text-anchor="end">${n}</text>`;
+  if (caught<land) label(caught,recovery);
+  if (rolling>land) {
+    label((land+rolling)/2,'Landing');
+    svg+=`<path d="M${x(land)} 5V111" stroke="#858ba2" stroke-dasharray="2 3"/>`;
+  }
+  for (let n=min;n<=max;n+=step) {
+    svg += `<path d="M37 ${y(n)}H322" stroke="${n?'#e2e4ee':'#b2b7c8'}" stroke-dasharray="${n?'3 3':'none'}"/><text x="29" y="${y(n)+4}" text-anchor="end">${n}</text>`;
   }
   const tick=t=>`<text x="${x(t)}" y="130" text-anchor="middle">${t}</text>`;
   let ticks=tick(0);
   let lastTick=x(0);
-  const lastEvent=model.landing ? model.land : model.finish;
-  for (let t=model.snap;t<lastEvent;t+=10) {
+  for (let t=snap;t<land;t+=10) {
     const at=x(t);
-    if (at-lastTick<28 || x(lastEvent)-at<31 || compressed.some(q=>t>q.start && t<q.end)) continue;
+    if (at-lastTick<28 || x(land)-at<31 || compressed.some(q=>t>q.start && t<q.end)) continue;
     ticks+=tick(t);
     lastTick=at;
   }
-  if (model.landing && x(model.finish)-x(model.land)>=31) ticks+=tick(model.land);
-  ticks+=tick(model.finish);
+  if (x(finish)-x(land)>=31 && x(land)-lastTick>=28) ticks+=tick(land);
+  if (finish) ticks+=tick(finish);
   svg+=ticks;
   const paths=['','',''];
   for (let j=0;j<count;j+=3) {
@@ -185,14 +218,15 @@ function drawForces(model) {
   paths.forEach((path,i)=>{
     svg+=`<path d="${path}" fill="none" stroke="${colors[i]}" stroke-width="${i===2?1.7:2.2}" stroke-linejoin="round" stroke-dasharray="${i===1?'5 3':'none'}"/>`;
   });
-  for (const contacts of model.landing ? [model.feet,model.landing.feet] : [model.feet]) {
-    contacts.forEach(({time,peak},i)=>{
-      svg+=`<circle cx="${x(time)}" cy="${y(peak)}" r="3.2" fill="${colors[i]}" stroke="white" stroke-width="1.2"/>`;
-    });
-  }
-  $('#chart').innerHTML = `<svg role="img" aria-label="Foot forces in newtons over elapsed milliseconds" viewBox="0 -13 340 149">${svg}<path id="cursor" d="M0 5V111" stroke="#55546a" stroke-dasharray="3 2"/>${annotation}</svg>`;
+  if (!finish) svg+=`<circle cx="${x(0)}" cy="${y(0)}" r="3" fill="${colors[2]}"/>`;
+  $('#chart').innerHTML = `<svg role="img" aria-label="Cumulative foot work in joules over elapsed milliseconds" viewBox="0 -13 340 149">${svg}<path id="cursor" d="M0 5V111" stroke="#55546a" stroke-dasharray="3 2"/></svg>`;
   const cursor = $('#cursor');
-  return {x,bands,ticks,seek:t=>cursor.setAttribute('transform',`translate(${x(t)},0)`)};
+  return {x,bands,ticks,seek(t,f) {
+    cursor.setAttribute('transform',`translate(${x(t)},0)`);
+    left.textContent=joules(f.leftWork);
+    right.textContent=joules(f.rightWork);
+    total.textContent=joules(f.leftWork+f.rightWork);
+  }};
 }
 
 function gapText(meters) {
@@ -244,17 +278,17 @@ function breakdown(m, seek) {
   }
   const pop = m.feet.find(f=>f.pop);
   const guide = m.feet[m.lead];
-  const phases = [[0,'Jump',`${m.lead ? 'Right' : 'Left'} foot peaks at ${guide.time} ms. ${Math.round(m.drivePeak)} N combined at ${m.driveTime} ms.`,m.driveTime]];
+  const phases = [[0,'Jump',`${m.lead ? 'Right' : 'Left'} foot leads the shared push. Both feet drive the skater upward.`,m.driveTime]];
   if (pop) {
     phases.push([m.snap,'Transfer',`${guide.side} foot unloads as the ${pop.side} foot snaps. ${m.overlap} ms of overlap.`,m.snap+m.overlap/2]);
-    phases.push([m.snap+m.overlap,'Pop',`${pop.side} foot · ${Math.round(m.at(m.snap+m.overlap)[pop.side])} N on the ${m.end>0?'nose':'tail'}.`]);
+    phases.push([m.snap+m.overlap,'Pop',`The ${pop.side} foot snaps the ${m.end>0?'nose':'tail'} down as the ${guide.side} foot lifts.`]);
     if (m.strike >= 0) {
       const pulse = m.pulses.find(p=>p.strike && !m.feet[p.foot].pop);
       if (m.trick>=4) {
         const f=m.at(m.strike+pulse.width/2);
         const push=foot=>{
           const force=f[`${foot.side}ForceZ`]*m.settings.hand;
-          return `${foot.side} ${Math.round(Math.abs(force))} N ${force>0?'toe':'heel'} side`;
+          return force ? `${foot.side} toward the ${force>0?'toe':'heel'} side` : `no sideways ${foot.side} push`;
         };
         phases.push([Math.round(m.strike),'Shove',`As the wood rebounds: ${push(pop)}, ${push(guide)}.`,Math.round(m.strike+pulse.width/2)]);
         if (m.level!==null && (m.catchTime===null || m.level<m.catchTime)) {
@@ -262,11 +296,10 @@ function breakdown(m, seek) {
           phases.push([m.level,'Level',`Deck passes through level at ${turn}° of turn. ${pop.side} foot finishes the scoop and clears the rail.`]);
         }
       } else {
-        const lateral = pulse.force[2]*m.settings.hand;
-        const impulse = (-pulse.force[1]*pulse.width/(500*Math.PI)).toFixed(2);
-        const action=m.trick===2 ? 'outside edge to toe' : m.trick===3 ? 'outside edge to heel' : 'outside edge';
-        const forward=pulse.force[0] ? `${Math.round(Math.abs(pulse.force[0]))} N peak forward, ` : '';
-        phases.push([Math.round(m.strike),'Strike',`${guide.side} ${action} · ${forward}${impulse} N·s down${Math.abs(lateral)>1?`, ${Math.round(Math.abs(lateral))} N peak ${lateral>0?'toe':'heel'} side`:''}.`,Math.round(m.strike+pulse.width/2)]);
+        const action=m.trick===2 ? 'flicks off the toe' : m.trick===3 ? 'flicks off the heel' : 'slides up the kick on its outside edge';
+        const key=guide.side+'Work';
+        const work=m.at(Math.min(m.land,m.strike+pulse.width))[key]-m.at(m.strike)[key];
+        phases.push([Math.round(m.strike),'Strike',`The ${guide.side} foot ${action} · ${joules(work)} during the stroke.`,Math.round(m.strike+pulse.width/2)]);
       }
       if (m.catchTime!==null) {
         const t=Math.round(m.catchTime);
@@ -296,7 +329,7 @@ function breakdown(m, seek) {
           phases.push([t,'Catch',`Back (${pop.side}) foot brakes the roll. ${detail}`,inspect]);
         }
       }
-    } else phases.push([m.snap+m.popWidth,'Release','No wood strike. No guide impulse applied.']);
+    } else phases.push([m.snap+m.popWidth,'Release','No wood strike. No guide stroke.']);
   } else {
     phases.push([m.release, 'Lift off', 'Release both feet together. The wheels stay on the ground.']);
     phases.push([Math.round((m.release+m.land)/2), 'Clear', 'The unloaded deck keeps rolling under the jump.']);
@@ -331,16 +364,14 @@ function breakdown(m, seek) {
   $('#sequence').innerHTML = phases.map(([t,label,detail]) => `<button><span>${label}</span><time>${t} ms</time><p>${detail}</p></button>`).join('');
   Array.from($('#sequence').children).forEach((b,i) => {
     const [start,,,peak] = phases[i];
-    if (peak !== undefined) b.title = `Inspect forces at ${peak} ms`;
+    if (peak !== undefined) b.title = `Inspect motion at ${Math.min(peak,m.finish)} ms`;
     b.onclick = () => seek(peak ?? start);
   });
   $('#marks').innerHTML = phases.filter(([t])=>t>0 && t<m.finish).map(([t]) => `<b style="left:${100*t/m.finish}%"></b>`).join('');
   const last = m.at(m.land);
-  $('#run-info').textContent = `${tricks[m.trick]} · ${stances[m.stance]} · ${modes[m.mode]} · Smooth. ${m.direction === 1 ? 'Nose' : 'Tail'} first, ${Math.abs(last.x).toFixed(2)} m along track, ${Math.hypot(last.vx,last.vz).toFixed(2)} m/s horizontal speed at ${m.land} ms. Net takeoff impulse including pop: ${m.jumpImpulse.toFixed(1)} N·s.`;
+  $('#run-info').textContent = `${tricks[m.trick]} · ${stances[m.stance]} · ${modes[m.mode]} · Smooth. ${m.direction === 1 ? 'Nose' : 'Tail'} first, ${Math.abs(last.x).toFixed(2)} m along track, ${Math.hypot(last.vx,last.vz).toFixed(2)} m/s horizontal speed at ${m.land} ms. Net foot work through ${m.land} ms: ${joules(last.leftWork+last.rightWork)}.`;
   let previous=-1;
-  const sample={};
-  return ms => {
-    const f=m.at(ms,sample);
+  return (ms,f) => {
     trucks(f);
     const active = phases.findLastIndex(([t]) => ms >= t);
     const showOffset=(m.trick>=4 || m.trick===1) && ms>=m.snap && ms<m.land && ms<m.finish && (bite===null || ms<bite);
@@ -374,8 +405,8 @@ async function init() {
   buttons('#stance',stances,i => { stance = i; changePreset(); })(stance);
   buttons('#mode',modes,i => { mode = i; changePreset(); })(mode);
   const selectPose = buttons('#poses',['Takeoff','Landing'],i=>skip(i ? model.land : 0));
-  buttons('#panes',['Forces','Foot setup','Inputs & air'],i=>{
-    ['#loads','#placement','#drives'].forEach((id,j)=>$(id).hidden=i!==j);
+  buttons('#panes',['Energy','Foot setup','Inputs & air'],i=>{
+    ['#energy','#placement','#drives'].forEach((id,j)=>$(id).hidden=i!==j);
     $('#revert').hidden=i===0;
     if(i===1) {
       setDisplay('Feet');
@@ -396,13 +427,14 @@ async function init() {
   const panel=$('#rider-panel');
   let model, curve, phase, momenta, frame = 0, ms = 0, previous, landed=false, canEditLanding=false;
   const slider = $('#time');
+  const sample={};
   function seek(value,refresh=false) {
     ms = Math.min(value, model.finish);
     const onDeck = canEditLanding && ms>=model.land;
     if (refresh || landed!==onDeck) {
       const switched=landed!==onDeck;
       landed=onDeck;
-      showPeaks(model,landed && model.landing);
+      showPositions(model,landed && model.landing);
       selectPose(landed ? 1 : 0);
       $('#placement p').textContent=landed ?
         'Set the intended stance. The dots show where the feet actually plant as the board comes back under the skater.' :
@@ -412,9 +444,10 @@ async function init() {
     slider.value = Math.round(ms);
     slider.style.setProperty('--progress', `${100*ms/Math.max(1,model.finish)}%`);
     $('#elapsed').textContent = (ms/1000).toFixed(2);
-    curve.seek(ms);
+    model.at(ms,sample);
+    curve.seek(ms,sample);
     if (!panel.hidden) momenta(ms);
-    phase(ms); view.seek(ms);
+    phase(ms,sample); view.seek(ms);
   }
   function tick(now) {
     seek(ms + Math.max(0,now-previous)*Number($('#speed').value));
@@ -483,7 +516,7 @@ async function init() {
     // Scrubbing across touchdown must not replace a slider being dragged.
     if (positionsOnly) return;
     $('#air').checked=settings.air;
-    for (const id of ['#bushings','#forces','#wind','#capacity-controls']) $(id).replaceChildren();
+    for (const id of ['#bushings','#push-inputs','#wind','#capacity-controls']) $(id).replaceChildren();
     for (const key of channels) {
       const speed=key.endsWith('Speed');
       slider('#capacity-controls',names[key],settings,key,speed?' rad/s':' N·m',1,
@@ -491,15 +524,15 @@ async function init() {
     }
     const stiffness=slider('#bushings','Bushing stiffness',settings,'stiffness',' N·m/rad',1,5,400,5);
     $('#stock').onclick=()=>{stiffness.value=stockStiffness;stiffness.oninput();};
-    slider('#forces','Left drive share',settings,'share','%',100,30,70);
-    slider('#forces','Along-track push',settings,'travelScale','%',100,0,140);
+    slider('#push-inputs','Left drive share',settings,'share','%',100,30,70);
+    slider('#push-inputs','Along-track push',settings,'travelScale','%',100,0,140);
     if (trick) {
-      slider('#forces','Pop force',settings,'popScale','%',100,0,140);
-      slider('#forces','Guide force',settings,'guideScale','%',100,0,150);
-      if(trick>1) slider('#forces',trick<4?'Flick reach':'Shove force',settings,'spinScale','%',100,0,140);
-      slider('#forces',trick===1?'Return push':'Catch force',settings,'catchScale','%',100,0,140);
+      slider('#push-inputs','Pop scale',settings,'popScale','%',100,0,140);
+      slider('#push-inputs','Guide scale',settings,'guideScale','%',100,0,150);
+      if(trick>1) slider('#push-inputs',trick<4?'Flick scale':'Shove scale',settings,'spinScale','%',100,0,140);
+      slider('#push-inputs',trick===1?'Return scale':'Catch scale',settings,'catchScale','%',100,0,140);
     }
-    slider('#forces','Approach lean',settings,'carve',' mm',1000,-30,30,1);
+    slider('#push-inputs','Approach lean',settings,'carve',' mm',1000,-30,30,1);
     slider('#wind','Tailwind',settings,'wind',' m/s',1,-15,15,.5);
     slider('#wind','Crosswind',settings,'crosswind',' m/s',1,-15,15,.5);
     $('#wind').hidden=!settings.air;
@@ -574,7 +607,7 @@ async function init() {
     $('#duration').textContent = (model.finish/1000).toFixed(2);
     slider.max = model.finish;
     view.setup(model);
-    curve = drawForces(model);
+    curve = drawWork(model);
     momenta=null;
     if (!panel.hidden) prepareRider();
     phase = breakdown(model,skip);

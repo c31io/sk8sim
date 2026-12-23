@@ -1,5 +1,10 @@
 import { Vector3 } from 'three/webgpu';
 
+export function joules(work) {
+  const value=Math.round(work*10)/10;
+  return value ? `${value>0?'+':''}${value.toFixed(1)} J` : '0 J';
+}
+
 // Centered in simulation time, not render frames: seeking, slow motion and
 // replay all give the same vector. Never smear grip across a pop or release.
 const radius=90;
@@ -22,13 +27,13 @@ export function pushOverlay(svg) {
     g.innerHTML = `<path class="shaft"/>
       <circle class="pin" r="4"/>
       <g class="axial"><circle r="10"/><path d="M-4-4 4 4M4-4-4 4"/><circle r="3"/></g>
-      <g class="magnitude"><rect x="-35" y="-12" width="70" height="24" rx="8"/><text y="4"/></g>`;
+      <g class="work"><rect x="-42" y="-12" width="84" height="24" rx="8"/><text y="4"/></g>`;
     svg.append(g);
     const shaft = g.querySelector('.shaft');
     const axial = g.querySelector('.axial');
-    const label = g.querySelector('.magnitude');
+    const label = g.querySelector('.work');
     const text = g.querySelector('text');
-    return function draw(camera,width,height,center,px,py,pz,fx,fy,fz,gripping) {
+    return function draw(camera,width,height,center,px,py,pz,fx,fy,fz,gripping,work) {
       const force = Math.hypot(fx,fy,fz);
       g.style.display = force < .5 ? 'none' : '';
       if (force < .5) return;
@@ -56,22 +61,22 @@ export function pushOverlay(svg) {
         axial.querySelector('path').style.display = direction.z<0 ? '' : 'none';
         axial.lastElementChild.style.display = direction.z<0 ? 'none' : '';
       }
-      const spacing = length+16+20*Math.abs(dx);
+      const spacing = length+16+28*Math.abs(dx);
       const labelX=x-visible*dx*spacing;
       const labelY=y-33*(1-visible)-visible*dy*spacing;
       // At the high end of a phone-size deck, put the badge beside the
       // shaft rather than underneath the trick title.
       const beside = width<540 ? Math.min(1,Math.max(0,(108-labelY)/24)) : 0;
-      const lx = Math.min(width-37,Math.max(37,labelX+beside*(x+(x<width/2 ? 44 : -44)-labelX)));
+      const lx = Math.min(width-44,Math.max(44,labelX+beside*(x+(x<width/2 ? 51 : -51)-labelX)));
       const ly = Math.min(height-15,Math.max(15,labelY+beside*(Math.max(96,y-18)-labelY)));
       label.setAttribute('transform',`translate(${lx-x} ${ly-y}) scale(${Math.max(.84,scale)})`);
-      text.textContent = `${letter}  ${Math.round(force)} N`;
+      text.textContent = `${letter} ${joules(work)}`;
     };
   });
   return (camera,width,height,f,model,ms) => {
     if (svg.hasAttribute('hidden')) return;
     const gripping=steadyGrip(model,ms,f);
-    arrows[0](camera,width,height,f.y,f.leftPointX,f.leftPointY,f.leftPointZ,f.leftForceX,-f.left,f.leftForceZ,gripping);
-    arrows[1](camera,width,height,f.y,f.rightPointX,f.rightPointY,f.rightPointZ,f.rightForceX,-f.right,f.rightForceZ,gripping);
+    arrows[0](camera,width,height,f.y,f.leftPointX,f.leftPointY,f.leftPointZ,f.leftForceX,-f.left,f.leftForceZ,gripping,f.leftWork);
+    arrows[1](camera,width,height,f.y,f.rightPointX,f.rightPointY,f.rightPointZ,f.rightForceX,-f.right,f.rightForceZ,gripping,f.rightWork);
   };
 }

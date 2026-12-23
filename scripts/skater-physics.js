@@ -54,6 +54,16 @@ export async function checkSkater(attempt) {
       for (const [i,side] of ['左','右'].entries()) {
         const hip=position(side+'足D'), knee=position(side+'ひざD'), ankle=position(side+'足首D');
         const toe=position(side+'足先EX');
+        if (t===0 || t===model.landing.rolling) {
+          assert.ok(axis.subVectors(hip,knee).angleTo(relative.subVectors(knee,ankle))<123*Math.PI/180,
+            `${tricks[k]}: loaded squat too deep at ${t}`);
+        }
+        if (k===1 && i===model.lead && t>=model.catchTime && t<=model.catchTime+24) {
+          rig.bones.get(side+'足首D').getWorldQuaternion(rotation);
+          const normal=axis.set(0,1,0).applyQuaternion(rotation);
+          assert.ok(normal.angleTo(relative.subVectors(knee,ankle))<15*Math.PI/180 &&
+            (ankle.x-soles[i].position.x)*model.end>0,`guide boot over-pointed during bone at ${t}`);
+        }
         const length=axis.subVectors(knee,hip).length();
         axis.divideScalar(length);
         for (const v of cloth.values()) clearance(v,hip,length);

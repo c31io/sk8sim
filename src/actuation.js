@@ -14,6 +14,22 @@ function limb() {
     pressure:point(),push:point(),couple:point(),flex:0,bend:0,bank:0};
 }
 
+function contact(p,f,i,origin) {
+  if (i===0) {
+    p.pressure.set(f.leftPointX,f.y+f.leftPointY,f.leftPointZ);
+    p.push.set(f.leftForceX,-f.left,f.leftForceZ);
+  } else {
+    p.pressure.set(f.rightPointX,f.y+f.rightPointY,f.rightPointZ);
+    p.push.set(f.rightForceX,-f.right,f.rightForceZ);
+  }
+  p.pressure.add(origin);
+  const twist=i===0 ? f.leftTwist : f.rightTwist;
+  if (twist) {
+    const {qx:x,qy:y,qz:z,qw:w}=f;
+    p.couple.set(2*(x*y-w*z),1-2*(x*x+z*z),2*(y*z+w*x)).multiplyScalar(twist);
+  } else p.couple.set(0,0,0);
+}
+
 // Absolute endpoint accelerations, including motion of the tracking origin.
 // For a uniform rod integrate (r-joint) × (a-g) over its length. Both r
 // and a vary linearly along the rod; the cross terms carry its spin inertia.
@@ -37,6 +53,7 @@ export function inverseDynamics(mass,step) {
     moment.crossVectors(arm.subVectors(pressure,ankle),push).add(leg.couple);
     rod(ankle,heel,toe,acc.heel,acc.toe,footShare);
     out.ankleTorque=moment.length();
+    if (leg.lateral) out.plantar=moment.dot(leg.lateral);
     // Shank on foot = m(a_COM - g) - board on foot. Resolve in the
     // moving shin frame: positive toward the ankle means compression.
     sum.copy(acc.heel).add(acc.toe).multiplyScalar(mass*footShare/2).add(push);
@@ -50,13 +67,69 @@ export function inverseDynamics(mass,step) {
     moment.add(cross);
     rod(knee,knee,ankle,acc.knee,acc.ankle,shinShare);
     axis.crossVectors(arm.subVectors(hip,knee),sum.subVectors(ankle,knee)).normalize();
-    out.kneeTorque=Math.abs(moment.dot(axis));
+    out.extension=moment.dot(axis);
+    out.kneeTorque=Math.abs(out.extension);
     // Angular motion relative to the adjoining link, not deck rotation.
     // Great-circle angle of the shin in sole coordinates includes banking.
     out.kneeSpeed=1000*Math.abs(leg.flex-prev.flex);
     const h=Math.sin((leg.bank-prev.bank)/2)**2+
       Math.cos(leg.bank)*Math.cos(prev.bank)*Math.sin((leg.bend-prev.bend)/2)**2;
     out.ankleSpeed=2000*Math.asin(Math.sqrt(Math.min(1,h)));
+  };
+}
+
+// Anderson et al. (2007), Eq. 9 and Table 3, 18–25 F active curves.
+// https://pmc.ncbi.nlm.nih.gov/articles/PMC6820133/  Use the shape and
+// opposing strength ratio, not an unscaled population torque as a stop.
+const extension=[1,1.187,1.274,1.393,3.623,.173];
+const flexion=[.080/.159,.873,.635,1.698,4.412,.175];
+const plantar=[1,1.399,.424,.862,3.109,.189];
+const dorsal=[.027/.104,1.079,-.302,.864,2.399,.771];
+
+// Descent step on log(1 + (moment / available torque)²) at fixed load
+// and speed. Restrict the strength estimate to the dynamometer range;
+// a tuck outside it is not evidence that the joint has zero capacity.
+function adjust(q,velocity,moment,peak,curve,low,high) {
+  const [ratio,k,optimum,a,b,e]=curve;
+  const x=k*(Math.max(low,Math.min(high,q))-optimum);
+  const v=Math.min(8.73,Math.abs(velocity));
+  const hill=(2*a*b+v*(b-3*a))/(2*a*b+v*(2*b-4*a));
+  const capacity=peak*ratio*Math.cos(x)*hill*(velocity<0 ? 1+e*v : 1);
+  const effort=moment*moment/(moment*moment+capacity*capacity);
+  return -.025*effort*k*Math.tan(x);
+}
+
+// Evaluate the actual projected links, not the target leg angles. Use
+// the same ankle-to-toe mass rod as the skin's centroid constraint.
+export function poseEffort(model,dt,footOffset) {
+  const solve=inverseDynamics(model.riderMass,dt), demand={}, origin=point();
+  const ring=Array.from({length:3},()=>[limb(),limb()]);
+  for (const pair of ring) for (const p of pair) p.lateral=point();
+  const {settings}=model;
+  return (pose,frame,knot,path,start)=>{
+    origin.set(frame.x,0,frame.z);
+    for (const l of pose.links) {
+      const i=l.i, p=ring[knot%3][i];
+      p.hip.copy(pose.root).add(l.offset).add(origin);
+      p.knee.copy(p.hip).add(l.thigh);
+      p.ankle.copy(p.knee).add(l.shin);
+      p.heel.copy(p.ankle);
+      p.toe.copy(footOffset);
+      if (i) p.toe.x*=-1;
+      p.toe.applyQuaternion(l.foot).add(p.ankle);
+      p.lateral.set(1,0,0).applyQuaternion(l.foot);
+      p.flex=l.flex.value; p.bend=l.bend.value; p.bank=l.tilt.value;
+      contact(p,frame,i,origin);
+      if (knot<2) continue;
+      const a=ring[(knot+1)%3][i], b=ring[(knot+2)%3][i];
+      solve(a,b,p,b,a,demand);
+      const {extension:m,plantar:n}=demand;
+      const knee=(a.flex-p.flex)*500/dt, ankle=(a.bend-p.bend)*500/dt;
+      path[start+l.flex.index]+=adjust(b.flex,m>=0?knee:-knee,m,settings.kneeTorque,
+        m>=0?extension:flexion,0,1.8);
+      path[start+l.bend.index]+=adjust(b.bend,n>=0?ankle:-ankle,n,settings.ankleTorque,
+        n>=0?plantar:dorsal,-.6,.5);
+    }
   };
 }
 
@@ -82,19 +155,7 @@ export function jointDemand(model) {
         p.hip.copy(l.hip).add(origin);
         for (const k of ends) p[k].copy(l[k]).add(origin);
         p.flex=l.flex; p.bend=l.bend; p.bank=l.bank;
-        if (i===0) {
-          p.pressure.set(f.leftPointX,f.y+f.leftPointY,f.leftPointZ);
-          p.push.set(f.leftForceX,-f.left,f.leftForceZ);
-        } else {
-          p.pressure.set(f.rightPointX,f.y+f.rightPointY,f.rightPointZ);
-          p.push.set(f.rightForceX,-f.right,f.rightForceZ);
-        }
-        p.pressure.add(origin);
-        const twist=i===0 ? f.leftTwist : f.rightTwist;
-        if (twist) {
-          const {qx:x,qy:y,qz:z,qw:w}=f;
-          p.couple.set(2*(x*y-w*z),1-2*(x*x+z*z),2*(y*z+w*x)).multiplyScalar(twist);
-        } else p.couple.set(0,0,0);
+        contact(p,f,i,origin);
       }
     }
     for (let i=0;i<2;i++) {

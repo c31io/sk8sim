@@ -21,7 +21,10 @@ const ballOffset=[.035,.035,-.005,.070,.033,.033];
 const rearOffset=[0,0,0,-.040,-.025,.025];
 // Fitted net drive impulse per kg, not launch velocity. Lower the drive
 // and peak snap together, leaving room for the catch and wheel clearance.
-const obstacleSpeed=[2.57,2.875,2.76,2.69,2.435,2.435];
+const obstacleSpeed=[2.57,2.875,2.76,2.69,2.36,2.36];
+// The bone and the turning catch need more leg reach at touchdown.
+// Pair the starting height with the impulse, not a translation in flight.
+const crouch=[.61,.58,.61,.61,.58,.58];
 // Use the outside of the forefoot for leverage on the shorter tail.
 // The ball marker stays at the chosen setup position.
 const tailPressure=[0,.020,.016,.005,.024,.024];
@@ -180,7 +183,7 @@ function experiment(trick,mode,settings) {
   return {trick,pulses,returns,direction,end,lead,jumpImpulse,travel,snap,overlap,popWidth:pop<0 ? overlap : popWidth,duration:snap+1110,
     // In a loaded squat the hips sit low but the trunk still carries
     // most of the mass. Measure the start from the deck center.
-    riderMass,riderOffset:[(feet[0].x+feet[1].x)/2,.018+(trick ? .55 : .48),(pulses[0].point[2]+pulses[1].point[2])/2],
+    riderMass,riderOffset:[(feet[0].x+feet[1].x)/2,.018+crouch[trick],(pulses[0].point[2]+pulses[1].point[2])/2],
     gripUntil:snap,velocity:[direction*3.6,0,0],stiffness:settings.stiffness,carve:hand*settings.carve,
     wind:[direction*wind,0,hand*crosswind],density:air ? 1.225 : 0};
 }
@@ -421,13 +424,15 @@ function rideAway(run,result,settings,paths,returns,catchTime) {
   trucks.clearance=contact.clearance;
   trucks.time=land;
   const hand=settings.hand*Math.sign(nose);
-  // For a symmetric stop the COM drops v*T/2. Use the available stroke
-  // above a deep tuck, up to 300 ms. Air and deck motion remain integrated.
+  // A symmetric stop drops the COM by v*T/2. Reserve room for the
+  // knees instead of using the airborne tuck as a loaded squat.
   const speed=Math.max(0,-contact.riderVy);
-  const travel=contact.riderY-contact.y-.38;
-  const ramp=40;
+  const travel=contact.riderY-contact.y-.54;
   const absorb=speed ? Math.min(300,Math.floor(2000*travel/speed)) : 300;
-  if (absorb<2*ramp) return null;
+  if (travel<0 || absorb<80) return null;
+  // Keep a plateau on short strokes; shrinking the entire plateau
+  // to zero would double the peak load for the same impulse.
+  const ramp=Math.min(40,Math.floor(.21*absorb));
   // The saved touchdown frame already includes that substep's forces.
   // Start the full absorption curve on the next 0.5 ms step.
   const resume=land+.5;

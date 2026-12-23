@@ -297,14 +297,27 @@ for (const stance of [0,1]) {
 }
 const feasible=attempt(0,0);
 assert.ok(!feasible.joints.first && feasible.landing && feasible.finish>feasible.land);
-const delayed=attempt(0,0,{...preset(0,0),kneeTorque:38});
+const delayed=attempt(0,0,{...preset(0,0),ankleTorque:30});
 assert.ok(delayed.finish>=feasible.land && delayed.joints.first && !delayed.landing,'failure during absorption cannot count as a roll-away');
 
 // No trick presets in these tests. Independently check F=ma, r×J, conservation,
 // aerodynamics and contact response using isolated initial-value problems.
 const free = {position:[0,2,0],velocity:[3,0,0],duration:250,density:0};
+// Same impulse over different times. With no gravity, wind or ground,
+// shoe work is the kinetic energy gained by the two translating masses.
+for (const width of [10,80]) {
+  const pulses=[{foot:1,point:[0,0,0],force:[0,-4000/width,0],start:0,width,flat:true}];
+  const run=solve({...free,riderMass:40,gravity:0,velocity:[3,1,0],pulses});
+  near(run.at(0).rightWork,0);
+  near(run.at(width).rightWork,8*(1/2.25+1/40));
+  near(run.at(width).leftWork,0);
+  const stopped=run.at(250).rightWork;
+  run.integrate(pulses,250,width/2);
+  near(run.at(250).rightWork,stopped);
+}
 const fall = solve(free);
 near(fall.at(250).x,.75);
+near(fall.at(250).rightWork,0);
 near(fall.at(250).vy-fall.at(0).vy,-9.81*.25);
 near(fall.at(250).y,2.018-9.81*.25**2/2,.001);
 const tumbling = solve({...free,momentum:[.1,.3,-.25]});
@@ -317,6 +330,7 @@ for (const sign of [-1,1]) {
   const pulse={point:[sign*.2,0,0],force:[0,-450,0],start:0,width:.5,flat:true};
   const f=solve({...free,gravity:0,pulses:[pulse]}).at(200);
   near(f.vy,-.1); near(f.lz,-sign*.045); near(f.lx,0);
+  near(f.leftWork,.5*(2.25*f.vy**2+f.lz**2/.115));
 }
 // Rotate the application point with the deck, not the world-space push.
 const half=Math.SQRT1_2;
@@ -350,8 +364,10 @@ for (const t of [0,250]) {
 }
 // A pure shoe couple checks spin without changing lateral velocity.
 for (const spin of [-.1,.1,.0001]) {
-  const f=solve({...free,gravity:0,momentum:[0,spin,0],riderMass:65,riderOffset:[0,.75,0],
-    pulses:[{point:[0,.024,0],force:[0,-200,0],start:0,width:.5,flat:true,brakeRadius:.02}]}).at(0);
+  const run=solve({...free,gravity:0,momentum:[0,spin,0],riderMass:65,riderOffset:[0,.75,0],
+    pulses:[{point:[0,.024,0],force:[0,-200,0],start:0,width:.5,flat:true,brakeRadius:.02}]});
+  const f=run.at(0);
+  near(run.at(1).leftWork,.005*(1/2.25+1/65)+(f.ly**2-spin**2)/.248);
   near(f.ly,Math.sign(spin)*Math.max(0,Math.abs(spin)-.0016));
   near(f.leftTwist*.0005,f.ly-spin);
   near(f.riderLy+f.ly,spin);
@@ -786,7 +802,8 @@ function checkBody(m,t) {
   near(center.x+f.x,f.riderX); near(center.y,f.riderY); near(center.z+f.z,f.riderZ);
   if (t===0) {
     for (const {hip,knee} of b.legs) {
-      assert.ok(hip.y<knee.y && knee.y<center.y && center.y<b.upper.y,'squat must carry the upper mass above the knees');
+      assert.ok(hip.y>knee.y-.025 && knee.y<center.y && center.y<b.upper.y,
+        'start near parallel or higher, carrying the upper mass above the knees');
     }
   }
   for (const axis of ['x','y','z']) {
@@ -865,18 +882,20 @@ function checkObstacle(m,id) {
       assert.ok(opening>15/deg && opening<40/deg,`${id}: open hips toward the extended shoe`);
       assert.ok(trail.knee.y>trail.hip.y+.04 && (trail.knee.x-trail.ankle.x)*m.end>.07 &&
         (lead.knee.x-body.center.x)*-m.end>.2,`${id}: fold the rear knee up and keep the guide knee forward`);
-      // The shoe follows the kick, not the world vertical or the shin.
+      // The kick tips down under the extending leg. Do not force the
+      // ball and heel flat at the expense of ankle alignment.
       const inverse=new Quaternion(f.qx,f.qy,f.qz,f.qw).invert();
       const front=joints[i].position.clone();
       front.y-=f.y;
       front.applyQuaternion(inverse);
       const orientation=inverse.multiply(joints[i].quaternion);
-      const sole=new Vector3(0,-1,0).applyQuaternion(orientation);
+      assert.ok(Math.hypot(lead.bend,lead.bank)<15/deg &&
+        (lead.ankle.x-joints[i].position.x)*m.end>0,`${id}: straight ankle over the trailing side of the ball`);
       const gapAtKick=soleGap(front,orientation,i,p.shoe);
       assert.ok(m.level<m.catchTime && f.pitch*m.end>20/deg && front.x*-m.end>.33 &&
         lead.flex<45/deg && joints[1-i].position.y-joints[i].position.y>.18,
         `${id}: extend the guide leg and tuck the pop foot`);
-      assert.ok(sole.y<-.93 && gapAtKick>=0 && gapAtKick<.004,
+      assert.ok(gapAtKick>=0 && gapAtKick<.004,
         `${id}: guide sole stays against the grip`);
       const level=m.at(m.level), landing=m.at(m.land);
       assert.ok((level.z-level.riderZ)*p.hand>.015 && (f.z-f.riderZ)*p.hand>.02 &&
@@ -1009,7 +1028,10 @@ for (const [trick,name] of tricks.entries()) for (const [stance,rider] of stance
     near(guide[`${other}ForceZ`]/guide[other],strike.force[2]/-strike.force[1]);
   }
   const absorb=landing.rolling-m.land;
-  assert.ok(absorb*(-f.riderVy)/2000<=f.riderY-f.y-.38,`${id}: enough travel to absorb the drop`);
+  assert.ok(absorb*(-f.riderVy)/2000<=f.riderY-f.y-.54 && bottom.riderY-bottom.y>.535,
+    `${id}: absorb the drop without bottoming out in a deep tuck`);
+  assert.ok(f.leftWork+f.rightWork>0 && bottom.leftWork+bottom.rightWork<f.leftWork+f.rightWork &&
+    exit.leftWork+exit.rightWork>bottom.leftWork+bottom.rightWork,`${id}: launch, absorb, then do work to stand`);
   const peak=m.at(m.land+Math.floor(absorb/2)), late=m.at(landing.rolling-10);
   assert.ok(peak.left+peak.right>late.left+late.right && late.left+late.right>weight,`${id}: brake then unload`);
   const halfSinePeak=weight-40*f.riderVy*Math.PI*500/absorb;

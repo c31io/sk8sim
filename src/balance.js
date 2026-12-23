@@ -1,4 +1,5 @@
 import { Quaternion, Vector3 } from 'three/webgpu';
+import { poseEffort } from './actuation.js';
 
 const X=new Vector3(1,0,0), Y=new Vector3(0,1,0), Z=new Vector3(0,0,1);
 // Same leg mass fractions as the dynamics. The remaining 67.8% is
@@ -30,6 +31,7 @@ export function balancePose(bind,legs) {
   const params=[], r=new Float64Array(6), A=new Float64Array(42);
   function angle(low,high,weight) {
     const p={low:low*rad,high:high*rad,weight,value:0,step:0,blocked:false,axis:new Vector3(),jac:new Float64Array(6)};
+    p.index=params.length;
     params.push(p);
     return p;
   }
@@ -42,8 +44,8 @@ export function balancePose(bind,legs) {
   const swivel=angle(-28,28,.9), open=angle(-26,26,.7);
   const hinge=angle(0,60,.26), bank=angle(-28,28,.42), hike=angle(-34,34,.55);
   const links=legs.map((rig,i)=>({rig,i,
-    pitch:angle(-24,24,.22),roll:angle(-20,20,.05),bend:angle(-50,38,1),tilt:angle(-30,30,.8),
-    twist:angle(-60,60,.45),flex:angle(5,150,1),foot:new Quaternion(),
+    pitch:angle(-24,24,.22),roll:angle(-20,20,.05),bend:angle(-50,38,.08),tilt:angle(-30,30,.08),
+    twist:angle(-60,60,.45),flex:angle(5,150,.08),foot:new Quaternion(),
     offset:new Vector3(),thigh:new Vector3(),shin:new Vector3(),upper:new Quaternion(),lower:new Quaternion()}));
   result.links=links;
   const trunk=[hinge,bank];
@@ -103,7 +105,7 @@ export function balancePose(bind,legs) {
       return;
     }
   }
-  function solve(body,soles,upper,aim,free,seed,out) {
+  function solve(body,soles,upper,aim,free,ground,seed,out) {
     const [left,right]=body.legs;
     delta.subVectors(left.hip,right.hip).normalize();
     const yaw=Math.atan2(-delta.z,delta.x);
@@ -116,13 +118,16 @@ export function balancePose(bind,legs) {
     tuck.value=swivel.value=open.value=swing.value=reach.value=0;
     for (const l of links) {
       const {i,foot}=l, leg=body.legs[i];
+      // The unloaded knee can tuck farther than either supported squat.
+      l.flex.high=(150-28*ground)*rad;
       // Heel can swing about the ball only between release and catch.
       l.roll.high=free*20*rad; l.roll.low=-l.roll.high;
       l.pitch.high=free*24*rad; l.pitch.low=-l.pitch.high;
       if (seed) continue;
       l.pitch.value=l.roll.value=0;
       foot.copy(soles[i].quaternion);
-      l.flex.value=leg.flex; l.bend.value=clamp(leg.bend, l.bend.low,l.bend.high); l.tilt.value=-leg.bank;
+      l.flex.value=Math.min(leg.flex,l.flex.high);
+      l.bend.value=clamp(leg.bend,l.bend.low,l.bend.high); l.tilt.value=-leg.bank;
       q.copy(foot).multiply(spin.setFromAxisAngle(X,l.bend.value)).multiply(spin.setFromAxisAngle(Z,l.tilt.value)).invert();
       plane.crossVectors(delta.subVectors(leg.hip,leg.knee),along.subVectors(leg.knee,leg.ankle)).applyQuaternion(q);
       l.twist.value=clamp(Math.atan2(-plane.z,plane.x),l.twist.low,l.twist.high);
@@ -186,7 +191,7 @@ export function balancePose(bind,legs) {
         delta.toArray(r,3*l.i);
         error+=delta.lengthSq();
       }
-      if (error<1e-9 || iter===48) {
+      if (error<1e-9 || iter===72) {
         if (out) for (let i=0;i<params.length;i++) out[i]=params[i].value;
         return result;
       }
@@ -216,25 +221,63 @@ export function balancePose(bind,legs) {
     const seed=new Float64Array(n);
     let path=new Float64Array((last+1)*n), next=new Float64Array(path.length);
     const free=t=>clamp(Math.min((t-model.release)/65,((model.catchTime??model.land)-t)/30),0,1);
-    for (let pass=0;pass<3;pass++) {
+    const ground=t=>clamp(Math.max((model.snap-t)/100,(t-model.land)/70),0,1);
+    const effort=poseEffort(model,dt,footOffset);
+    // Propagate the reach required at a straight knee back into the
+    // approach and forward into recovery. Limit ankle changes in both
+    // axes together. The final contact projection has priority over
+    // these rates: the skin is not the hard feasibility test in Legs.
+    function slew(start,step) {
+      for (let i=start+step;i>=0 && i<=last;i+=step) for (const l of links) {
+        const prev=(i-step)*n, curr=i*n;
+        const dk=dt*.001*model.settings.kneeSpeed;
+        path[curr+l.flex.index]=Math.min(path[curr+l.flex.index],path[prev+l.flex.index]+dk);
+        const x=l.bend.index, y=l.tilt.index;
+        const dx=path[curr+x]-path[prev+x], dy=path[curr+y]-path[prev+y];
+        const distance=Math.hypot(dx,dy), da=dt*.001*model.settings.ankleSpeed;
+        if (distance>da) {
+          path[curr+x]=path[prev+x]+dx*da/distance;
+          path[curr+y]=path[prev+y]+dy*da/distance;
+        }
+      }
+    }
+    // Alternate local effort descent and time smoothing with the
+    // six contact equations. No new per-frame animation controls.
+    const passes=5;
+    for (let pass=0;pass<passes;pass++) {
+      if (pass>1) { slew(0,1); slew(last,-1); }
+      const radius=pass>1 ? 2 : 5;
       for (let i=0;i<=last;i++) {
         const t=Math.min(i*dt,model.finish);
         const body=model.moveFeet(feet,model.at(t,frame),t);
         if (pass) {
           seed.fill(0);
-          for (let j=i-5;j<=i+5;j++) {
+          for (let j=i-radius;j<=i+radius;j++) {
             const start=clamp(j,0,last)*n;
-            for (let k=0;k<n;k++) seed[k]+=path[start+k]/11;
+            for (let k=0;k<n;k++) seed[k]+=path[start+k]/(2*radius+1);
           }
         }
-        solve(body,feet,armMotion(t,body),gaze(t,body,frame),free(t),pass ? seed : null,next.subarray(i*n,(i+1)*n));
+        const pose=solve(body,feet,armMotion(t,body),gaze(t,body,frame),free(t),ground(t),
+          pass ? seed : null,next.subarray(i*n,(i+1)*n));
+        if (pass===passes-1) continue;
+        // A leg raised out to the side needs the pelvis to turn with
+        // it. Descend on abduction beyond 45° about the two hip-line
+        // axes; the next projection closes both feet around the COM.
+        for (const l of links) {
+          const abduction=Math.asin(clamp(l.offset.dot(l.thigh)/(half*l.rig.upper),-1,1));
+          if (abduction<=45*rad) continue;
+          delta.crossVectors(l.offset,l.thigh).normalize().multiplyScalar(abduction-45*rad);
+          next[i*n+open.index]-=delta.y;
+          next[i*n+hike.index]-=delta.dot(hike.axis);
+        }
+        if (pass && t===i*dt) effort(pose,frame,i,next,(i-1)*n);
       }
       const previous=path; path=next; next=previous;
     }
     return (body,soles,time)=>{
       const s=Math.min(time/dt,last), i=Math.floor(s), j=Math.min(last,i+1);
       for (let k=0;k<n;k++) seed[k]=path[i*n+k]*(1-s+i)+path[j*n+k]*(s-i);
-      return solve(body,soles,armMotion(time,body),gaze(time,body,model.at(time,frame)),free(time),seed);
+      return solve(body,soles,armMotion(time,body),gaze(time,body,model.at(time,frame)),free(time),ground(time),seed);
     };
   };
 }
