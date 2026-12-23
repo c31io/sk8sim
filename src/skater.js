@@ -69,7 +69,8 @@ export function animateSkater({mesh,bind,bones,locks}) {
     const arm=bones.get(side+'腕'), elbow=bones.get(side+'ひじ');
     const humerus=bind.get(elbow.name).clone().sub(bind.get(arm.name)).normalize();
     const forearm=bind.get(side+'手首').clone().sub(bind.get(elbow.name)).normalize();
-    return {arm,elbow,humerus,forearm,hand:handPose(bones,bind,side)};
+    return {arm,elbow,humerus,forearm,hand:handPose(bones,bind,side),
+      shoulder:bones.get(side+'肩'),cancel:bones.get(side+'肩C')};
   });
   const balance=balancePose(bind,legs);
   const dress=dressMotion(mesh,bones,hipCenter);
@@ -95,8 +96,10 @@ export function animateSkater({mesh,bind,bones,locks}) {
     head.quaternion.copy(neck.quaternion);
 
     for (let i=0;i<2;i++) {
-      const {arm,elbow,humerus,forearm,hand}=arms[i];
-      const {upper,fore}=pose.arms[i];
+      const {arm,elbow,humerus,forearm,hand,shoulder,cancel}=arms[i];
+      const {upper,fore,clavicle}=pose.arms[i];
+      shoulder.quaternion.copy(clavicle);
+      cancel.quaternion.copy(clavicle).invert();
       delta.copy(upper).applyQuaternion(inverse);
       arm.quaternion.setFromUnitVectors(humerus,delta);
       delta.copy(fore).applyQuaternion(inverse).applyQuaternion(lower.copy(arm.quaternion).invert());

@@ -1,4 +1,5 @@
 import { MathUtils, Quaternion, Vector3 } from 'three/webgpu';
+import { hipSurface } from './hip-skin.js';
 
 const point=()=>new Vector3();
 const up=new Vector3(0,1,0);
@@ -42,81 +43,6 @@ function fabric(mesh) {
     edges.push({a:a.p,b:b.p,length:1.15*a.rest.distanceTo(b.rest)});
   }
   return {particles,edges,samples,offset,first,last};
-}
-
-// The fitted panel has no corrective morph. Linear skinning rolls its
-// entire back under the pelvis at high flexion. Spread that bend between
-// the waist and the free thigh instead, leaving the joint pivots alone.
-function hipSurface(mesh,hipCenter,legs) {
-  const {position,shorts,drape}=mesh.geometry.attributes;
-  const samples=[];
-  const rest=point(), skinned=point(), target=point(), other=point(), innerPoint=point();
-  const rotation=new Quaternion();
-  const halfWidth=legs[0].hip.position.x;
-  for (let i=0;i<position.count;i++) {
-    if (!shorts.getX(i)) continue;
-    rest.fromBufferAttribute(position,i).sub(hipCenter);
-    const {x,y,z}=rest;
-    // The inner seam has nearly rigid thigh weights within millimetres
-    // of a shared pelvis vertex. Distribute the turn over both layers
-    // (skin and fitted fabric) before separating into the two legs.
-    const rear=MathUtils.smoothstep(-z,.008,.064);
-    const inner=1-MathUtils.smoothstep(Math.abs(x),.05,.10);
-    const mask=Math.max(rear,inner)*MathUtils.smoothstep(y,-.16,-.085)
-      *(1-MathUtils.smoothstep(y,.005,.075))*(1-MathUtils.smoothstep(Math.abs(x),.115,.155));
-    if (!mask) continue;
-    const width=halfWidth*MathUtils.smoothstep(y,-.16,-.075);
-    samples.push({i,rest:rest.clone(),mask,rear,left:MathUtils.smoothstep(x,-width,width),
-      bend:MathUtils.smoothstep(-y,-.074,.13)});
-  }
-
-  function wrap(out,leg,sample,x) {
-    const {bend,rear,rest}=sample;
-    // Allow compression on the inside of the bend, not on its outer arc.
-    if (rear<1) {
-      innerPoint.copy(rest);
-      innerPoint.x-=x;
-      innerPoint.applyQuaternion(leg.hip.quaternion);
-      innerPoint.x+=x;
-      innerPoint.lerp(rest,1-bend);
-      if (!rear) return out.copy(innerPoint);
-    }
-    out.copy(rest);
-    out.x-=x;
-    out.applyQuaternion(rotation.identity().slerp(leg.hip.quaternion,bend));
-    // In a tuck the lower panel spans the bend under tension instead
-    // of following a circular arc. Keep both ends and hip width fixed.
-    const span=1-2*bend*bend*(1-bend)*leg.flex;
-    out.y*=span;
-    out.z*=span;
-    out.x+=x;
-    if (rear<1) out.lerp(innerPoint,1-rear);
-  }
-
-  return (seat,pelvis,rise,back)=>{
-    for (const leg of legs) {
-      leg.flex=MathUtils.smoothstep(leg.axis.dot(rise),-.85,.55);
-      leg.depth=0;
-    }
-    for (const sample of samples) {
-      const {i,left,mask}=sample;
-      const flex=MathUtils.lerp(legs[1].flex,legs[0].flex,left);
-      mesh.applyBoneTransform(i,skinned.fromBufferAttribute(position,i));
-      if (left) wrap(target,legs[0],sample,halfWidth);
-      if (left<1) {
-        wrap(other,legs[1],sample,-halfWidth);
-        if (left) target.lerp(other,1-left);
-        else target.copy(other);
-      }
-      target.applyQuaternion(pelvis).add(seat).sub(skinned).multiplyScalar(mask*flex);
-      drape.setXYZ(i,target.x,target.y,target.z);
-      if (!sample.rear) continue;
-      const depth=target.add(skinned).sub(seat).dot(back);
-      const leg=legs[left>.5 ? 0 : 1];
-      leg.depth=Math.max(leg.depth,depth);
-    }
-    drape.addUpdateRange(samples[0].i*3,(samples.at(-1).i-samples[0].i+1)*3);
-  };
 }
 
 // Sixteen continuous columns, not the almost unweighted *_skirtA/B/C
@@ -207,7 +133,7 @@ export function dressMotion(mesh,bones,hipCenter) {
     across.set(1,0,0).applyQuaternion(rotation);
     rise.copy(up).applyQuaternion(rotation);
     offset.clearUpdateRanges();
-    fitHips(seat,rotation,rise,back);
+    fitHips(rotation);
     side.subVectors(legs[0].start,legs[1].start).setY(0).normalize();
     forward.crossVectors(side,up);
     yaw.setFromAxisAngle(up,Math.atan2(-side.z,side.x));
