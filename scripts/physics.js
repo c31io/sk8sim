@@ -174,10 +174,19 @@ function checkShoveApproach(m,id) {
     // the board. Measure the actual sole relative to the moving rider.
     const release=m.pulses.findLast(p=>p.strike && p.foot===i);
     let peak=-Infinity, toeReach=0, low=Infinity;
+    const lastBall=new Vector3();
     for (let t=Math.ceil(m.strike+release.start+release.width);t<grip.plant;t++) {
       const f=m.at(t);
       m.moveFeet(shoes,f,t);
       const shoe=shoes[i], ball=shoe.position;
+      if (i===rear) {
+        // Measure the whole recovery, not just the 470–540 ms crossover.
+        // Remove rolling and lateral drift but retain the actual lift.
+        point.set(ball.x+f.x-f.riderX,ball.y,ball.z+f.z-f.riderZ);
+        if (peak>-Infinity) assert.ok(point.distanceTo(lastBall)<.005,
+          `${id}: rear shoe moving faster than 5 m/s at ${t} ms`);
+        lastBall.copy(point);
+      }
       if (ball.y>peak) {
         peak=ball.y;
         toeReach=(ball.z+f.z-f.riderZ)*m.settings.hand;

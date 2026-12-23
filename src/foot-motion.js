@@ -13,6 +13,19 @@ const mix = (a,b,t) => a+(b-a)*t;
 const ramp = t => t<=-5 ? 0 : t<5 ? (t+5)**2/20 : t;
 const pose = () => ({position:new Vector3(),quaternion:new Quaternion()});
 
+// Integrate two linear velocity ramps with a constant-speed crossing
+// between them. Solve the crossing speed from the distance (m, ms).
+function glide(duration,turn,start,end,v0,v1) {
+  const brake=.20*duration;
+  const v=(end-start-.5*(turn*v0+brake*v1))/(duration-.5*(turn+brake));
+  return t=>{
+    if (t<turn) return start+t*(v0+.5*(v-v0)*t/turn);
+    const left=duration-t;
+    if (left<brake) return end-left*(v1+.5*(v-v1)*left/brake);
+    return start+v*t+.5*turn*(v0-v);
+  };
+}
+
 // The shoe origin is the ball marker. Build the intended trajectories,
 // then solve both legs together around the externally integrated COM.
 export function footMotion(model) {
@@ -180,16 +193,29 @@ export function footMotion(model) {
     const free=check ? strike+check.start+check.width : off;
     const unload=check ? at(free) : release;
     const startToe=anchor.z;
+    let vx,vy,vz;
     if (check) {
       first.quaternion.set(release.qx,release.qy,release.qz,release.qw).invert().multiply(from.quaternion);
+      if (intercept) {
+        const before=at(free-1);
+        scoopThrough(from,before,free-1);
+        vx=from.position.x+before.x-before.riderX;
+        vy=from.position.y;
+        vz=from.position.z+before.z-before.riderZ;
+      }
       scoopThrough(from,unload,free);
+      if (intercept) {
+        vx=from.position.x+unload.x-unload.riderX-vx;
+        vy=from.position.y-vy;
+        vz=from.position.z+unload.z-unload.riderZ-vz;
+      }
     }
     function scoopThrough(out,frame,time) {
       const u=smooth((time-off)/(strike+check.start-off));
       const x=mix(push.point[0],check.point[0],u), z=mix(push.point[2],check.point[2],u);
       // Let the ankle unwind as the grip turns beneath the toe pad.
       planted(out,frame,x,z,initial-.75*frame.yaw,true);
-      out.quaternion.multiply(rotation.setFromAxisAngle(lateral,.55));
+      out.quaternion.multiply(rotation.setFromAxisAngle(lateral,.60));
       if (u<1) out.quaternion.slerp(rotation.multiplyQuaternions(board,first.quaternion),1-u);
       anchor.set(0,0,mix(startToe,.269*shoe,u));
       out.position.sub(shift.copy(anchor).applyQuaternion(out.quaternion));
@@ -360,38 +386,66 @@ export function footMotion(model) {
     }
     const sweep=shove && foot.pop ? (trick===5 ? hand : -hand)*.115*spinScale : 0;
     if (shove && intercept) {
-      // One lift and descent per shoe. The rear leg folds later, after
-      // its toe has finished checking the pitch of the departing kick.
-      const crest=foot.pop ? .46 : .53;
-      const peak=to.position.y+.34*shoe;
-      const across=foot.pop ? sweep : hand*.08;
+      // The guide clears the pocket first. The rear toe leaves the rising
+      // tail later, sometimes already on the side it needs to clear.
+      const x0=from.position.x+startX, z0=from.position.z+startZ;
+      const outside=check && sweep*z0>0;
+      const crest=check ? (outside ? .36 : .66) : .53;
+      const peak=to.position.y+(check ? .24 : .34)*shoe;
+      const track=meet-30, travel=track-free;
+      let reachX,reachZ;
+      if (check && travel>0) {
+        // Match the moving grip over the last 30 ms. Sample its position
+        // and tangent in the same rider-relative frame as the releasing toe.
+        const sample={};
+        function incoming(time) {
+          at(time,sample);
+          board.set(sample.qx,sample.qy,sample.qz,sample.qw);
+          shift.copy(grip.position).applyQuaternion(board);
+          shift.x+=sample.x-sample.riderX;
+          shift.z+=sample.z-sample.riderZ;
+        }
+        incoming(track);
+        const x1=shift.x,z1=shift.z;
+        incoming(track-1);
+        // A toe-side release already outside the rider has room for a
+        // longer turn. Otherwise leave most of the flight for the crossing.
+        const turn=travel*(outside && trick===5 ? .375 : .12);
+        reachX=glide(travel,turn,x0,x1,vx,x1-shift.x);
+        reachZ=glide(travel,turn,z0,z1,vz,z1-shift.z);
+      }
       return (out,frame,time)=>{
         if (time<=free) return pushOff(out,frame,time);
         if (time>=meet) return seat(out,frame,time);
-        const u=(time-free)/flight, drift=smooth(u);
+        const dt=time-free, u=dt/flight, drift=smooth(u);
         const rise=u/crest, fall=(u-crest)/(1-crest);
         const fold=fall<0 ? smooth(rise) : 1-smooth(fall);
         freeAnkle(u);
-        // Sweep relative to the rider, not the rotating deck. Splay the
-        // tucked leg to leave room for the heel on a frontside shove.
-        const x=mix(from.position.x+startX,to.position.x+endX,drift);
-        const z=mix(from.position.z+startZ,to.position.z+endZ,drift);
-        out.position.x=frame.riderX-frame.x+x+(foot.pop ? end*.10*fold : 0);
-        out.position.z=frame.riderZ-frame.z+mix(z,across,fold);
-        out.position.y=fall<0 ? mix(peak,from.position.y,(1-rise)**2*(foot.pop ? 1+rise : 1))
-          : mix(peak,to.position.y,fall*fall);
-        out.quaternion.slerpQuaternions(from.quaternion,airborne,smooth(u/.45)).slerp(to.quaternion,drift);
-
-        // Begin reaching along the deck while the ankle unwinds. Keep
-        // the lateral sweep clear of the turning truck until near the crest.
+        board.set(frame.qx,frame.qy,frame.qz,frame.qw);
+        shift.copy(grip.position).applyQuaternion(board);
         const follow=smooth((u-.10)/.74);
-        if (follow) {
-          board.set(frame.qx,frame.qy,frame.qz,frame.qw);
-          shift.copy(grip.position).applyQuaternion(board);
-          out.position.x=mix(out.position.x,shift.x,follow);
-          out.position.z=mix(out.position.z,shift.z,smooth((u-.42)/.42));
-          out.quaternion.slerp(rotation.multiplyQuaternions(board,grip.quaternion),follow*follow);
+        if (check) {
+          if (time<track) {
+            // Splay the knee for heel clearance, unwinding before tracking.
+            out.position.x=frame.riderX-frame.x+reachX(dt)+end*.065*fold*(1-smooth(dt/travel));
+            out.position.z=frame.riderZ-frame.z+reachZ(dt);
+          } else {
+            out.position.x=shift.x;
+            out.position.z=shift.z;
+          }
+        } else {
+          const x=mix(x0,to.position.x+endX,drift);
+          const z=mix(z0,to.position.z+endZ,drift);
+          out.position.x=mix(frame.riderX-frame.x+x,shift.x,follow);
+          out.position.z=mix(frame.riderZ-frame.z+mix(z,hand*.08,fold),shift.z,smooth((u-.42)/.42));
         }
+        // Carry the loaded toe's vertical speed into a single lift, with
+        // zero vertical speed at the crest and no pause on the way down.
+        if (fall>=0) out.position.y=mix(peak,to.position.y,fall*fall);
+        else if (check) out.position.y=mix(from.position.y,peak,fold)+vy*dt*(1-rise)**2;
+        else out.position.y=mix(peak,from.position.y,(1-rise)**2);
+        out.quaternion.slerpQuaternions(from.quaternion,airborne,smooth(u/(check ? .5 : .45))).slerp(to.quaternion,drift);
+        if (follow) out.quaternion.slerp(rotation.multiplyQuaternions(board,grip.quaternion),follow*follow);
       };
     }
     const alignFrom=descending ? .5 : flip ? 1-48/flight : .60;

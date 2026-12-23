@@ -133,9 +133,9 @@ function experiment(trick,mode,settings) {
         commands.push*guideScale,commands.pressSide*guideScale,-end*.036);
     }
     if (commands.scoop) {
-      // Check the pitch imparted by the guide while finishing the scoop
-      // over the rising tail. After this stroke both shoes are clear.
-      airbornePush(pulses,pop,102,36,end*.35,commands.checkZ*spinScale,commands.check*spinScale,
+      // Finish closer to the bolts and release before the turning tail
+      // carries the rear ankle too far across the rider's recovery path.
+      airbornePush(pulses,pop,84,36,end*.325,commands.checkZ*spinScale,commands.check*spinScale,
         commands.push*spinScale,commands.sweep*spinScale);
     }
     if (commands.scoop && catchScale>0) {
