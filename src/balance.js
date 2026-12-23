@@ -36,10 +36,12 @@ export function balancePose(bind,legs) {
   const chest=new Quaternion(), pelvis=new Quaternion(), torso=new Vector3(), waistArm=new Vector3();
   const travel=new Quaternion(), forward=new Quaternion();
 
-  // Two ankle positions, two arm gaps and two hip envelopes.
-  const size=10, stride=size+1;
+  // Two ankle positions, two arm gaps, two hip envelopes and two
+  // knee/ankle coordination preferences.
+  const size=12, stride=size+1;
   const params=[], r=new Float64Array(size), A=new Float64Array(size*stride);
   let plan,pass,overhead;
+  let extension=0,bone=0,coordination=0,ollie=false;
   function angle(low,high,weight) {
     const p={low:low*rad,high:high*rad,weight,value:0,step:0,blocked:false,axis:new Vector3(),jac:new Float64Array(size)};
     p.index=params.length;
@@ -52,7 +54,7 @@ export function balancePose(bind,legs) {
   const armPose=sockets.map((_,i)=>({upper:new Vector3(),fore:new Vector3(),moment:new Vector3(),
     socket:new Vector3(),lever:new Vector3(),clavicle:new Quaternion(),side:i ? -1 : 1,
     raise:angle(-12,45,.24),retract:angle(-35,42,.24)}));
-  const result={root,chest,pelvis,neck:new Quaternion(),arms:armPose};
+  const result={root,chest,pelvis,neck:new Quaternion(),arms:armPose,waistArm,humerus,forearm};
   const tuck=angle(-18,32,.09);
   // Prefer a forward hinge over twisting or tipping the shoulders
   // away from the travel line to make up a reach error.
@@ -268,6 +270,10 @@ export function balancePose(bind,legs) {
     const [left,right]=body.legs;
     delta.subVectors(left.hip,right.hip).normalize();
     const yaw=Math.atan2(-delta.z,delta.x);
+    if (ollie) {
+      open.high=Math.max(open.low,Math.min(open.high,37*rad-yaw));
+      open.low=Math.min(open.high,Math.max(open.low,-(26-16*rise)*rad-yaw));
+    }
     hike.value=clamp(Math.asin(delta.y),hike.low,hike.high);
     // Lean into the open chest during approach. The pelvis and both
     // feet retain their own headings throughout the turn.
@@ -294,6 +300,16 @@ export function balancePose(bind,legs) {
       l.bend.high=(plan ? 35 : 38)*rad;
       l.tilt.high=(plan ? 27 : 30)*rad;
       l.tilt.low=-l.tilt.high;
+      // Intersect the normal joint box with the reach envelope at the
+      // wood impact and the boned tuck. The optimizer remains free to
+      // choose the bend plane, hip hike, trunk and shoulder motion.
+      if (ollie) {
+        l.flex.high=Math.min(l.flex.high,(150-(i ? 145*extension : 112*bone))*rad,(150-119*rise)*rad);
+        if (i) {
+          l.bend.high=Math.min(l.bend.high,(38-88*extension**2)*rad);
+          l.tilt.low=Math.max(l.tilt.low,(-30+13*bone)*rad);
+        }
+      }
       // Heel can swing about the ball only between release and catch.
       l.toe.high=free*35*rad; l.toe.low=-l.toe.high;
       l.roll.high=free*30*rad; l.roll.low=-l.roll.high;
@@ -413,6 +429,14 @@ export function balancePose(bind,legs) {
           r[j]*=weight;
           for (const p of params) p.jac[j]*=weight;
         }
+        // Prefer unfolding knee and ankle together. This soft row couples
+        // the joints without assigning either of them an angular trajectory.
+        if (coordination) for (const l of links) {
+          for (const p of params) p.jac[rows]=0;
+          l.bend.jac[rows]=coordination;
+          l.flex.jac[rows]=-.34*coordination;
+          r[rows++]=coordination*(l.bend.value-.34*(l.flex.value-40*rad));
+        }
         plan.linearize(start,rows,r);
         return result;
       }
@@ -425,6 +449,7 @@ export function balancePose(bind,legs) {
   // time preserves the mass and contacts even between the 8 ms knots.
   return (model,armMotion)=>{
     travel.setFromAxisAngle(Y,model.direction*Math.PI/2);
+    ollie=model.trick===1 && model.strike>0;
     const dt=8, last=Math.ceil(model.finish/dt), n=params.length;
     const frame={}, feet=legs.map(()=>({position:new Vector3(),quaternion:new Quaternion()}));
     const seed=new Float64Array(n);
@@ -436,13 +461,13 @@ export function balancePose(bind,legs) {
     const ground=t=>clamp(Math.max((model.snap-t)/100,(t-model.land)/70),0,1);
     // Keep the obstacle in view on approach. As the board comes up,
     // let the head cover most of the angle and the eyes do the rest.
-    const focus=Math.min(model.obstacle.time,(model.release+model.land)/2);
+    const focus=Math.min(model.obstacle?.time ?? Infinity,(model.release+model.land)/2);
     const ease=t=>t<=0 ? 0 : t>=1 ? 1 : t*t*(3-2*t);
     const meet=model.catchTime??model.land;
     // A dragged foot settles progressively onto its edge. Close the
     // remaining pivot freedom with zero rate at the start of the pull.
-    const free=t=>clamp(Math.min((t-model.release)/65,
-      ease((meet-t)/(model.drag ? 90 : 70))),0,1);
+    const free=t=>model.trick===1 ? 0 : clamp(Math.min((t-model.release)/65,ease((meet-t)/70)),0,1);
+    const maxFold=meet+(model.drag ? model.returns[0].width/2 : 0);
     const {landing}=model;
     function poseAt(t,body,soles,seed,out,deckY,start) {
       // The loaded stance already sets the pelvis heading from both
@@ -451,6 +476,14 @@ export function balancePose(bind,legs) {
       open.high=26*rad*ease((t-model.snap+100)/100);
       open.low=-open.high;
       const rise=landing ? ease((t-landing.rolling)/landing.rise) : 0;
+      if (ollie) {
+        coordination=.10*ease((t-model.release)/160)*ease((model.land-t)/100);
+        const distance=Math.abs(t-model.strike);
+        // Open the cone faster away from the strike. A tight straight-leg
+        // constraint too early forces the shoulders to compensate at toe-off.
+        extension=Math.max(0,1-Math.max(0,distance-1)*(1+distance/290)/(t<model.strike ? 124 : 155));
+        bone=model.drag ? 1-ease((Math.abs(t-maxFold)-5)/105) : 0;
+      }
       const watch=.81*ease((t-model.snap)/Math.max(1,focus-model.snap))*(1-rise);
       if (watch && deckY===undefined) deckY=model.at(t,frame).y;
       return solve(body,soles,armMotion(t,body),free(t),ground(t),watch,rise,deckY,seed,out,start);

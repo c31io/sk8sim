@@ -1,6 +1,7 @@
 import { axleX, halfWidth, innerBolt, mount, profile, railWidth } from './geometry.js';
 import { leadingEdge } from './sole.js';
 import { inputs } from './loads.js';
+import { ollieFlight } from './ollie.js';
 import { bodyMotion } from './body-motion.js';
 import { obstacleClearance } from './obstacle.js';
 import { dynamics } from './dynamics.js';
@@ -74,9 +75,6 @@ function experiment(trick,settings) {
     const rise=slide ? profile(x+slide/2,z)-profile(x-slide/2,z) : 0;
     const push={foot,start,width,point:[x,.024+profile(x,z),z],strike:true,slide,rise,
       force:[-end*forward*peak,-down*peak,lateral*peak]};
-    // The loaded ollie sole resists twisting as it drags across the
-    // grip. The normal load limits the couple, not the board heading.
-    if (trick===1) push.brakeRadius=.29*settings.shoe;
     list.push(push);
   }
   const jumpImpulse=riderMass*obstacleSpeed[trick];
@@ -104,9 +102,9 @@ function experiment(trick,settings) {
     const fraction=pop>=0 ? 1 : i===0 ? share : 1-share;
     pulses.push({foot:i,start:snap,width:duration,point:pulses[i].point,force:[peak*fraction,0,0]});
   }
-  if (pop>=0) {
+  if (pop>=0 && trick!==1) {
     const guide=feet[1-pop];
-    const width=trick===1 ? 44 : 24;
+    const width=24;
     // The scoop includes a downward stroke. Shift its share of rebound
     // pressure between the feet without adding a second jump.
     const transfer=commands.scoop ? commands.rear*(1-spinScale) : 0;
@@ -120,20 +118,13 @@ function experiment(trick,settings) {
       airbornePush(pulses,pop,0,width,rear.x,pulses[pop].point[2],down,.18*down,commands.scoop*spinScale);
     }
     // Aim at the pocket, independent of how far back the slide starts.
-    const x = -end*(trick===2 || trick===3 ? .335 : commands.scoop ? .34 : .30);
-    const drag=commands.scoop ? 0 : -end*(trick===1 ? .066 : .036);
+    const x = -end*(commands.scoop ? .34 : .335);
+    const drag=commands.scoop ? 0 : -end*.036;
     const limit = Math.min(.098,halfWidth(x+drag/2));
     // Removing a scoop also removes the guide's offset turning lever.
-    const reach = trick>=2 ? spinScale : 1;
-    const z = Math.min(limit,Math.max(-limit,guide.z+commands.edge*reach-ballOffset[trick]));
+    const z = Math.min(limit,Math.max(-limit,guide.z+commands.edge*spinScale-ballOffset[trick]));
     const down=commands.guide*guideScale;
     airbornePush(pulses,1-pop,0,width,x,z,down+transfer*guideScale,commands.forward*down,commands.side*spinScale*guideScale,drag);
-    // When the guide truck leads, let it rise first. Press through the
-    // kick later to accelerate the deck ahead and lift the trailing truck.
-    if (commands.press) {
-      airbornePush(pulses,1-pop,215,70,-end*.343,commands.pressZ,commands.press*guideScale,
-        commands.push*guideScale,commands.pressSide*guideScale,-end*.036);
-    }
     if (commands.scoop) {
       // Finish closer to the bolts and release before the turning tail
       // carries the rear ankle too far across the rider's recovery path.
@@ -149,14 +140,6 @@ function experiment(trick,settings) {
           (front ? commands.frontX : commands.backX)*catchScale,(front ? commands.frontZ : commands.backZ)*catchScale);
         returns.at(-1).brakeRadius=.175*settings.shoe;
       }
-    } else if (trick===1 && catchScale>0) {
-      // Pull back along the rising kick. Its downward and backward loads
-      // reverse pitch; delayed guide pressure brakes the return to level.
-      const rear=settings.landing[pop], front=settings.landing[1-pop];
-      airbornePush(returns,pop,commands.delay,48,end*(rear.x+.065),commands.rearZ+(rear.z-.025),
-        commands.rear*catchScale,-commands.pull*catchScale,commands.rearSide*catchScale,end*.08);
-      airbornePush(returns,1-pop,commands.delay+123,36,-end*(front.x+.055),commands.frontZ+(front.z-.025),
-        commands.front*catchScale,commands.checkAlong*catchScale,commands.frontSide*catchScale,end*.054);
     } else if ((trick===2 || trick===3) && catchScale>0) {
       airbornePush(returns,pop,null,24,end*settings.landing[pop].x,commands.rearZ,
         commands.rear*catchScale,0,commands.rearSide*catchScale);
@@ -293,7 +276,8 @@ function intercept(run,result,config,settings) {
   if (config.trick===1) {
     // An ollie is a continuous drag and pull, not a free-spinning catch.
     const time=strike+first.start;
-    if (time<=result.release || time>=land) return null;
+    if (time<=result.release || time>=land || first.foot!==1 || second.foot!==0 ||
+        first.force[1]>=0 || second.force[1]>=0) return null;
     const f=run.at(time);
     if (f.gap<.035 || upright(f)<Math.cos(Math.PI/6) || Math.abs(f.yaw)>.5 ||
         f.lz*config.end<=0 || f.pitch*config.end<=0 || !reachable(f,first.point) ||
@@ -538,8 +522,33 @@ function enforceLimits(plan) {
 
 export async function loadModel(bytes) {
   const solve = await dynamics(bytes);
-  return (trick,settings=preset(trick)) => {
-    const config=experiment(trick,settings);
+  // Fit a reference effort, then perturb it open-loop just like the other
+  // experiments. Don't silently rescue a disabled pop, guide or catch.
+  let reference,stance;
+  function planOllie(config,settings) {
+    const {shoe,landing,guideScale,catchScale}=settings;
+    const key=[shoe,...landing.flatMap(p=>[p.x,p.z,p.angle])].join('/');
+    if (key!==stance) {
+      const baseline={...preset(1,shoe),landing};
+      const launch=solve({...experiment(1,baseline),duration:snap+110});
+      reference=ollieFlight(launch,baseline,contacts=>{
+        const trial=experiment(1,baseline);
+        trial.pulses.push(...contacts.slice(0,2));
+        trial.returns=contacts.slice(2);
+        return assemble(trial,baseline);
+      });
+      stance=key;
+    }
+    for (const {j,foot,start,width,point,slide,rise,force,brakeRadius} of reference) {
+      const recovery=j>=2;
+      if (recovery && !catchScale) continue;
+      const scale=recovery ? catchScale : guideScale;
+      const contact={foot,start,width,point:point.slice(),slide,rise,brakeRadius,strike:true,force:force.map(v=>v*scale)};
+      (recovery ? config.returns : config.pulses).push(contact);
+    }
+  }
+  function assemble(config,settings) {
+    const {trick}=config;
     const run=solve(config);
     let result=analyze(run,config);
     const catchTime=intercept(run,result,config,settings);
@@ -551,6 +560,12 @@ export async function loadModel(bytes) {
       drag,gripDirection:run.gripDirection};
     Object.assign(model,takeoffPeaks(model));
     model.poseAt=bodyMotion(model);
+    return model;
+  }
+  return (trick,settings=preset(trick)) => {
+    const config=experiment(trick,settings);
+    if (trick===1) planOllie(config,settings);
+    const model=assemble(config,settings);
     model.joints=jointDemand(model);
     model.obstacle=obstacleClearance(model);
     return enforceLimits(model);

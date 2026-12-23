@@ -1,4 +1,5 @@
 import { contactHull, panels } from './geometry.js';
+import { shooting } from './shooting.js';
 import { steering, progression, axleInertia, dampingRatio, stockStiffness, wheelGap } from './trucks.js';
 
 const fields = ['x','y','z','qx','qy','qz','qw','vx','vy','vz','lx','ly','lz',
@@ -21,6 +22,7 @@ export async function dynamics(bytes) {
   const initial = view(wasm.state(),31);
   const stride=14;
   const commands = view(wasm.inputs(),16*stride);
+  const optimizer=shooting(wasm,view);
   panels(view(wasm.airfoil(),64*7));
   contactHull(view(wasm.probes(),18*4));
   function at(ms, out = {}) {
@@ -59,7 +61,7 @@ export async function dynamics(bytes) {
       out.rightForceZ=out.right*rz/ry;
     }
   }
-  function integrate(pulses,duration,resume=0) {
+  function integrate(pulses,duration,resume=0,trial=false,linear=false) {
     pulses.forEach(({start,width,point,force,foot=0,strike=false,flat=false,curve,slide=0,rise=0,brakeRadius=0},i) => {
       if (curve) {
         if (curve.length!==2*width) throw new RangeError('Expected two force samples per millisecond');
@@ -67,6 +69,7 @@ export async function dynamics(bytes) {
       }
       commands.set([start,width,...point,...force,foot,+strike,curve ? 2 : +flat,slide,rise,brakeRadius],i*stride);
     });
+    if (trial) return wasm.flight(pulses.length,duration,linear);
     const strike = wasm.simulate(pulses.length,duration,resume);
     if (strike === -2) throw new RangeError('Expected at most 16 pulses and 3200 ms');
     return strike;
@@ -77,6 +80,7 @@ export async function dynamics(bytes) {
     const damping=2*dampingRatio*Math.sqrt(stiffness*axleInertia);
     initial.set([...position,...velocity,...momentum,...orientation,rolling,restitution,gravity,...wind,density,riderMass,gripUntil,...riderOffset,
       stiffness,progression,axleInertia,damping,steering,carve]);
-    return {strike:integrate(pulses,duration),at,raw,duration,integrate,gripDirection};
+    return {strike:integrate(pulses,duration),at,raw,duration,integrate,gripDirection,optimizer,
+      flight:(contacts,end,linear)=>integrate(contacts,end,0,true,linear)};
   };
 }

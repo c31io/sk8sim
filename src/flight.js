@@ -204,32 +204,36 @@ export function planFlight(model,grips,seed,constrain,body,feet) {
   function separation(p) {
     return p.y-profile(p.x,p.z)-.006;
   }
+  function rimGap(foot,sign,f) {
+    const origin=z.copy(foot.position);
+    origin.y-=f.y;
+    origin.applyQuaternion(inverse);
+    turn.multiplyQuaternions(inverse,foot.quaternion);
+    let gap=separation(origin), inside;
+    for (const p of rim) {
+      delta.set(sign*p.x*shoe,0,p.z*shoe).applyQuaternion(turn).add(origin);
+      const onDeck=Math.abs(delta.z)<=halfWidth(delta.x);
+      if (onDeck) gap=Math.min(gap,separation(delta));
+      if (inside!==undefined && inside!==onDeck) {
+        let a=0,b=1;
+        for (let n=0;n<12;n++) {
+          const mid=(a+b)/2;
+          crossing.lerpVectors(previous,delta,mid);
+          if ((Math.abs(crossing.z)<=halfWidth(crossing.x))===inside) a=mid;
+          else b=mid;
+        }
+        gap=Math.min(gap,separation(crossing));
+      }
+      previous.copy(delta);
+      inside=onDeck;
+    }
+    return gap;
+  }
   function support(l,foot,k,sign,f,guide,t) {
     const slack=1-smooth(Math.min(t-Math.ceil(leave),end-t)/45);
     let lastGap,step,goal;
     for (let pass=0;pass<7;pass++) {
-      const origin=z.copy(foot.position);
-      origin.y-=f.y;
-      origin.applyQuaternion(inverse);
-      turn.multiplyQuaternions(inverse,foot.quaternion);
-      let gap=separation(origin), inside;
-      for (const p of rim) {
-        delta.set(sign*p.x*shoe,0,p.z*shoe).applyQuaternion(turn).add(origin);
-        const onDeck=Math.abs(delta.z)<=halfWidth(delta.x);
-        if (onDeck) gap=Math.min(gap,separation(delta));
-        if (inside!==undefined && inside!==onDeck) {
-          let a=0,b=1;
-          for (let n=0;n<12;n++) {
-            const mid=(a+b)/2;
-            crossing.lerpVectors(previous,delta,mid);
-            if ((Math.abs(crossing.z)<=halfWidth(crossing.x))===inside) a=mid;
-            else b=mid;
-          }
-          gap=Math.min(gap,separation(crossing));
-        }
-        previous.copy(delta);
-        inside=onDeck;
-      }
+      const gap=rimGap(foot,sign,f);
       if (!pass) {
         // Take up the last 2 mm progressively instead of stopping the
         // rear ankle in a single frame when it first touches the grip.
@@ -251,6 +255,33 @@ export function planFlight(model,grips,seed,constrain,body,feet) {
       if (angle) thighQ.premultiply(turn.setFromAxisAngle(x.divideScalar(angle),scale*angle));
       forward(l,foot,k);
     }
+  }
+  // A second pressure interval cannot act through the middle of a
+  // tipped-up shoe. Roll onto the local grip tangent, keeping the foot's
+  // heading and knee plane. Support the flat pad on the concave's rim.
+  const pad=new Quaternion(), slope=vec(), toe=vec(), padPivot=vec().set(0,0,.264*shoe);
+  const pads=pull ? [...model.pulses.filter(p=>p.strike && p.start>0),model.returns[1]] : [];
+  function seatPad(l,foot,i,f,t,p) {
+    const elapsed=t-strike-p.start+.25;
+    const after=Math.max(1,Math.min(75,end-strike-p.start-p.width));
+    const weight=smooth(1+Math.min(elapsed,p.width-elapsed)/(elapsed<0 ? 85 : after));
+    if (!weight) return;
+    const s=(ramp(elapsed)-ramp(elapsed-p.width))/p.width-.5;
+    const px=p.point[0]+s*p.slide, pz=p.point[2];
+    const dx=(profile(px+.045,pz)-profile(px-.045,pz))/.09;
+    slope.set(-dx,1,0).normalize();
+    pad.multiplyQuaternions(inverse,foot.quaternion);
+    pad.premultiply(turn.setFromUnitVectors(toe.copy(Y).applyQuaternion(pad),slope));
+    pad.multiply(turn.setFromAxisAngle(X,.24)).premultiply(board);
+    target.set(px,.006+profile(px,pz),pz).applyQuaternion(board);
+    target.y+=f.y;
+    target.sub(toe.copy(padPivot).applyQuaternion(pad));
+    foot.position.lerp(target,weight);
+    foot.quaternion.slerp(pad,weight);
+    const gap=rimGap(foot,i ? -1 : 1,f);
+    const settle=smooth((end-t)/35);
+    foot.position.addScaledVector(normal,(.0007-gap)*(gap>.0007 ? settle : 1));
+    constrain(l,foot,i,padPivot,0);
   }
   // While one limb is free, constrain only the other limb's loaded
   // pivot. On approach, align above the grip without planting early.
@@ -328,6 +359,7 @@ export function planFlight(model,grips,seed,constrain,body,feet) {
         }
       }
       support(l,foot,k,sign,f,i!==pull.foot,t);
+      for (const p of pads) if (i===p.foot) seatPad(l,foot,i,f,t,p);
     }
     return true;
   };

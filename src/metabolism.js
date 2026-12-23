@@ -31,13 +31,31 @@ export function motionSample() {
 // of the entire skater do not constitute joint motion. The two-axis links
 // measure swing only; the reduced skeleton has no independent axial twist.
 export function bodyMotion(model) {
-  const pose=armMotion(model), axis=point(), up=point(), normal=point(), center=point();
+  const pose=model.trick===1 ? null : armMotion(model), axis=point(), up=point(), normal=point(), center=point();
   const basis=new Matrix4(), pelvis=new Quaternion(), chest=new Quaternion(), inverse=new Quaternion();
   function relative(joint,rotation) {
     joint.rotation.copy(rotation);
     joint.local.applyQuaternion(inverse.copy(rotation).invert());
   }
   return (t,body,feet,pair,origin)=>{
+    const rig=body.articulation;
+    if (rig) {
+      center.copy(rig.root).add(rig.waistArm).add(origin);
+      for (let i=0;i<2;i++) {
+        const {upper,fore,socket}=rig.arms[i], p=pair[i], m=p.motion;
+        p.shoulder.copy(center).add(socket);
+        p.elbow.copy(p.shoulder).addScaledVector(upper,rig.humerus);
+        p.wrist.copy(p.elbow).addScaledVector(fore,rig.forearm);
+        m.elbow=upper.angleTo(fore);
+        m.shoulder.local.copy(upper);
+        relative(m.shoulder,rig.chest);
+        m.hip.local.subVectors(p.knee,p.hip).normalize();
+        relative(m.hip,rig.pelvis);
+        m.ankle.local.subVectors(p.knee,p.ankle).normalize();
+        relative(m.ankle,feet[i].quaternion);
+      }
+      return;
+    }
     const {left,right,leftFore,rightFore,across,up:trunk}=pose(t,body);
     axis.subVectors(body.legs[0].hip,body.legs[1].hip).normalize();
     normal.crossVectors(axis,worldUp).normalize();

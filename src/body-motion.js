@@ -2,6 +2,7 @@ import { Quaternion, Vector3 } from 'three/webgpu';
 import { balanceMass, bodyFrame, legSolver, momentumSolver } from './legs.js';
 import { gripPlan } from './grips.js';
 import { planFlight } from './flight.js';
+import { skeleton } from './skeleton.js';
 
 const soles=()=>[0,1].map(()=>({position:new Vector3(),quaternion:new Quaternion()}));
 
@@ -25,26 +26,54 @@ export function bodyMotion(model) {
   }
   const flight=!grounded && planFlight(model,contacts,
     (out,feet,frame,t)=>supported(out,feet,frame,t,grips),constrain,body,soles());
-  function sample(out,feet,frame,time) {
-    if (!flight || !flight(out,feet,frame,time)) supported(out,feet,frame,time,contacts);
+  const nominal={}, translation=new Vector3();
+  function sample(out,feet,frame,time,project) {
+    // Free-flight joint coordinates belong to the solved COM frame.
+    // Changing the tracking origin must translate the whole chain, not
+    // feed a different ankle target into the contact projection.
+    const free=project && time>model.release && time<model.land && !frame.left && !frame.right;
+    const f=free ? model.at(time,nominal) : frame;
+    if (!flight || !flight(out,feet,f,time)) supported(out,feet,f,time,contacts);
+    if (project) {
+      if (free) {
+        translation.set(frame.riderX-frame.x,frame.riderY,frame.riderZ-frame.z).sub(out.center);
+      }
+      project(out,feet,time);
+      if (free && translation.lengthSq()) {
+        out.center.add(translation);
+        out.pelvis.add(translation);
+        out.articulation.root.add(translation);
+        for (const [i,l] of out.legs.entries()) {
+          feet[i].position.add(translation);
+          l.hip.add(translation); l.knee.add(translation); l.ankle.add(translation);
+          l.heel.add(translation); l.toe.add(translation);
+        }
+      }
+    }
     balanceMass(out,feet,model.settings.shoe);
   }
   // Difference simulation time, not playback frames, for deterministic
   // momentum on pause, backward seeks and changes of playback speed.
   let prev,next,scratch,momentum;
   const other={};
-  return (feet,frame,time,exchange=false)=>{
-    sample(body,feet,frame,time);
-    if (exchange) {
+  function sampler(project) {
+    return (feet,frame,time,exchange=false)=>{
+      if (!exchange) {
+        sample(body,feet,frame,time,project);
+        return body;
+      }
       if (!momentum) {
         prev=bodyFrame(); next=bodyFrame(); scratch=soles();
         momentum=momentumSolver(model.riderMass);
       }
       const start=Math.max(0,time-1), stop=Math.min(model.finish,time+1);
-      sample(prev,scratch,model.at(start,other),start);
-      sample(next,scratch,model.at(stop,other),stop);
+      sample(prev,scratch,model.at(start,other),start,project);
+      sample(next,scratch,model.at(stop,other),stop,project);
+      sample(body,feet,frame,time,project);
       momentum(body,prev,next,(stop-start)/1000,frame);
-    }
-    return body;
-  };
+      return body;
+    };
+  }
+  const seed=sampler(null);
+  return model.trick===1 ? sampler(skeleton({...model,poseAt:seed})) : seed;
 }

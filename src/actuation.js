@@ -57,6 +57,7 @@ export function inverseDynamics(mass,step) {
     moment.crossVectors(arm.subVectors(pressure,ankle),push).add(leg.couple);
     rod(ankle,heel,toe,acc.heel,acc.toe,footShare);
     out.ankleTorque=moment.length();
+    if (out.ankleMoment) out.ankleMoment.copy(moment);
     if (leg.lateral) out.plantar=moment.dot(leg.lateral);
     if (leg.motion) leg.motion.ankle.moment.copy(moment);
     // Shank on foot = m(a_COM - g) - board on foot. Resolve in the
@@ -74,6 +75,7 @@ export function inverseDynamics(mass,step) {
     rod(knee,knee,ankle,acc.knee,acc.ankle,shinShare);
     axis.crossVectors(arm.subVectors(hip,knee),sum.subVectors(ankle,knee)).normalize();
     out.extension=moment.dot(axis);
+    if (out.kneeMoment) out.kneeMoment.copy(moment);
     out.kneeTorque=Math.abs(out.extension);
     if (leg.motion) {
       // Carry the full distal wrench to the hip before adding the
@@ -159,6 +161,41 @@ export function poseEffort(model,dt,footOffset) {
         n>=0?plantar:dorsal,-.6,.5);
     }
   };
+}
+
+// Linearization for the next board solve. Eliminate the limb's inertial
+// wrench using the same segment masses and acceleration stencil as playback.
+// The candidate shoe wrench is added back at its new lever arm in WASM.
+export function collocate(model,contacts,supports) {
+  const f={}, origin=point(), delta=point();
+  const feet=[0,1].map(()=>({position:point(),quaternion:new Quaternion()}));
+  const solve=inverseDynamics(model.riderMass,10);
+  const states=[limb(),limb(),limb()], out={ankleMoment:point(),kneeMoment:point()};
+  let offset=0;
+  for (const {foot,start,width} of contacts) for (const u of [.1,.5,.9]) {
+    const t=Math.round(model.strike+start+u*width);
+    for (let j=0;j<3;j++) {
+      const ms=t+10*(j-1);
+      const leg=model.poseAt(feet,model.at(ms,f),ms).legs[foot];
+      const state=states[j];
+      origin.set(f.x,0,f.z);
+      for (const k of ends) state[k].copy(leg[k]).add(origin);
+      state.hip.copy(leg.hip).add(origin);
+    }
+    const [a,b,c]=states;
+    solve(a,b,c,b,b,out);
+    model.at(t,f);
+    const prefix=foot ? 'rightPoint' : 'leftPoint';
+    origin.set(f.x+f[prefix+'X'],f.y+f[prefix+'Y'],f.z+f[prefix+'Z']);
+    delta.set(f.riderX,f.riderY,f.riderZ).subVectors(b.hip,delta).toArray(supports,offset);
+    delta.subVectors(b.knee,b.hip).toArray(supports,offset+3);
+    delta.subVectors(b.ankle,origin).toArray(supports,offset+6);
+    out.kneeMoment.toArray(supports,offset+9);
+    out.ankleMoment.toArray(supports,offset+12);
+    supports[offset+15]=b.hip.distanceTo(b.knee);
+    supports[offset+16]=b.knee.distanceTo(b.ankle);
+    offset+=17;
+  }
 }
 
 // Test every 1 ms interval. The 10 ms spacing of the acceleration stencil

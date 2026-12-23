@@ -118,6 +118,13 @@ static Pulse pulses[16];
 static Initial initial;
 static Frame frames[3201];
 static double curves[2][3200];
+// The airborne shooting problem starts immediately after the wood impulse.
+// Trial arcs must run *through* the intended landing plane: applying a wheel
+// reaction there would hide the terminal error from the Newton step.
+static Body launch;
+static Rider jumper;
+static int hit;
+static V dragF[6401],dragM[6401];
 EXPORT(curve) double *curve(int foot) { return curves[foot]; }
 EXPORT(inputs) Pulse *inputs(void) { return pulses; }
 EXPORT(state) Initial *state(void) { return &initial; }
@@ -340,7 +347,7 @@ static void balance(Body *b,Axes a,Rider *r,Shoe shoes[2],V ground,double blend)
 
 // A frame stores pose before drift and momenta after the contact solve. Resume
 // there, without applying the touchdown reaction twice or flattening the board.
-EXPORT(simulate) double simulate(int count,int end,int resume) {
+static double integrate(int count,int end,int resume,int trial) {
     if (count<0 || count>16 || end<resume || end>3200 || resume<0) return -2;
     Body b={initial.p,initial.v,initial.L,initial.q};
     Rider rider={add(initial.p,initial.riderOffset),initial.v,{0}};
@@ -349,7 +356,11 @@ EXPORT(simulate) double simulate(int count,int end,int resume) {
     double strike=-1;
     double forward=1,sideways=0;
     double tailHalf=0,noseHalf=0;
-    if (resume) {
+    if (trial) {
+        b=launch;
+        rider=jumper;
+        strike=.5*hit;
+    } else if (resume) {
         Frame f=frames[resume];
         Axes a=axes(f.q);
         b=(Body){sub(f.position,mul(a.y,deck)),f.velocity,f.momentum,f.q};
@@ -360,7 +371,7 @@ EXPORT(simulate) double simulate(int count,int end,int resume) {
         rider=f.rider;
         rider.p=add(rider.p,mul(rider.v,dt));
     }
-    for (int step=resume ? resume*2+1 : 0;step<=end*2;step++) {
+    for (int step=trial ? hit+1 : resume ? resume*2+1 : 0;step<=end*2;step++) {
         double ms=step*.5;
         Axes a=axes(b.q);
         V position=add(b.p,mul(a.y,deck));
@@ -370,7 +381,18 @@ EXPORT(simulate) double simulate(int count,int end,int resume) {
         Shoe shoes[2]={0};
         b.v.y-=initial.gravity*dt;
         V airForce={0},airTorque={0};
-        air(&b,a,&airForce,&airTorque);
+        // Freeze panel forces for the Jacobian only. Re-evaluate them
+        // on every nominal iterate and on the final ground-contact run.
+        if (trial==2) {
+            b.v=add(b.v,mul(dragF[step],dt/mass));
+            b.L=add(b.L,mul(dragM[step],dt));
+        } else {
+            air(&b,a,&airForce,&airTorque);
+            if (trial) {
+                dragF[step]=airForce;
+                dragM[step]=airTorque;
+            }
+        }
         if (initial.riderMass>0) riderFlight(&rider);
         // The shoe pushes follow the approach heading, not the board's
         // subsequent flip or spin. Unweight after the carve has unwound.
@@ -423,6 +445,16 @@ EXPORT(simulate) double simulate(int count,int end,int resume) {
             pressure=add(pressure,mul(r,-force.y));
             if (p.foot==0) left-=force.y; else right-=force.y;
         }
+        if (trial) {
+            if (!(step%2)) {
+                Frame *f=frames+step/2;
+                f->position=position; f->q=b.q; f->momentum=b.L;
+                f->velocity=b.v; f->rider=rider;
+            }
+            rider.p=add(rider.p,mul(rider.v,dt));
+            drift(&b,a);
+            continue;
+        }
         double gap;
         int index=0;
         grip.limit=initial.riderMass>0 && ms<initial.gripUntil ? .8*(left+right)*dt : 0;
@@ -454,7 +486,7 @@ EXPORT(simulate) double simulate(int count,int end,int resume) {
             V j={grip.impulse,0,grip.side};
             react(&rider,add(b.p,grip.point),j);
         }
-        if (strike<0 && index>=4 && gap<=.00001 && normal>0) strike=ms;
+        if (strike<0 && index>=4 && gap<=.00001 && normal>0) { strike=ms; hit=step; }
         for (int i=0;i<2;i++) {
             double lean=absd(trucks.axle[i].lean);
             if (lean>trucks.maxLean) trucks.maxLean=lean;
@@ -489,6 +521,17 @@ EXPORT(simulate) double simulate(int count,int end,int resume) {
         moveTrucks(&trucks);
         if (initial.riderMass>0) rider.p=add(rider.p,mul(rider.v,dt));
         drift(&b,a);
+        if (strike==ms) { launch=b; jumper=rider; }
     }
     return strike;
 }
+
+EXPORT(simulate) double simulate(int count,int end,int resume) {
+    return integrate(count,end,resume,0);
+}
+
+EXPORT(flight) void flight(int count,int end,int linear) {
+    integrate(count,end,0,linear ? 2 : 1);
+}
+
+#include "shooting.h"

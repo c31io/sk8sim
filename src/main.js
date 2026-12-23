@@ -316,7 +316,7 @@ function breakdown(m, seek) {
         const t=Math.round(m.catchTime);
         if (m.trick===1) {
           const [rear]=m.returns;
-          const peak=t+rear.width/2;
+          const peak=Math.round(m.catchTime+rear.width/2);
           let bone=t;
           if (m.level!==null && m.level<t) {
             phases.push([m.level,'Level',`${guide.side} foot slides up the kick. The deck passes through level.`]);
@@ -326,7 +326,7 @@ function breakdown(m, seek) {
             while (bone<t && m.at(bone).pitch*m.end<Math.PI/360) bone++;
           }
           phases.push([bone,'Bone',`${guide.side} leg extends along the kick, sole on the grip. ${relativeOffset(m.at(peak))}.`,peak]);
-          if (peak+1<m.land) phases.push([peak+1,'Back drag',`${pop.side} foot pulls back on its outside edge. ${guide.side} foot checks the rotation as the board comes under the skater.`,Math.min(t+rear.width*.75,m.land)]);
+          if (peak+1<m.land) phases.push([peak+1,'Back drag',`${pop.side} foot pulls back on its outside edge. ${guide.side} foot checks the rotation as the board comes under the skater.`,Math.min(Math.round(m.catchTime+rear.width*.75),m.land)]);
         } else if (m.trick>=4) {
           const x=m.returns[0].point[0];
           const rear=m.returns[1]?.grip;

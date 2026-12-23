@@ -392,8 +392,10 @@ export function balanceMass(body,feet,shoe) {
   body.upper.copy(body.center);
   for (let i=0;i<2;i++) {
     const l=body.legs[i], {position,quaternion:q}=feet[i];
-    l.heel.set(0,.035,-.7*shoe).applyQuaternion(q).add(position);
-    l.toe.set(0,.035,.26*shoe).applyQuaternion(q).add(position);
+    if (!body.articulation) {
+      l.heel.set(0,.035,-.7*shoe).applyQuaternion(q).add(position);
+      l.toe.set(0,.035,.26*shoe).applyQuaternion(q).add(position);
+    }
     body.upper.addScaledVector(l.hip,-thighShare/2).addScaledVector(l.knee,-(thighShare+shinShare)/2)
       .addScaledVector(l.ankle,-shinShare/2).addScaledVector(l.heel,-footShare/2).addScaledVector(l.toe,-footShare/2);
   }

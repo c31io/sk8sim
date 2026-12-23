@@ -78,14 +78,14 @@ export function animateSkater({mesh,bind,bones,locks}) {
   function setup(model) {
     if (current===model) return;
     current=model;
-    trajectory=balance(model,armMotion(model));
+    trajectory=model.trick===1 ? null : balance(model,armMotion(model));
     fabric=clothMotion(bones,locks,model,poseBody);
   }
 
   // The center is the only translated bone. All other transforms use
   // the PMX bind offsets and the relative rotations of adjacent links.
   function poseBody(body,soles,time) {
-    const pose=trajectory(body,soles,time);
+    const pose=body.articulation ?? trajectory(body,soles,time);
     hips.quaternion.copy(pose.pelvis);
     chest.quaternion.copy(pose.chest);
     center.position.copy(origin).add(pose.root).sub(hipCenter);
@@ -108,7 +108,7 @@ export function animateSkater({mesh,bind,bones,locks}) {
     }
     inverse.copy(pose.pelvis).invert();
     for (const link of pose.links) {
-      const {thigh,shin,foot,rest,drives}=link.rig;
+      const {thigh,shin,foot,rest,drives}=legs[link.i];
       lower.copy(link.lower).multiply(rest);
       thigh.quaternion.copy(inverse).multiply(link.upper);
       shin.quaternion.copy(link.upper).invert().multiply(lower);

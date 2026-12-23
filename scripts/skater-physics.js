@@ -300,6 +300,11 @@ export async function checkSkater(attempt) {
       for (const [i,side] of ['左','右'].entries()) {
         const hip=position(side+'足D'), knee=position(side+'ひざD'), ankle=position(side+'足首D');
         const toe=position(side+'足先EX');
+        if (k===1) {
+          const leg=body.legs[i];
+          assert.ok(leg.hip.distanceTo(hip)<.0001 && leg.knee.distanceTo(knee)<.0001 && leg.ankle.distanceTo(ankle)<.0001,
+            `${sample}: displayed ${side} chain differs from the load-bearing skeleton`);
+        }
         const {a,b,c,reach,upper:previous}=armLinks[i];
         if (t===model.obstacle.time || t===model.finish) {
           const finger=position(side+'中指１').sub(c).normalize();

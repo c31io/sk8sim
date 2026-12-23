@@ -3,13 +3,7 @@
 // all other loads in N·s. These are fitted commands, not contact measurements.
 const reference=[
   {travel:.2},
-  { // Boned ollie
-    snapForce:1038, travel:-1.023741957793, guide:3.842948377877, forward:.813833167362,
-    edge:-.000982831124106, side:.147765992502, rear:3.102494128344, front:2.078669153917,
-    rearSide:-.356404293588, frontSide:-.154384675924, pull:3.841791362113, delay:360,
-    rearZ:.002157516839648, frontZ:.001833396407484, checkAlong:-.400530905947,
-    press:1.009430068198, push:1.240456428401, pressZ:-.001058756931697, pressSide:.025200897899
-  },
+  {snapForce:1038,travel:-1.024},
   { // Kickflip
     snapForce:1025.679516266802, travel:-1.17680664337, guide:3.040725728188, forward:.752948196561,
     edge:-.05336687422679, side:-.035849477648, rear:1.7665508544, front:1.2046322371,
