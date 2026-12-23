@@ -1,4 +1,5 @@
 import * as T from 'three/webgpu';
+import { uniform } from 'three/tsl';
 import { makeBoard, texture } from './board.js';
 import { steering } from './trucks.js';
 import { pushOverlay } from './pushes.js';
@@ -87,9 +88,15 @@ export async function createView(canvas, selectCamera) {
   const poseTail = truckView(tail), poseNose = truckView(nose);
   let azimuth, elevation, width, height, current, time;
   let skater, loading, angle, showFeet=true;
+  const pants=document.querySelector('#safety-pants');
+  const safetyPants=uniform(pants.checked);
+  pants.onchange=()=>{
+    safetyPants.value=pants.checked;
+    if (skater?.mesh.visible) draw();
+  };
   async function loadSkater() {
     const {createSkater}=await import('./skater.js');
-    skater=await createSkater();
+    skater=await createSkater(safetyPants);
     skater.mesh.visible=false;
     scene.add(skater.mesh);
   }

@@ -10,7 +10,7 @@ const unit=height/20.04432;
 // Studio reference: https://studio.warfarin.wiki/char?id=chr_0036_jsspsi
 // A broad two-tone key, soft face fill and a narrow, lit rim. Keep the
 // board's physical lighting independent of the operator's shading.
-function shade(name) {
+function shade(name,safetyPants) {
   const face=name==='面' || name.startsWith('目') || name==='睫眉' || name==='口内';
   const hair=name==='发';
   const key=normalWorld.y.mul(.7).add(normalView.dot(vec3(-.36,.24,.48)));
@@ -24,10 +24,10 @@ function shade(name) {
     // Fitted shorts span the thigh skin and the sewn-in hip panel.
     // Cut the cuffs in the bind pose so they stay put in a deep tuck.
     const y=positionGeometry.y;
-    const covered=attribute('shorts','float').greaterThan(.5)
+    const covered=safetyPants.and(attribute('shorts','float').greaterThan(.5))
       .and(y.greaterThanEqual(.69)).and(y.lessThan(.95));
     const trim=smoothstep(.695,.697,y).sub(smoothstep(.703,.705,y));
-    const fabric=mix(vec3(.018,.024,.045),vec3(.10,.35,.32),trim);
+    const fabric=mix(vec3(.78,.90,.89),vec3(.30,.60,.56),trim);
     base=covered.select(vec4(fabric,1),materialColor);
   }
   const lit=base.rgb.mul(tint).mul(mix(shadow,vec3(1.08,1.055,1.015),light));
@@ -38,7 +38,7 @@ function shade(name) {
   return vec4(color,base.a);
 }
 
-async function materials({materials,textures},geometry) {
+async function materials({materials,textures},geometry,safetyPants) {
   const loader=new T.TextureLoader().setPath(root);
   const maps=new Map();
   let start=0;
@@ -63,7 +63,7 @@ async function materials({materials,textures},geometry) {
       side:m.flag&1 ? T.DoubleSide : T.FrontSide,visible:opacity>0,
       opacity,transparent:opacity<1,depthWrite:opacity===1,alphaTest:.05};
     const material=new T.MeshBasicNodeMaterial(params);
-    if (shaded) material.colorNode=shade(m.name);
+    if (shaded) material.colorNode=shade(m.name,safetyPants);
     // The correction is in posed mesh space, after PMX skinning.
     if (m.name==='Cloth1' || m.name==='Cloth1Alpha') {
       material.positionNode=positionLocal.add(attribute('drape','vec3'));
@@ -104,7 +104,7 @@ export function skin({vertices,faces,bones}) {
   return geometry;
 }
 
-export async function loadSkin() {
+export async function loadSkin(safetyPants) {
   const response=await fetch(root+'祀.pmx');
   if (response.status===404 || response.headers.get('content-type')?.includes('text/html')) {
     throw Object.assign(new Error('Missing local model'),{code:'MODEL_MISSING'});
@@ -112,7 +112,7 @@ export async function loadSkin() {
   if (!response.ok) throw new Error(`PMX request failed (${response.status})`);
   const pmx=MMDParser.parsePmx(await response.arrayBuffer(),true);
   const geometry=skin(pmx);
-  const mesh=new T.SkinnedMesh(geometry,await materials(pmx,geometry));
+  const mesh=new T.SkinnedMesh(geometry,await materials(pmx,geometry,safetyPants));
   return bindSkeleton(pmx,mesh);
 }
 
