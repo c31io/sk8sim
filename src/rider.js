@@ -102,32 +102,37 @@ export function riderOverlay(svg) {
   const path=svg.querySelector('polyline'), plumb=svg.querySelector('.plumb');
   const riderDot=svg.querySelector('.rider-dot'), boardDot=svg.querySelector('.board-dot');
   const ground=svg.querySelector('.ground-dot');
-  function arrow(selector) {
+  function arrow(selector,fullScale=0) {
     const el=svg.querySelector(selector);
     return (camera,x,y,vx,vy,vz,scale)=>{
       const magnitude=Math.hypot(vx,vy,vz);
-      const length=scale ? scale*magnitude : 56;
-      if (magnitude<.001 || length<2) { el.style.display='none'; return; }
+      // Gate momentum in 3D, before foreshortening by the camera.
+      if (fullScale ? magnitude<.05*fullScale : scale*magnitude<2) {
+        el.style.display='none';
+        return;
+      }
       el.style.display='';
       direction.set(vx,vy,vz).transformDirection(camera.matrixWorldInverse);
-      const dx=length*direction.x, dy=-length*direction.y;
-      const size=Math.hypot(dx,dy);
-      // Dot/cross for a vector pointing out of/into the screen.
-      if (size<7) {
-        const radius=scale ? 16 : 11;
+      const projection=Math.hypot(direction.x,direction.y);
+      const strength=fullScale ? Math.min(1,magnitude/fullScale) : 0;
+      // Reserve room for the arrowhead just outside the COM marker.
+      const size=fullScale ? 10+70*strength*projection : scale*magnitude*projection;
+      if (fullScale ? projection<.25 : size<7) {
+        const radius=fullScale ? 7+8*strength : 16;
         el.setAttribute('transform',`translate(${x},${y})`);
-        el.setAttribute('fill',scale ? 'none' : 'white');
+        el.setAttribute('fill',fullScale ? 'white' : 'none');
         el.setAttribute('d',`M-${radius} 0a${radius} ${radius} 0 1 0 ${2*radius} 0a${radius} ${radius} 0 1 0 ${-2*radius} 0`+
           (direction.z>0 ? 'M0 -1v2' : 'M-4 -4l8 8m0 -8l-8 8'));
       } else {
         el.setAttribute('fill','none');
-        el.setAttribute('transform',`translate(${x},${y}) rotate(${Math.atan2(dy,dx)*180/Math.PI})`);
+        el.setAttribute('transform',`translate(${x},${y}) rotate(${Math.atan2(-direction.y,direction.x)*180/Math.PI})`);
         el.setAttribute('d',`M0 0H${size}m-6 -4l6 4-6 4`);
       }
     };
   }
   const horizontal=arrow('.horizontal'), vertical=arrow('.vertical');
-  const riderL=arrow('.rider-l'), boardL=arrow('.board-l');
+  // Fixed kg·m²/s ranges keep the same movement comparable across tricks.
+  const riderL=arrow('.rider-l',20), boardL=arrow('.board-l',2.5);
   let pathModel;
   const trail=[];
   const position=document.querySelector('#com-position'), velocity=document.querySelector('#com-velocity');
@@ -191,8 +196,8 @@ export function riderOverlay(svg) {
     const scale=width<540 ? 12 : 20;
     horizontal(camera,rx,ry,f.riderVx,0,f.riderVz,scale);
     vertical(camera,rx,ry,0,f.riderVy,0,scale);
-    riderL(camera,rx,ry,f.riderLx,f.riderLy,f.riderLz,0);
-    boardL(camera,bx,by,f.lx,f.ly,f.lz,0);
+    riderL(camera,rx,ry,f.riderLx,f.riderLy,f.riderLz);
+    boardL(camera,bx,by,f.lx,f.ly,f.lz);
     position.textContent=`${f.riderY.toFixed(2)} m high · ${Math.round(offset*1000)} mm offset`;
     velocity.textContent=`${Math.hypot(f.riderVx,f.riderVz).toFixed(2)} m/s horizontal · ${f.riderVy.toFixed(2)} vertical`;
   };

@@ -203,6 +203,17 @@ try {
   await click('Top');
   await stage.screenshot({path:'.playwright/rider-top.png'});
   assert.ok(Math.abs((await rider.boundingBox()).y-(await board.boundingBox()).y)<60,'plan view removes COM height');
+  const spinLength=()=>page.locator('#rider-overlay .board-l').evaluate(el=>el.getTotalLength());
+  const flipping=await spinLength();
+  await page.fill('#time','320');
+  assert.ok(await spinLength()>flipping+20,'strong pitch at pop should draw a longer arrow than free spin');
+  await page.fill('#time','0');
+  assert.equal(await page.locator('#rider-overlay :is(.rider-l,.board-l):visible').count(),0,
+    'hide small momentum without hiding the centers');
+  assert.ok(await rider.isVisible() && await board.isVisible());
+  await page.fill('#time',String(flightTime));
+  assert.equal(await page.locator('#rider-overlay :is(.rider-l,.board-l):visible').count(),2);
+  assert.equal(await spinLength(),flipping,'restore the same vector after seeking');
   await click('Skater dynamics');
   await click('3D');
   assert.equal(await page.locator('#pushes text:visible').count(),0);
