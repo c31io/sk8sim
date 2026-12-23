@@ -42,7 +42,10 @@ export function clothMotion(bones,locks,model,poseBody) {
   // bind offsets and let the last weighted joint carry its ornament.
   const tail=panel(bones,['tail',17,2],last+1);
   tail.previous=point();
-  for (const [i,link] of tail.links.entries()) link.frequency=42-20*i/(tail.links.length-1);
+  for (const [i,link] of tail.links.entries()) {
+    link.frequency=42-20*i/(tail.links.length-1);
+    link.swing=new Quaternion();
+  }
   const hair=locks.map(({root,links,long})=>({
     root,long,anchor:point(),previous:point(),
     links:links.map(({bone,end,min,max},i)=>{
@@ -135,15 +138,13 @@ export function clothMotion(bones,locks,model,poseBody) {
       if (floating || long) {
         turn.setFromUnitVectors(rest,direction).multiply(target);
         parent.rotateTowards(turn,floating ? .24 : .55);
-        if (long) {
-          // A shoulder brushing a lock can displace several links at
-          // once. Dissipate that impulse before passing it to the next
-          // link, rather than turning a contact correction into a whip.
-          if (sample===-100) swing.copy(parent);
-          const rate=swing.angleTo(parent)/dt;
-          swing.slerp(parent,1/Math.hypot(1,rate/11));
-          parent.copy(swing);
-        }
+        // A fast waist turn or a shoulder brushing a lock can displace
+        // several links together. Dissipate the angular impulse before
+        // propagating it down the chain. The socket itself stays rigid.
+        if (sample===-100) swing.copy(parent);
+        const rate=swing.angleTo(parent)/dt;
+        swing.slerp(parent,1/Math.hypot(1,rate/11));
+        parent.copy(swing);
       } else {
         direction.applyQuaternion(local.copy(parent).invert());
         bend.setFromQuaternion(turn.setFromUnitVectors(axis,direction));

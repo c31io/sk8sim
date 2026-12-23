@@ -23,7 +23,7 @@ const rearOffset=[0,0,0,-.040,-.025,.025];
 const obstacleSpeed=[2.57,2.875,2.76,2.69,2.36,2.36];
 // The bone and the turning catch need more leg reach at touchdown.
 // Pair the starting height with the impulse, not a translation in flight.
-const crouch=[.61,.58,.61,.61,.58,.58];
+const crouch=[.61,.60,.61,.61,.58,.58];
 // Use the outside of the forefoot for leverage on the shorter tail.
 // The ball marker stays at the chosen setup position.
 const tailPressure=[0,.020,.016,.005,.024,.024];

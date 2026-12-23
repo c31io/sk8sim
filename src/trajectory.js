@@ -1,7 +1,10 @@
-// Each temporal row couples adjacent knots. An axis depending on three
-// consecutive angles adds two diagonals to the scalar velocity band.
-export function trajectory(params,last,hinges=false) {
-  const n=params.length, count=(last+1)*n, span=n+(hinges ? 2 : 0), stride=span+1;
+import { Quaternion, Vector3 } from 'three/webgpu';
+
+// Each orientation stencil spans three consecutive poses. Only the
+// parameters that rotate that link couple across the two-knot band.
+export function trajectory(params,last,tracks,dt) {
+  const n=params.length, count=(last+1)*n;
+  const span=2*n+Math.max(...tracks.map(({joints})=>joints.at(-1).index-joints[0].index)), stride=span+1;
   const matrix=new Float64Array(count*stride), rhs=new Float64Array(count);
   const low=new Float64Array(count), high=new Float64Array(count);
   const path=new Float64Array(count), held=new Int8Array(count);
@@ -25,21 +28,57 @@ export function trajectory(params,last,hinges=false) {
       }
       matrix.fill(0,base+j+1,base+stride);
     }
+    for (const rotate of rotations) rotate(start);
   }
 
-  // Accumulate J'J and -J'r for the change of a world-space hinge axis.
-  // Columns are ordered [previous three (negated), current three].
-  function hinge(i,delta,cols,weight) {
-    for (let j=0;j<6;j++) {
-      const x=i+j%3-(j<3 ? n : 0);
-      rhs[x]-=weight*cols[j].dot(delta);
-      for (let k=0;k<=j;k++) {
-        const y=i+k%3-(k<3 ? n : 0);
-        matrix[x*stride+x-y]+=weight*cols[j].dot(cols[k]);
+  // Estimate world angular velocity from the short arc between successive
+  // poses, not by differencing local Euler angles in moving parent frames.
+  // To first order, a joint increment rotates the link about its current
+  // world axis. Differentiate that increment with the same time stencil.
+  const turn=new Quaternion(), velocity=new Vector3(), change=new Vector3();
+  // Discrete derivatives scale with knot spacing. Use the same physical
+  // response time for the full-body solve and the other native poses.
+  const rateScale=(6/dt)**2;
+  const accelerationScale=12*rateScale**2;
+  function rotation({orientation,direction,joints,weight}) {
+    const size=joints.length;
+    const axes=Array.from({length:3*size},()=>new Vector3());
+    const offsets=axes.map((_,j)=>joints[j%size].index+(Math.floor(j/size)-2)*n);
+    const previous=direction ? new Vector3() : new Quaternion(), lastVelocity=new Vector3();
+    const rate=axes.map((_,j)=>j<size ? 0 : j<2*size ? -1 : 1);
+    const acceleration=axes.map((_,j)=>j>=size && j<2*size ? -2 : 1);
+    function row(start,first,delta,coeff,w) {
+      for (let j=first;j<axes.length;j++) {
+        const x=start+offsets[j], a=axes[j], scale=w*coeff[j];
+        rhs[x]-=scale*a.dot(delta);
+        for (let k=first;k<=j;k++) matrix[x*stride+offsets[j]-offsets[k]]+=scale*coeff[k]*a.dot(axes[k]);
       }
     }
+    return start=>{
+      for (let j=0;j<size;j++) {
+        const axis=axes[2*size+j].copy(joints[j].axis);
+        if (direction) axis.cross(direction);
+      }
+      if (start) {
+        if (direction) velocity.subVectors(direction,previous);
+        else {
+          turn.multiplyQuaternions(orientation,previous.invert());
+          velocity.set(turn.x,turn.y,turn.z).multiplyScalar(turn.w<0 ? -2 : 2);
+        }
+        row(start,size,velocity,rate,weight*rateScale);
+        if (start>=2*n) row(start,0,change.subVectors(velocity,lastVelocity),acceleration,weight*accelerationScale);
+        lastVelocity.copy(velocity);
+      }
+      previous.copy(direction ?? orientation);
+      for (let j=0;j<size;j++) {
+        const old=axes[j];
+        axes[j]=axes[j+size];
+        axes[j+size]=axes[j+2*size];
+        axes[j+2*size]=old;
+      }
+    };
   }
-
+  const rotations=tracks.map(rotation);
   function advance(tension,damping) {
     for (let i=0;i<count;i++) {
       const p=params[i%n], base=stride*i;
@@ -101,8 +140,10 @@ export function trajectory(params,last,hinges=false) {
   function solve() {
     const matrix=band, rhs=step;
     for (let i=0;i<count;i++) {
+      if (held[i] || low[i]===high[i]) continue;
       const base=i*stride, width=Math.min(i,span);
       for (let d=width;d>0;d--) {
+        if (held[i-d] || low[i-d]===high[i-d]) continue;
         let v=matrix[base+d];
         const prev=base-d*stride;
         for (let j=d+1;j<=width;j++) v-=matrix[base+j]*matrix[prev+j-d];
@@ -121,5 +162,5 @@ export function trajectory(params,last,hinges=false) {
       rhs[i]=d;
     }
   }
-  return {path,linearize,hinge,advance};
+  return {path,linearize,advance};
 }

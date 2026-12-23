@@ -154,12 +154,35 @@ export async function checkSkater(attempt) {
       reach:new Vector3(), upper:new Vector3(), min:Infinity, max:0
     }));
     const reachCurl=[0,0];
+    // A sequence of fast reversals can pass every local speed limit.
+    // Measure deviation from constant angular velocity over two 16 ms
+    // frames on the displayed links, including the free end of the tail.
+    const tracks=['下半身','上半身','頭','tail_jnt13','左足D','右足D','左ひざD','右ひざD'].map(name=>({
+      bone:rig.bones.get(name), history:Array.from({length:4},()=>new Quaternion()), sum:0
+    }));
+    let samples=0;
     let lastTime=0;
     for (const t of [...times].sort((a,b)=>a-b)) {
       const frame=model.at(t), body=model.poseAt(soles,frame,t);
       actor.pose(body,soles,t);
       const sample=`${label} at ${t} ms`;
       checkPose(sample,t-lastTime);
+      if (t%8===0) {
+        const slot=t/8%4;
+        for (const track of tracks) {
+          const {bone,history}=track;
+          bone.getWorldQuaternion(rotation);
+          if (t>=32) {
+            const midpoint=history[slot].slerp(rotation,.5);
+            const error=midpoint.angleTo(history[(slot+2)%4])*deg;
+            track.sum+=error*error;
+            if (model.drag && t-32>=model.release && t<=model.land)
+              assert.ok(error<5,`${sample}: ${bone.name} reversed by ${error.toFixed(1)}° in flight`);
+          }
+          history[slot].copy(rotation);
+        }
+        if (t>=32) samples++;
+      }
       rig.bones.get('tail_jnt1').getWorldQuaternion(tailBase);
       rig.bones.get('下半身').getWorldQuaternion(rotation);
       assert.ok(tailBase.angleTo(rotation)<1e-6,`${sample}: tail socket separated from the waist`);
@@ -362,6 +385,11 @@ export async function checkSkater(attempt) {
     }
     for (const arm of armLinks) assert.ok(arm.min>.1 && arm.max-arm.min>.3 && arm.max<1.5,
       `${tricks[k]}: elbows must soften during balance and extend on recovery`);
+    for (const {bone,sum} of tracks) {
+      const rms=Math.sqrt(sum/samples);
+      const limit=bone.name==='頭' || bone.name.startsWith('tail') ? 1 : bone.name.endsWith('足D') ? 2 : 1.5;
+      assert.ok(rms<limit,`${label}: ${bone.name} angular jitter ${rms.toFixed(2)}° RMS`);
+    }
     assert.ok(flex>.12,`${tricks[k]}: tail must flex independently of the torso`);
     actor.pose(model.poseAt(soles,model.at(0),0),soles,0);
     assert.ok(tip.getWorldPosition(p).distanceTo(startTip)<1e-6,'reverse seek restores the tail');

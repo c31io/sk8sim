@@ -34,7 +34,7 @@ export function balancePose(bind,legs) {
   const root=new Vector3(), mass=new Vector3(), delta=new Vector3();
   const spin=new Quaternion(), q=new Quaternion(), plane=new Vector3(), along=new Vector3();
   const chest=new Quaternion(), pelvis=new Quaternion(), torso=new Vector3(), waistArm=new Vector3();
-  const travel=new Quaternion(), forward=new Quaternion();
+  const travel=new Quaternion(), forward=new Quaternion(), sightFrame=new Quaternion();
 
   // Two ankle positions, two arm gaps, two hip envelopes and two
   // knee/ankle coordination preferences.
@@ -51,8 +51,14 @@ export function balancePose(bind,legs) {
   // Prefer opening the arms as planned. In particular, don't balance a
   // low tuck by folding both arms down through the knees.
   const swing=angle(-18,58,.12), reach=angle(-40,40,.8);
+  const steer=sockets.map(()=>[X,Y,Z].map(axis=>{
+    const p=angle(-35,35,.08);
+    p.axis.copy(axis);
+    return p;
+  }));
   const armPose=sockets.map((_,i)=>({upper:new Vector3(),fore:new Vector3(),moment:new Vector3(),
     socket:new Vector3(),lever:new Vector3(),clavicle:new Quaternion(),side:i ? -1 : 1,
+    swing:{index:swing.index,axis:new Vector3()},reach:{index:reach.index,axis:new Vector3()},
     raise:angle(-12,45,.24),retract:angle(-35,42,.24)}));
   const result={root,chest,pelvis,neck:new Quaternion(),arms:armPose,waistArm,humerus,forearm};
   const tuck=angle(-18,32,.09);
@@ -169,16 +175,22 @@ export function balancePose(bind,legs) {
   const ray=new Ray(), knee=new Vector3(), ankle=new Vector3();
   const near=new Vector3(), obstacle=new Vector3(), normal=new Vector3();
   const socket=new Vector3(), hit=new Vector3();
-  const steer=sockets.map(()=>[X,Y,Z].map(axis=>{
-    const p=angle(-35,35,.08);
-    p.axis.copy(axis);
-    return p;
-  }));
   const armControls=[swing,reach,...steer[0],...steer[1]];
   const mobility=armControls.map(p=>p.weight);
   function steerArm(i,upper,fore) {
     const pose=armPose[i];
-    for (const p of steer[i]) q.premultiply(spin.setFromAxisAngle(p.axis,p.value));
+    if (plan) {
+      pose.swing.axis.copy(swing.axis).multiplyScalar(pose.side);
+      pose.reach.axis.copy(Y).applyQuaternion(q).multiplyScalar(pose.side);
+    }
+    for (const p of steer[i]) {
+      spin.setFromAxisAngle(p.axis,p.value);
+      q.premultiply(spin);
+      if (plan) {
+        pose.swing.axis.applyQuaternion(spin);
+        pose.reach.axis.applyQuaternion(spin);
+      }
+    }
     pose.upper.copy(upper).applyQuaternion(q);
     pose.fore.copy(fore).applyQuaternion(q);
     pose.moment.copy(pose.upper).multiplyScalar(upperMoment).addScaledVector(pose.fore,foreMoment);
@@ -289,6 +301,9 @@ export function balancePose(bind,legs) {
     // shoulders' heading without copying their lean or bank.
     forward.copy(travel);
     if (rise) forward.slerp(spin.setFromAxisAngle(Y,facing),.45*rise);
+    // Looking down leaves roll underdetermined. Reference the diagonal
+    // between the stance and travel, not each oscillation of the chest.
+    if (watch) sightFrame.identity().slerp(forward,.5);
     delta.copy(upper.up).applyQuaternion(spin.setFromAxisAngle(Y,-facing));
     hinge.value=clamp(Math.atan2(delta.z,delta.y),0,hinge.high);
     bank.value=clamp(Math.asin(-delta.x),bank.low,bank.high);
@@ -379,7 +394,7 @@ export function balancePose(bind,legs) {
         // The board center is (0,deckY,0) in the tracking frame. Look
         // from the neck, not the COM. Follow translation, never deck spin.
         sight.set(0,deckY,0).sub(root).sub(waistArm).sub(delta.copy(neckOffset).applyQuaternion(chest)).normalize();
-        aim.setFromUnitVectors(delta.copy(Z).applyQuaternion(chest),sight).multiply(chest);
+        aim.setFromUnitVectors(delta.copy(Z).applyQuaternion(sightFrame),sight).multiply(sightFrame);
         aim.slerp(forward,1-watch);
       } else aim.copy(forward);
       // Share the turn equally between neck and head, at most 40° each.
@@ -438,18 +453,6 @@ export function balancePose(bind,legs) {
           r[rows++]=coordination*(l.bend.value-.34*(l.flex.value-40*rad));
         }
         plan.linearize(start,rows,r);
-        // A rolling shoe can turn the knee even at constant ankle twist.
-        // Differentiate the physical hinge axis, which stays well defined
-        // even at extension. Ollie sole orientations are locked inputs.
-        if (ollie) for (const l of links) {
-          const h=l.flex.axis, cols=l.hingeColumns;
-          cols[3].crossVectors(l.bend.axis,h);
-          cols[4].crossVectors(l.tilt.axis,h);
-          cols[5].crossVectors(l.twist.axis,h);
-          if (start) plan.hinge(start+l.bend.index,delta.subVectors(h,l.previousAxis),cols,.012);
-          l.previousAxis.copy(h);
-          for (let k=0;k<3;k++) cols[k].copy(cols[k+3]).negate();
-        }
         return result;
       }
       step(rows,.001);
@@ -462,15 +465,25 @@ export function balancePose(bind,legs) {
   return (model,armMotion)=>{
     travel.setFromAxisAngle(Y,model.direction*Math.PI/2);
     ollie=model.trick===1 && model.strike>0;
-    const dt=model.trick===1 ? 6 : 8, last=Math.ceil(model.finish/dt), n=params.length;
+    // Resolve the extension into the strike on the 5 ms half-step of
+    // the inverse-dynamics stencil, including when the trucks are leaned.
+    const dt=model.trick===1 ? 5 : 8, last=Math.ceil(model.finish/dt), n=params.length;
     const frame={}, feet=legs.map(()=>({position:new Vector3(),quaternion:new Quaternion()}));
     const seed=new Float64Array(n);
+    // Stabilize the moving links, not just the angle corrections. The
+    // pelvis carries the tail socket and the chest carries the gaze.
+    open.axis.copy(Y); swivel.axis.copy(Y);
+    const tracks=[
+      {orientation:pelvis,joints:[tuck,open,hike],weight:.006},
+      {orientation:chest,joints:[swivel,hinge,bank],weight:.006}
+    ];
     for (const l of links) {
       l.flex.rate=.001*dt*model.settings.kneeSpeed;
-      if (ollie) {
-        l.previousAxis=new Vector3();
-        l.hingeColumns=Array.from({length:6},()=>new Vector3());
-      }
+      const chain=ollie ? [l.bend,l.tilt,l.twist,l.flex] : l.chain;
+      tracks.push({orientation:l.upper,joints:chain,weight:.003},
+        {orientation:l.lower,joints:chain.slice(0,-1),weight:.010});
+      const arm=armPose[l.i];
+      tracks.push({direction:arm.upper,joints:[arm.swing,arm.reach,...steer[l.i]],weight:.004});
     }
     // On a continuous grip stroke the knee must track the rolling shoe.
     // Prefer moving the hips early over winding the shin to its stop and
@@ -499,7 +512,7 @@ export function balancePose(bind,legs) {
         const distance=Math.abs(t-model.strike);
         // Open the cone faster away from the strike. A tight straight-leg
         // constraint too early forces the shoulders to compensate at toe-off.
-        extension=Math.max(0,1-Math.max(0,distance-1)*(1+distance/290)/(t<model.strike ? 124 : 155));
+        extension=Math.max(0,1-Math.max(0,distance-1)*(1+distance/290)/(t<model.strike ? 140 : 155));
         bone=model.drag ? 1-ease((Math.abs(t-maxFold)-5)/105) : 0;
       }
       const watch=.81*ease((t-model.snap)/Math.max(1,focus-model.snap))*(1-rise);
@@ -509,7 +522,7 @@ export function balancePose(bind,legs) {
     const effort=poseEffort(model,dt,footOffset);
     function fit(raised) {
       overhead=raised;
-      plan=trajectory(params,last,ollie);
+      plan=trajectory(params,last,tracks,dt);
       const {path}=plan;
       const knots=Array.from({length:last+1},(_,i)=>path.subarray(i*n,(i+1)*n));
       for (let i=0;i<armControls.length;i++) armControls[i].weight=mobility[i];
