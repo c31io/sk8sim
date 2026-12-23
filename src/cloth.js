@@ -1,17 +1,20 @@
 import { Quaternion, Vector3 } from 'three/webgpu';
 
-// The long PMX strips have a joint every 2–4 cm. Solve a bend every
-// ~10 cm; the intervening joints retain their original local offsets.
+// Solve a bend every ~10 cm; the intervening PMX joints retain their
+// original local offsets. Hair follows the scalp, not the head's pitch.
 const strips=[
   ['L_sleeveD',30,3],['R_sleeveD',30,3],['ribbonC',25,3],
-  ['ribbonB',20,4],['ribbonF',25,4],['L_ribbonA',15,4],['R_ribbonA',15,4]
+  ['ribbonB',20,4],['ribbonF',25,4],['L_ribbonA',15,4],['R_ribbonA',15,4],
+  ['L_hairE',17,2],['R_hairE',17,2]
 ];
 const step=8, dt=step/1000;
 const down=new Vector3(0,-1,0), up=new Vector3(0,1,0);
 const point=()=>new Vector3();
 
 function panel(bones,[name,count,stride],samples) {
-  const joints=Array.from({length:count},(_,i)=>bones.get(`${name}_01_jnt_${i+1}`));
+  const hair=name.endsWith('hairE');
+  const prefix=hair ? `${name}_jnt` : `${name}_01_jnt_`;
+  const joints=Array.from({length:count},(_,i)=>bones.get(prefix+(i+1)));
   const links=[];
   for (let i=0;i<count-1;i+=stride) {
     const rest=point();
@@ -21,7 +24,7 @@ function panel(bones,[name,count,stride],samples) {
       hang:new Quaternion().setFromUnitVectors(rest.normalize(),down),
       rotations:new Float32Array(4*samples)});
   }
-  return {links,root:joints[0],anchor:point(),wide:name.includes('sleeve')};
+  return {links,root:joints[0],anchor:point(),wide:name.includes('sleeve'),hair};
 }
 
 // Bake in simulation time, never from the last displayed frame. Work in
@@ -36,7 +39,7 @@ export function clothMotion(bones,model,poseBody) {
   const orientation=new Quaternion(), turn=new Quaternion(), parent=new Quaternion();
   const feet=[0,1].map(()=>({position:point(),quaternion:new Quaternion()}));
   const frame={};
-  const pelvis=point(), neck=point();
+  const pelvis=point(), neck=point(), head=point();
   const legs=['左','右'].map(side=>({
     thigh:bones.get(side+'足D'), shin:bones.get(side+'ひざD'), foot:bones.get(side+'足首D'),
     hip:point(), knee:point(), ankle:point()
@@ -50,7 +53,7 @@ export function clothMotion(bones,model,poseBody) {
     const r2=delta.lengthSq();
     if (r2<radius*radius && r2>0) p.addScaledVector(delta,radius/Math.sqrt(r2)-1);
   }
-  function advance({links,anchor,wide},sample) {
+  function advance({links,anchor,wide,hair},sample) {
     // Damped Verlet. Effective projected area per kg is lower for the
     // lined sleeve than the narrow, light streamers. Drag uses relative air.
     const drag=.5*model.density*(wide ? .65 : 1.2);
@@ -77,6 +80,7 @@ export function clothMotion(bones,model,poseBody) {
         if (pass===4) {
           p.sub(offset);
           exclude(p,pelvis,neck,wide ? .21 : .16);
+          if (hair) exclude(p,neck,head,.115);
           for (const leg of legs) {
             exclude(p,leg.hip,leg.knee,wide ? .14 : .10);
             exclude(p,leg.knee,leg.ankle,wide ? .11 : .075);
@@ -107,6 +111,7 @@ export function clothMotion(bones,model,poseBody) {
       offset.set(frame.x,0,frame.z).addScaledVector(drift,-t*.001);
       bones.get('下半身').getWorldPosition(pelvis);
       bones.get('首').getWorldPosition(neck);
+      bones.get('頭').getWorldPosition(head);
       for (const l of legs) {
         l.thigh.getWorldPosition(l.hip);
         l.shin.getWorldPosition(l.knee);

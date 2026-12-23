@@ -35,11 +35,16 @@ export async function checkSkater(attempt) {
     const model=attempt(k,0);
     actor.setup(model);
     // Include both asymmetric tucks and the deepest part of absorption.
-    const times=new Set([0,model.finish,model.landing.rolling,model.land,model.catchTime??model.release]);
+    const times=new Set([0,model.release,model.catchTime??model.obstacle.time,model.land,model.landing.rolling,model.finish]);
     for (let t=0;t<model.finish;t+=4) times.add(t);
     for (const t of times) {
       const body=model.moveFeet(soles,model.at(t),t);
       actor.pose(body,soles,t);
+      rig.bones.get('頭').getWorldQuaternion(rotation);
+      const gaze=p.set(0,0,1).applyQuaternion(rotation);
+      assert.ok(gaze.x*model.direction>0 && gaze.y<0,`${tricks[k]}: gaze must lead travel and look down at ${t}`);
+      if (t===0 || t===model.finish) assert.ok(gaze.x*model.direction>.7,'look down the travel line');
+      if (t===model.release || t===model.catchTime) assert.ok(gaze.y<-.8,'monitor deck through catch');
       for (const [id,v] of cloth) {
         rig.mesh.applyBoneTransform(id,v.fromBufferAttribute(vertex,id));
         v.add(offset.fromBufferAttribute(drape,id));

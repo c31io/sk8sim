@@ -37,7 +37,7 @@ export function balancePose(bind,legs) {
   // low tuck by folding both straight arms down through the knees.
   const swing=angle(-18,58,.3), reach=angle(-40,40,.8);
   const hands=new Vector3(), leftAim=new Vector3(), rightAim=new Vector3();
-  const result={root,chest,pelvis,left:leftAim,right:rightAim};
+  const result={root,chest,pelvis,neck:new Quaternion(),left:leftAim,right:rightAim};
   const tuck=angle(-18,32,1);
   const swivel=angle(-28,28,.9), open=angle(-26,26,.7);
   const hinge=angle(0,60,.26), bank=angle(-28,28,.42), hike=angle(-34,34,.55);
@@ -103,7 +103,7 @@ export function balancePose(bind,legs) {
       return;
     }
   }
-  function solve(body,soles,upper,neutral,free,seed,out) {
+  function solve(body,soles,upper,aim,free,seed,out) {
     const [left,right]=body.legs;
     delta.subVectors(left.hip,right.hip).normalize();
     const yaw=Math.atan2(-delta.z,delta.x);
@@ -152,8 +152,11 @@ export function balancePose(bind,legs) {
       waistArm.copy(pivot).applyQuaternion(pelvis);
       torso.copy(chestMoment).applyQuaternion(chest);
       root.copy(body.center).sub(hands).addScaledVector(waistArm,-waistLoad).sub(torso);
-      q.copy(chest).slerp(neutral,.5);
-      root.addScaledVector(delta.copy(headOffset).applyQuaternion(q),-head);
+      // Share a bounded turn equally between the neck and head. Use this
+      // same neck rotation for the head mass and the deforming skeleton.
+      const angle=chest.angleTo(aim);
+      result.neck.copy(chest).slerp(aim,angle>80*rad ? 40*rad/angle : .5);
+      root.addScaledVector(delta.copy(headOffset).applyQuaternion(result.neck),-head);
       for (const l of links) {
         const {i,rig,lower,upper,shin,thigh,offset}=l;
         offset.copy(X).applyQuaternion(pelvis).multiplyScalar(i?-half:half);
@@ -207,7 +210,7 @@ export function balancePose(bind,legs) {
   // Project a smoothed trajectory, not the previous displayed pose. A seek
   // gets the same bend plane as playback, and the projection at display
   // time preserves the mass and contacts even between the 8 ms knots.
-  return (model,armMotion,neutral)=>{
+  return (model,armMotion,gaze)=>{
     const dt=8, last=Math.ceil(model.finish/dt), n=params.length;
     const frame={}, feet=legs.map(()=>({position:new Vector3(),quaternion:new Quaternion()}));
     const seed=new Float64Array(n);
@@ -224,14 +227,14 @@ export function balancePose(bind,legs) {
             for (let k=0;k<n;k++) seed[k]+=path[start+k]/11;
           }
         }
-        solve(body,feet,armMotion(t,body),neutral,free(t),pass ? seed : null,next.subarray(i*n,(i+1)*n));
+        solve(body,feet,armMotion(t,body),gaze(t,body,frame),free(t),pass ? seed : null,next.subarray(i*n,(i+1)*n));
       }
       const previous=path; path=next; next=previous;
     }
     return (body,soles,time)=>{
       const s=Math.min(time/dt,last), i=Math.floor(s), j=Math.min(last,i+1);
       for (let k=0;k<n;k++) seed[k]=path[i*n+k]*(1-s+i)+path[j*n+k]*(s-i);
-      return solve(body,soles,armMotion(time,body),neutral,free(time),seed);
+      return solve(body,soles,armMotion(time,body),gaze(time,body,model.at(time,frame)),free(time),seed);
     };
   };
 }
