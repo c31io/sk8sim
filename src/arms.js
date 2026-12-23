@@ -2,7 +2,9 @@ import { Euler, Quaternion, Vector3 } from 'three/webgpu';
 import { height } from './anthropometry.js';
 
 const ease=t=>t<=0 ? 0 : t>=1 ? 1 : t*t*(3-2*t);
-const recovery=({landing,land},t)=>landing ? 1-ease((t-land)/(landing.rolling-land)) : 1;
+// Let the hands finish their descent as the rider starts to rise.
+const settled=({landing,finish})=>landing ? landing.rolling+.05*landing.rise : finish;
+const recovery=(model,t)=>model.landing ? 1-ease((t-model.land)/(settled(model)-model.land)) : 1;
 // Abduction from hanging, in radians. Start on the upward drive, not
 // wheel release: in a hippie jump the deck never leaves the ground.
 const opening=(snap,t)=>ease((t-snap+150)/220);
@@ -10,13 +12,16 @@ const spread=(snap,t,weight)=>.47+weight*(1.21*opening(snap,t)-.27);
 const vertical=new Vector3(0,1,0);
 
 const step=8, swing=1.6;
+// Upper arm fraction of shoulder-to-wrist length. Distribute the arm
+// mass uniformly across the two links, as in the straight-arm limit.
+export const upperFraction=.46;
 // Each shoulder turns through q while its straight arm sweeps through
 // swing*q in space. Integrate r × v along a uniform arm: a is the signed
 // shoulder offset and b the projected shoulder-to-hand length, in metres.
 const moment=(a,b)=>a*a+(1+swing)*a*b/2+swing*b*b/3;
 
 function excursions(model) {
-  const stop=model.landing?.rolling ?? model.finish;
+  const stop=settled(model);
   const count=Math.ceil(stop/step);
   const angles=new Float32Array(3*(count+1));
   const trim=new Float32Array(2*(count+1));
@@ -63,7 +68,8 @@ function angle(angles,i,j,f,limit) {
 export function armMotion(model) {
   const {angles,trim}=excursions(model);
   const right=new Vector3(), left=new Vector3(), across=new Vector3(), up=new Vector3();
-  const pose={right,left,across,up};
+  const leftFore=new Vector3(), rightFore=new Vector3();
+  const pose={right,left,across,up,leftFore,rightFore};
   const rotation=new Quaternion(), turn=new Euler(0,0,0,'YXZ');
   const correction=new Vector3(), lever=new Vector3();
   function counterbalance(arm,side) {
@@ -71,6 +77,27 @@ export function armMotion(model) {
     // Moving the arms into a fall lets the trunk react the other way.
     lever.copy(up).multiplyScalar(.20).addScaledVector(across,side*.18).addScaledVector(arm,.34);
     arm.addScaledVector(lever.crossVectors(correction,lever),1/.34).normalize();
+  }
+  const pole=new Vector3(), axis=new Vector3();
+  function bend(arm,fore,flex,lift) {
+    // Let the elbow trail the reach. A hanging hand comes forward;
+    // with the arm spread it also drops below the raised elbow.
+    const angle=.20+.13*flex+lift*(.26-.18*arm.y);
+    axis.crossVectors(arm,pole).normalize();
+    // Preserve the planned direction of the two links' first moment.
+    const distal=(1-upperFraction)**2;
+    const back=Math.atan2(distal*Math.sin(angle),1-distal+distal*Math.cos(angle));
+    fore.copy(arm).applyAxisAngle(axis,angle-back);
+    arm.applyAxisAngle(axis,-back);
+  }
+  function articulate(a,b,lift) {
+    // Hanging forearms carry the hands out past the flared hem.
+    const outward=1.5*(1-lift);
+    pole.set(-across.z,-.85*lift,across.x).addScaledVector(across,outward);
+    bend(left,leftFore,a.flex,lift);
+    pole.addScaledVector(across,-2*outward);
+    bend(right,rightFore,b.flex,lift);
+    return pose;
   }
   return (time,body)=>{
     // The upper mass includes both arms; it isn't a point on the spine.
@@ -88,7 +115,7 @@ export function armMotion(model) {
     up.set(-across.z*forward,Math.cos(hinge),across.x*forward);
     const weight=recovery(model,time);
     const relax=model.landing ? ease((time-model.landing.rolling)/model.landing.rise) : 0;
-    const open=spread(model.snap,time,weight)-.25*relax;
+    const open=spread(model.snap,time,weight)-.15*relax;
     const out=Math.sin(open), down=-Math.cos(open);
     left.copy(across).multiplyScalar(out).setY(down);
     right.copy(across).multiplyScalar(-out).setY(down);
@@ -101,7 +128,7 @@ export function armMotion(model) {
     // World-axis turns already have the correct sign in either stance.
     // Recover to neutral through knee absorption; no integrated history
     // is needed after roll-away or carried across playback seeks.
-    if (!weight) return pose;
+    if (!weight) return articulate(a,b,0);
     const u=time/step, index=Math.floor(u), f=u-index;
     const i=3*index, j=Math.min(i+3,angles.length-3);
     const x=weight*angle(angles,i,j,f,.23);
@@ -117,6 +144,6 @@ export function armMotion(model) {
     correction.set(dz,0,-dx).multiplyScalar(opened*weight*.55/Math.hypot(.23,dx,dz));
     counterbalance(left,1);
     counterbalance(right,-1);
-    return pose;
+    return articulate(a,b,opened*weight);
   };
 }

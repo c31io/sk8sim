@@ -37,7 +37,7 @@ export function animateSkater({mesh,bind,bones,locks}) {
     return {arm,elbow,humerus,forearm};
   });
   const balance=balancePose(bind,legs);
-  const dress=dressMotion(mesh,bones);
+  const dress=dressMotion(mesh,bones,hipCenter);
   let current,trajectory,fabric;
   function setup(model) {
     if (current===model) return;
@@ -61,9 +61,11 @@ export function animateSkater({mesh,bind,bones,locks}) {
 
     for (let i=0;i<2;i++) {
       const {arm,elbow,humerus,forearm}=arms[i];
-      delta.copy(i ? pose.right : pose.left).applyQuaternion(inverse);
+      const {upper,fore}=pose.arms[i];
+      delta.copy(upper).applyQuaternion(inverse);
       arm.quaternion.setFromUnitVectors(humerus,delta);
-      elbow.quaternion.setFromUnitVectors(forearm,humerus);
+      delta.copy(fore).applyQuaternion(inverse).applyQuaternion(lower.copy(arm.quaternion).invert());
+      elbow.quaternion.setFromUnitVectors(forearm,delta);
     }
     inverse.copy(pose.pelvis).invert();
     for (const link of pose.links) {

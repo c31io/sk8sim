@@ -1,9 +1,9 @@
-import { Matrix4, Quaternion, Ray, Vector3 } from 'three/webgpu';
+import { Line3, Quaternion, Ray, Vector3 } from 'three/webgpu';
 import { poseEffort } from './actuation.js';
 
 const X=new Vector3(1,0,0), Y=new Vector3(0,1,0), Z=new Vector3(0,0,1);
 // Same leg mass fractions as the dynamics. The remaining 67.8% is
-// trunk (hip midpoint to neck), head, and two shoulder-to-wrist links.
+// trunk (hip midpoint to neck), head, upper arms and forearms.
 // First moments include every distal segment carried by that link.
 // Estimate trunk COM at 54% of the hip-to-neck span; the head mass
 // follows the neck joint rotation to the PMX head pivot.
@@ -23,15 +23,17 @@ export function balancePose(bind,legs) {
   const sight=new Vector3(), aim=new Quaternion();
   const footOffset=bind.get('左足先EX').clone().sub(bind.get('左足首'));
   const wrist=bind.get('左手首'), elbow=bind.get('左ひじ'), shoulder=bind.get('左腕');
-  const armLength=shoulder.distanceTo(elbow)+elbow.distanceTo(wrist);
-  const fingertip=armLength+wrist.distanceTo(bind.get('左中指先'));
+  const humerus=shoulder.distanceTo(elbow), forearm=elbow.distanceTo(wrist);
+  const distal=forearm+wrist.distanceTo(bind.get('左中指先'));
+  const foreMoment=arms/4*forearm**2/(humerus+forearm);
+  const upperMoment=arms/4*(humerus+forearm)-foreMoment;
   const sockets=[shoulder,bind.get('右腕')].map(p=>p.clone().sub(waist));
   chestMoment.addScaledVector(shoulder.clone().lerp(bind.get('右腕'),.5).sub(waist),arms);
   const half=bind.get('左足').distanceTo(mid);
   const root=new Vector3(), mass=new Vector3(), delta=new Vector3();
   const spin=new Quaternion(), q=new Quaternion(), plane=new Vector3(), along=new Vector3();
   const chest=new Quaternion(), pelvis=new Quaternion(), torso=new Vector3(), waistArm=new Vector3();
-  const shoulders=new Quaternion(), basis=new Matrix4(), forward=new Quaternion();
+  const forward=new Quaternion();
 
   const params=[], r=new Float64Array(8), A=new Float64Array(8*9);
   function angle(low,high,weight) {
@@ -41,10 +43,10 @@ export function balancePose(bind,legs) {
     return p;
   }
   // Prefer opening the arms as planned. In particular, don't balance a
-  // low tuck by folding both straight arms down through the knees.
+  // low tuck by folding both arms down through the knees.
   const swing=angle(-18,58,.3), reach=angle(-40,40,.8);
-  const hands=new Vector3(), leftAim=new Vector3(), rightAim=new Vector3();
-  const result={root,chest,pelvis,neck:new Quaternion(),left:leftAim,right:rightAim};
+  const armPose=sockets.map(()=>({upper:new Vector3(),fore:new Vector3(),moment:new Vector3()}));
+  const result={root,chest,pelvis,neck:new Quaternion(),arms:armPose};
   const tuck=angle(-18,32,1);
   // Prefer a forward hinge over twisting or tipping the shoulders
   // away from the travel line to make up a reach error.
@@ -123,17 +125,25 @@ export function balancePose(bind,legs) {
   }));
   const armControls=[swing,reach,...steer[0],...steer[1]];
   const mobility=armControls.map(p=>p.weight);
-  function steerArm(arm,i) {
-    for (const p of steer[i]) arm.applyAxisAngle(p.axis,p.value);
+  function steerArm(i,upper,fore) {
+    const pose=armPose[i];
+    for (const p of steer[i]) q.premultiply(spin.setFromAxisAngle(p.axis,p.value));
+    pose.upper.copy(upper).applyQuaternion(q);
+    pose.fore.copy(fore).applyQuaternion(q);
+    pose.moment.copy(pose.upper).multiplyScalar(upperMoment).addScaledVector(pose.fore,foreMoment);
   }
-  function separate(l,a,b,i,row) {
-    const distance=Math.sqrt(ray.distanceSqToSegment(a,b,near,obstacle));
+  const shoulderOrigin=new Vector3(), legSegment=new Line3();
+  function separate(l,a,b,length,i,row) {
+    let distance=Math.sqrt(ray.distanceSqToSegment(a,b,near,obstacle));
+    if (near.distanceToSquared(ray.origin)>length*length) {
+      ray.at(length,near);
+      legSegment.set(a,b).closestPointToPoint(near,true,obstacle);
+      distance=near.distanceTo(obstacle);
+    }
     // Reserve 20 mm over the combined arm and lower-leg radii. Keep
     // the envelope continuous at the knee, tapering up toward the hip.
     const radius=.12+(a===knee ? 0 : .034*Math.min(1,obstacle.distanceTo(knee)/.22));
     if (distance-radius>=r[row]) return;
-    const lever=near.distanceTo(ray.origin);
-    if (lever>fingertip+radius) return;
     r[row]=distance-radius;
     for (const p of params) p.jac[row]=0;
     normal.subVectors(near,obstacle).normalize();
@@ -156,19 +166,25 @@ export function balancePose(bind,legs) {
     along.crossVectors(hit.subVectors(waistArm,l.offset),normal);
     hike.jac[row]=hike.axis.dot(along);
     open.jac[row]=along.y;
-    along.crossVectors(ray.direction,normal).multiplyScalar(lever);
+    along.crossVectors(near.sub(shoulderOrigin),normal);
     for (const p of steer[i]) p.jac[row]=p.axis.dot(along);
   }
-  function clearArm(direction,i,row) {
+  function clearArm(i,row) {
     r[row]=0;
+    const {upper,fore}=armPose[i];
     socket.copy(sockets[i]).applyQuaternion(chest);
-    ray.origin.copy(socket).add(waistArm);
-    ray.direction.copy(direction);
+    shoulderOrigin.addVectors(socket,waistArm);
     for (const l of links) {
       knee.addVectors(l.offset,l.thigh);
       ankle.addVectors(knee,l.shin);
-      separate(l,l.offset,knee,i,row);
-      separate(l,knee,ankle,i,row);
+      ray.origin.copy(shoulderOrigin);
+      ray.direction=upper;
+      separate(l,l.offset,knee,humerus,i,row);
+      separate(l,knee,ankle,humerus,i,row);
+      ray.origin.addScaledVector(upper,humerus);
+      ray.direction=fore;
+      separate(l,l.offset,knee,distal,i,row);
+      separate(l,knee,ankle,distal,i,row);
     }
     return r[row]<-.0001;
   }
@@ -183,7 +199,6 @@ export function balancePose(bind,legs) {
     // Swing about the planned shoulder frame. A hip correction to
     // clear a knee must not whip both hands around with the pelvis.
     swing.axis.crossVectors(upper.across,upper.up);
-    shoulders.setFromRotationMatrix(basis.makeBasis(upper.across,upper.up,swing.axis));
     const facing=Math.atan2(-upper.across.z,upper.across.x);
     delta.copy(upper.up).applyQuaternion(spin.setFromAxisAngle(Y,-facing));
     hinge.value=clamp(Math.atan2(delta.z,delta.y),0,hinge.high);
@@ -210,27 +225,23 @@ export function balancePose(bind,legs) {
       pelvis.setFromAxisAngle(Y,yaw+open.value);
       reach.axis.copy(Y);
       q.setFromAxisAngle(swing.axis,swing.value).multiply(spin.setFromAxisAngle(Y,reach.value));
-      leftAim.copy(upper.left).applyQuaternion(q);
-      steerArm(leftAim,0);
+      steerArm(0,upper.left,upper.leftFore);
       q.setFromAxisAngle(swing.axis,-swing.value).multiply(spin.setFromAxisAngle(Y,-reach.value));
-      rightAim.copy(upper.right).applyQuaternion(q);
-      steerArm(rightAim,1);
-      delta.subVectors(leftAim,rightAim).multiplyScalar(arms/4*armLength);
+      steerArm(1,upper.right,upper.rightFore);
+      delta.subVectors(armPose[0].moment,armPose[1].moment);
       column(swing,mass.set(0,0,0),along.crossVectors(swing.axis,delta));
       column(reach,mass,along.crossVectors(Y,delta));
       hike.axis.copy(Z).applyQuaternion(pelvis);
       pelvis.multiply(spin.setFromAxisAngle(Z,hike.value));
       tuck.axis.copy(X).applyQuaternion(pelvis);
       pelvis.multiply(spin.setFromAxisAngle(X,tuck.value));
+      // Retain the solved swivel about world Y: a tucked knee can
+      // reach the shoulder itself, where steering the arm has no effect.
       chest.setFromAxisAngle(Y,facing+swivel.value);
       hinge.axis.copy(X).applyQuaternion(chest);
       chest.multiply(spin.setFromAxisAngle(X,hinge.value));
       bank.axis.copy(Z).applyQuaternion(chest);
       chest.multiply(spin.setFromAxisAngle(Z,bank.value));
-      // Let contact projection adjust the lean without winding the
-      // shoulders back around the spine to solve an ankle error.
-      delta.copy(Y).applyQuaternion(chest);
-      chest.setFromUnitVectors(upper.up,delta).multiply(shoulders);
       waistArm.copy(pivot).applyQuaternion(pelvis);
       torso.copy(chestMoment).applyQuaternion(chest);
       root.copy(body.center).addScaledVector(waistArm,-waistLoad).sub(torso);
@@ -257,7 +268,7 @@ export function balancePose(bind,legs) {
         thigh.copy(Y).applyQuaternion(upper).multiplyScalar(-rig.upper);
         root.addScaledVector(thigh,-thighLoad).addScaledVector(shin,-shinLoad);
       }
-      root.addScaledVector(hands.addVectors(leftAim,rightAim),-arms/4*armLength);
+      root.sub(armPose[0].moment).sub(armPose[1].moment);
       if (watch) {
         // The board center is (0,deckY,0) in the tracking frame. Look
         // from the neck, not the COM. Follow translation, never deck spin.
@@ -280,8 +291,8 @@ export function balancePose(bind,legs) {
       // An unseeded free knee can otherwise fold across the other leg.
       // Reserve the last iterations for foot contacts and mass balance.
       if (iter<96 && (seed || !free && iter>2)) {
-        if (clearArm(leftAim,0,rows)) rows++;
-        if (clearArm(rightAim,1,rows)) rows++;
+        if (clearArm(0,rows)) rows++;
+        if (clearArm(1,rows)) rows++;
       }
       if ((rows===6 && error<1e-9) || iter===144) {
         if (out) for (let i=0;i<params.length;i++) out[i]=params[i].value;
@@ -301,7 +312,7 @@ export function balancePose(bind,legs) {
         legColumn(l,l.bend); legColumn(l,l.tilt); legColumn(l,l.twist); legColumn(l,l.flex,true);
       }
       for (let i=0;i<2;i++) for (const p of steer[i]) {
-        mass.crossVectors(p.axis,i ? rightAim : leftAim).multiplyScalar(arms/4*armLength);
+        mass.crossVectors(p.axis,armPose[i].moment);
         column(p,delta.set(0,0,0),mass);
       }
       step(rows);
@@ -323,8 +334,9 @@ export function balancePose(bind,legs) {
     // let the head cover most of the angle and the eyes do the rest.
     const focus=Math.min(model.obstacle.time,(model.release+model.land)/2);
     const ease=t=>t<=0 ? 0 : t>=1 ? 1 : t*t*(3-2*t);
+    const {landing}=model;
     const watch=t=>.81*ease((t-model.snap)/Math.max(1,focus-model.snap))*
-      (1-ease((t-model.land)/300));
+      (landing ? 1-ease((t-landing.rolling)/landing.rise) : 1);
     const effort=poseEffort(model,dt,footOffset);
     // Propagate the reach required at a straight knee back into the
     // approach and forward into recovery. Limit ankle changes in both

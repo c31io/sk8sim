@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { MMDParser } from '@noname0310/mmd-parser';
-import { Line3, Quaternion, Ray, SkinnedMesh, Vector3 } from 'three/webgpu';
+import { Line3, Quaternion, Ray, SkinnedMesh, Triangle, Vector3 } from 'three/webgpu';
 import { bindSkeleton, skin } from '../src/pmx.js';
 import { animateSkater } from '../src/skater.js';
-import { tricks } from '../src/model.js';
+import { preset, tricks } from '../src/model.js';
 
 export async function checkSkater(attempt) {
   const soles=[0,1].map(()=>({position:new Vector3(),quaternion:new Quaternion()}));
@@ -23,7 +23,31 @@ export async function checkSkater(attempt) {
   const fabric=pmx.vertices.flatMap((v,i)=>v.skinIndices.some((n,j)=>
     v.skinWeights[j]>0 && pmx.bones[n].name.startsWith('裙子_')) ? [i] : []);
   const cloth=new Map(fabric.map(id=>[id,new Vector3()]));
+  const hem=fabric.filter(i=>vertex.getZ(i)<-.14 && Math.abs(vertex.getX(i))<.06 && vertex.getY(i)<.85);
+  assert.ok(hem.length,'rear hem samples');
+  const back=new Vector3();
   const panels=pmx.faces.filter(f=>f.indices.every(i=>cloth.has(i))).map(f=>f.indices.map(i=>cloth.get(i)));
+  const sleeves=new Map();
+  for (const [i,v] of pmx.vertices.entries()) {
+    if (v.skinIndices.some((n,j)=>v.skinWeights[j]>0 && pmx.bones[n].name.includes('sleeveD'))) sleeves.set(i,new Vector3());
+  }
+  const cuffs=pmx.faces.filter(f=>f.indices.every(i=>sleeves.has(i))).map(f=>f.indices.map(i=>sleeves.get(i)));
+  assert.ok(cuffs.length,'weighted sleeve panels');
+  const surface=new Triangle(), palm=new Vector3(), contact=new Vector3();
+  let handGap=Infinity;
+  function checkHand({c:wrist,d:tip},faces) {
+    for (const [a,b,c] of faces) {
+      // Reject remote triangles before testing the width of the palm.
+      if (a.distanceToSquared(wrist)>.3**2) continue;
+      surface.set(a,b,c);
+      for (let i=0;i<=4;i++) {
+        palm.lerpVectors(wrist,tip,i/4);
+        surface.closestPointToPoint(palm,contact);
+        const radius=i===4 ? .018 : .033;
+        handGap=Math.min(handGap,palm.distanceTo(contact)-radius);
+      }
+    }
+  }
   assert.ok(panels.length>0,'native dress has weighted triangles');
   const p=new Vector3(),offset=new Vector3(),axis=new Vector3(),relative=new Vector3();
   let minimum=Infinity;
@@ -51,8 +75,11 @@ export async function checkSkater(attempt) {
     const radius=.087-.036*Math.min(1,Math.max(0,(along-.12)/.26));
     minimum=Math.min(minimum,relative.addScaledVector(axis,-along).length()-radius);
   }
-  for (let k=0;k<tricks.length;k++) {
-    const model=attempt(k,0);
+  // The reverse heelflip tucks bring both knees close to one shoulder.
+  const cases=tricks.map((_,k)=>[k,0,0]);
+  cases.push([3,2,0],[3,3,1]);
+  for (const [k,mode,stance] of cases) {
+    const model=attempt(k,mode,preset(k,mode,stance));
     actor.setup(model);
     const initialBend=new Quaternion(), startTip=new Vector3();
     let flex=0;
@@ -60,10 +87,16 @@ export async function checkSkater(attempt) {
       bone:rig.bones.get(name),initial:new Quaternion(),motion:0,previous:new Vector3()
     }));
     // Include both asymmetric tucks and the deepest part of absorption.
-    const times=new Set([0,model.release,model.obstacle.time,model.land,model.landing.rolling,model.finish]);
+    const {rolling,rise}=model.landing;
+    const times=new Set([0,model.release,model.obstacle.time,model.land,rolling,rolling+rise/2,rolling+rise,model.finish]);
     if (model.catchTime!==null) times.add(model.catchTime);
     for (let t=0;t<model.finish;t+=4) times.add(t);
-    const previousArms=[new Vector3(),new Vector3()];
+    const armLinks=['左','右'].map(side=>({
+      shoulder:rig.bones.get(side+'腕'), elbow:rig.bones.get(side+'ひじ'),
+      wrist:rig.bones.get(side+'手首'), tip:rig.bones.get(side+'中指先'),
+      a:new Vector3(), b:new Vector3(), c:new Vector3(), d:new Vector3(),
+      reach:new Vector3(), upper:new Vector3(), min:Infinity, max:0
+    }));
     let lastTime=0;
     for (const t of [...times].sort((a,b)=>a-b)) {
       const frame=model.at(t), body=model.moveFeet(soles,frame,t);
@@ -93,7 +126,7 @@ export async function checkSkater(attempt) {
       rig.bones.get('上半身').getWorldQuaternion(chest);
       const gaze=p.set(0,0,1).applyQuaternion(rotation);
       const eyes=axis.set(1,0,0).applyQuaternion(rotation);
-      if (t<=model.snap || t>=model.land+300) {
+      if (t<=model.snap || t>=rolling+rise) {
         assert.ok(gaze.x*model.direction>.7 && Math.abs(gaze.y)<.35,`${tricks[k]}: face travel on approach and roll-away at ${t}`);
       }
       if (t===model.obstacle.time || t===model.catchTime || t===model.land) {
@@ -101,6 +134,8 @@ export async function checkSkater(attempt) {
         assert.ok(gaze.y<-.7 && gaze.angleTo(board)<30*Math.PI/180,
           `${tricks[k]}: keep the deck in sight at ${t} ms`);
       }
+      if (t===rolling) assert.ok(gaze.y<-.7,`${tricks[k]}: keep looking down through compression`);
+      if (t===rolling+rise/2) assert.ok(gaze.y<-.25 && gaze.y>-.87,`${tricks[k]}: raise head with torso`);
       if (t===0 || t===model.finish) {
         assert.ok(gaze.x*model.direction>.97 && Math.abs(eyes.y)<.16,
           `${tricks[k]}: keep eyes level toward the obstacle and exit at ${t} ms`);
@@ -116,19 +151,39 @@ export async function checkSkater(attempt) {
         rig.mesh.applyBoneTransform(id,v.fromBufferAttribute(vertex,id));
         v.add(offset.fromBufferAttribute(drape,id));
       }
+      rig.mesh.updateMatrixWorld(true);
+      for (const [id,v] of sleeves) rig.mesh.applyBoneTransform(id,v.fromBufferAttribute(vertex,id));
       const hips=position('左足D').lerp(position('右足D'),.5);
+      rig.bones.get('下半身').getWorldQuaternion(rotation);
+      back.set(0,0,-1).applyQuaternion(rotation);
+      for (const id of hem) assert.ok(relative.subVectors(cloth.get(id),hips).dot(back)>.08,
+        `${tricks[k]}: rear hem moved between the legs at ${t} ms`);
+      for (const arm of armLinks) {
+        arm.shoulder.getWorldPosition(arm.a);
+        arm.elbow.getWorldPosition(arm.b);
+        arm.wrist.getWorldPosition(arm.c);
+        arm.tip.getWorldPosition(arm.d);
+        checkHand(arm,panels);
+        checkHand(arm,cuffs);
+        const flex=axis.subVectors(arm.b,arm.a).angleTo(relative.subVectors(arm.c,arm.b));
+        arm.min=Math.min(arm.min,flex);
+        arm.max=Math.max(arm.max,flex);
+      }
       const mass=hips.lerp(position('首'),.54).multiplyScalar(.497).addScaledVector(position('頭'),.081);
       for (const [i,side] of ['左','右'].entries()) {
         const hip=position(side+'足D'), knee=position(side+'ひざD'), ankle=position(side+'足首D');
         const toe=position(side+'足先EX');
-        const direction=axis.subVectors(position(side+'手首'),position(side+'腕')).normalize();
-        if (t) assert.ok(previousArms[i].angleTo(direction)<.025*(t-lastTime),
+        const {a,b,c,reach,upper:previous}=armLinks[i];
+        axis.subVectors(b,a);
+        relative.subVectors(c,a);
+        if (t) assert.ok(Math.max(previous.angleTo(axis),reach.angleTo(relative))<.025*(t-lastTime),
           `${tricks[k]}: sudden arm swing at ${t} ms`);
-        previousArms[i].copy(direction);
-        for (const hand of ['左','右']) {
-          const wrist=position(hand+'手首');
-          checkArm(position(hand+'腕'),wrist,hip,knee,ankle);
-          checkArm(wrist,position(hand+'中指先'),hip,knee,ankle);
+        previous.copy(axis);
+        reach.copy(relative);
+        for (const arm of armLinks) {
+          checkArm(arm.a,arm.b,hip,knee,ankle);
+          checkArm(arm.b,arm.c,hip,knee,ankle);
+          checkArm(arm.c,arm.d,hip,knee,ankle);
         }
         if (t===0 || t===model.landing.rolling) {
           assert.ok(axis.subVectors(hip,knee).angleTo(relative.subVectors(knee,ankle))<123*Math.PI/180,
@@ -155,9 +210,11 @@ export async function checkSkater(attempt) {
           clearance(p.lerpVectors(b,c,.5),hip,length);
           clearance(p.lerpVectors(c,a,.5),hip,length);
         }
+        const upper=a.distanceTo(b), fore=b.distanceTo(c);
         mass.addScaledVector(hip.lerp(knee,.5),.10).addScaledVector(knee.lerp(ankle,.5),.0465)
           .addScaledVector(ankle.lerp(toe,.5),.0145)
-          .addScaledVector(position(side+'腕').lerp(position(side+'手首'),.5),.05);
+          .addScaledVector(p.lerpVectors(a,b,.5),.05*upper/(upper+fore))
+          .addScaledVector(p.lerpVectors(b,c,.5),.05*fore/(upper+fore));
         rig.bones.get(side+'足首D').getWorldQuaternion(rotation);
         const ball=toe.add(new Vector3(0,-rig.bind.get(side+'足先EX').y,0).applyQuaternion(rotation));
         worstBoot=Math.max(worstBoot,ball.distanceTo(soles[i].position));
@@ -165,6 +222,8 @@ export async function checkSkater(attempt) {
       worstCOM=Math.max(worstCOM,mass.distanceTo(body.center));
       lastTime=t;
     }
+    for (const arm of armLinks) assert.ok(arm.min>.1 && arm.max-arm.min>.3 && arm.max<1.5,
+      `${tricks[k]}: elbows must soften during balance and extend on recovery`);
     assert.ok(flex>.12,`${tricks[k]}: tail must flex independently of the torso`);
     actor.pose(model.moveFeet(soles,model.at(0),0),soles,0);
     assert.ok(tip.getWorldPosition(p).distanceTo(startTip)<1e-6,'reverse seek restores the tail');
@@ -177,6 +236,8 @@ export async function checkSkater(attempt) {
     assert.ok(locks[0].motion>locks[4].motion && locks[1].motion>locks[4].motion,
       `${tricks[k]}: long hair should swing more freely than the fringe`);
   }
+  assert.ok(handGap>=0,`hand penetrates fabric by ${-handGap} m`);
+  console.log(`Minimum sampled hand/fabric clearance: ${(1000*handGap).toFixed(2)} mm.`);
   assert.ok(armGap>=0,`arm or hand penetrates a leg by ${-armGap} m`);
   console.log(`Minimum sampled arm/leg clearance: ${(1000*armGap).toFixed(2)} mm.`);
   assert.ok(minimum>=0,`dress penetrates the thigh by ${-minimum} m`);

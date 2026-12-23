@@ -1,6 +1,7 @@
 import { Quaternion, Vector3 } from 'three/webgpu';
 import { thighShare, shinShare, footShare } from './legs.js';
 import { armShare, bodyMotion, motionSample, energyIntegrator } from './metabolism.js';
+import { upperFraction } from './arms.js';
 
 // Assumed per-limb capacities, not injury thresholds. Same on either side.
 export const capacities={kneeTorque:400,ankleTorque:200,kneeSpeed:26,ankleSpeed:24};
@@ -35,7 +36,7 @@ function contact(p,f,i,origin) {
 // For a uniform rod integrate (r-joint) × (a-g) over its length. Both r
 // and a vary linearly along the rod; the cross terms carry its spin inertia.
 export function inverseDynamics(mass,step) {
-  const acc={knee:point(),ankle:point(),heel:point(),toe:point(),hip:point(),shoulder:point(),wrist:point()};
+  const acc={knee:point(),ankle:point(),heel:point(),toe:point(),hip:point(),shoulder:point(),elbow:point(),wrist:point()};
   const reaction=point();
   const arm=point(),sum=point(),cross=point(),moment=point(),axis=point();
   const scale=(1000/step)**2;
@@ -83,9 +84,17 @@ export function inverseDynamics(mass,step) {
       rod(hip,hip,knee,acc.hip,acc.knee,thighShare);
       leg.motion.hip.moment.copy(moment);
       accelerate(a,b,c,'shoulder');
+      accelerate(a,b,c,'elbow');
       accelerate(a,b,c,'wrist');
+      const {shoulder,elbow,wrist}=leg;
+      const forearm=armShare*(1-upperFraction);
       moment.set(0,0,0);
-      rod(leg.shoulder,leg.shoulder,leg.wrist,acc.shoulder,acc.wrist,armShare);
+      rod(elbow,elbow,wrist,acc.elbow,acc.wrist,forearm);
+      axis.crossVectors(arm.subVectors(elbow,shoulder),sum.subVectors(wrist,elbow)).normalize();
+      leg.motion.flexion=moment.dot(axis);
+      sum.addVectors(acc.elbow,acc.wrist).multiplyScalar(mass*forearm/2);
+      moment.add(cross.crossVectors(arm,sum));
+      rod(shoulder,shoulder,elbow,acc.shoulder,acc.elbow,armShare*upperFraction);
       leg.motion.shoulder.moment.copy(moment);
     }
     // Angular motion relative to the adjoining link, not deck rotation.
@@ -161,7 +170,7 @@ export function jointDemand(model) {
   const size=2*step+1;
   const motion=bodyMotion(model), integrate=energyIntegrator();
   const ring=Array.from({length:size},()=>[0,1].map(()=>({
-    ...limb(),shoulder:point(),wrist:point(),motion:motionSample()
+    ...limb(),shoulder:point(),elbow:point(),wrist:point(),motion:motionSample()
   })));
   const feet=[0,1].map(()=>({position:point(),quaternion:new Quaternion()}));
   const solve=inverseDynamics(riderMass,step), f={}, origin=point();

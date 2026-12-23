@@ -1,6 +1,6 @@
 import { Matrix4, Quaternion, Vector3 } from 'three/webgpu';
 import { height } from './anthropometry.js';
-import { armMotion } from './arms.js';
+import { armMotion, upperFraction } from './arms.js';
 import { upperShare } from './legs.js';
 
 // Adapted Kim–Roberts model (Koelewijn et al., Eqs 6–8):
@@ -24,7 +24,7 @@ function joint() {
 }
 
 export function motionSample() {
-  return {hip:joint(),ankle:joint(),shoulder:joint(),extension:0};
+  return {hip:joint(),ankle:joint(),shoulder:joint(),extension:0,elbow:0,flexion:0};
 }
 
 // Express a link in its moving parent's frame. Rigid travel and rotation
@@ -38,20 +38,25 @@ export function bodyMotion(model) {
     joint.local.applyQuaternion(inverse.copy(rotation).invert());
   }
   return (t,body,feet,pair,origin)=>{
-    const {left,right,across,up:trunk}=pose(t,body);
+    const {left,right,leftFore,rightFore,across,up:trunk}=pose(t,body);
     axis.subVectors(body.legs[0].hip,body.legs[1].hip).normalize();
     normal.crossVectors(axis,worldUp).normalize();
     pelvis.setFromRotationMatrix(basis.makeBasis(axis,up.crossVectors(normal,axis),normal));
     chest.setFromRotationMatrix(basis.makeBasis(across,trunk,normal.crossVectors(across,trunk)));
     // Invert the upper mass's first moment for the shoulder midpoint.
     // The trunk/head center is 20 cm below it at reference stature. The
-    // two straight arms' lateral offsets cancel, their swings need not.
+    // two shoulder offsets cancel, but both articulated arms contribute.
+    const distal=(1-upperFraction)**2, moment=armShare*length/(2*upperShare);
     center.copy(body.upper).add(origin).addScaledVector(trunk,.20*scale*(1-2*armShare/upperShare))
-      .addScaledVector(left,-armShare*length/(2*upperShare)).addScaledVector(right,-armShare*length/(2*upperShare));
+      .addScaledVector(left,-moment*(1-distal)).addScaledVector(right,-moment*(1-distal))
+      .addScaledVector(leftFore,-moment*distal).addScaledVector(rightFore,-moment*distal);
     for (let i=0;i<2;i++) {
       const p=pair[i], m=p.motion, direction=i ? right : left;
       p.shoulder.copy(center).addScaledVector(across,(i ? -.18 : .18)*scale);
-      p.wrist.copy(p.shoulder).addScaledVector(direction,length);
+      const fore=i ? rightFore : leftFore;
+      p.elbow.copy(p.shoulder).addScaledVector(direction,length*upperFraction);
+      p.wrist.copy(p.elbow).addScaledVector(fore,length*(1-upperFraction));
+      m.elbow=direction.angleTo(fore);
       m.shoulder.local.copy(direction);
       relative(m.shoulder,chest);
       m.hip.local.subVectors(p.knee,p.hip).normalize();
@@ -77,7 +82,9 @@ export function energyIntegrator() {
   return (previous,current)=>{
     const a=previous.motion,b=current.motion;
     const knee=.5*(a.extension+b.extension)*(previous.flex-current.flex);
+    const elbow=.5*(a.flexion+b.flexion)*(b.elbow-a.elbow);
     return activeEnergy(.5*(Math.abs(a.extension)+Math.abs(b.extension)),knee,28.4,.001)+
+      activeEnergy(.5*(Math.abs(a.flexion)+Math.abs(b.flexion)),elbow,18.7,.001)+
       cost(a.ankle,b.ankle,12.6,-1)+cost(a.hip,b.hip,14.1)+cost(a.shoulder,b.shoulder,18.7);
   };
 }

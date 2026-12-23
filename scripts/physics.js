@@ -323,6 +323,9 @@ assert.ok(hold<brake && brake<activeEnergy(20,5,14,.5));
   end.motion.shoulder.local.copy(start.motion.shoulder.local);
   end.motion.shoulder.rotation.setFromAxisAngle(new Vector3(0,0,1),1);
   near(cost(start,end)-holding,.1*1.283); // shoulder moving with torso
+  start.motion.flexion=end.motion.flexion=10;
+  end.motion.elbow=.01;
+  near(cost(start,end)-cost(start,start),.2*1.283); // independent elbow and knee work
 }
 
 // No trick presets in these tests. Independently check F=ma, r×J, conservation,

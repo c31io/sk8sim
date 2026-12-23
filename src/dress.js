@@ -25,8 +25,10 @@ function fabric(mesh) {
     let particle=sewn.get(key);
     if (!particle) {
       const r=Math.hypot(rest.x,rest.z-.03);
-      particle={id:particles.length,rest,x:rest.x/r,z:(rest.z-.03)/r,
-        pin:saturate((rest.y-1.003)/.063),p:point(),anchor:point()};
+      const z=(rest.z-.03)/r;
+      const pin=saturate((rest.y-1.003)/.063);
+      particle={id:particles.length,rest,x:rest.x/r,z,pin,
+        rear:saturate((-z-.12)/.64)*(1-pin),p:point(),anchor:point()};
       particles.push(particle);
       sewn.set(key,particle);
     }
@@ -46,7 +48,7 @@ function fabric(mesh) {
 
 // Sixteen continuous columns, not the almost unweighted *_skirtA/B/C
 // controls. Each can swing from its waistband pivot without stretching.
-export function dressMotion(mesh,bones) {
+export function dressMotion(mesh,bones,hipCenter) {
   const {particles,edges,samples,offset,first,last}=fabric(mesh);
   const panels=Array.from({length:16},(_,i)=>{
     const joints=Array.from({length:12},(_,j)=>bones.get(`裙子_${j}_${i}`));
@@ -58,10 +60,41 @@ export function dressMotion(mesh,bones) {
   const side=point(), forward=point(), radial=point(), direction=point(), delta=point(), normal=point();
   const parent=new Quaternion(), yaw=new Quaternion(), turn=new Quaternion();
   const {position}=mesh.geometry.attributes;
+  const pelvis=bones.get('下半身'), rotation=new Quaternion();
+  const seat=point(), back=point(), across=point(), rise=point();
+  const hands=['左','右'].map(side=>({
+    wrist:bones.get(side+'手首'),finger:bones.get(side+'中指先'),
+    start:point(),axis:point(),inward:point(),length:0
+  }));
+  // Press the skirt in toward the hips rather than pushing a fold
+  // through to the other side of a closing hand.
+  function clearHands(p) {
+    for (const {start,axis,length,inward} of hands) {
+      delta.subVectors(p,start);
+      delta.addScaledVector(axis,-Math.max(0,Math.min(length,delta.dot(axis))));
+      const d2=delta.lengthSq();
+      if (d2>.10**2) continue;
+      const depth=delta.dot(inward);
+      const compression=Math.max(0,.052-depth);
+      p.addScaledVector(inward,compression*saturate((.10**2-d2)/(.10**2-.062**2)));
+    }
+  }
+
+  // Support the rear as a continuous surface across both hips. Do not
+  // let the nearer of two thigh capsules pull the hem through the gap.
+  function support({p,rear}) {
+    if (!rear) return;
+    delta.subVectors(p,seat);
+    const x=delta.dot(across), y=delta.dot(rise);
+    const depth=.105-.05*saturate((y-.02)/.115);
+    const contour=depth*Math.sqrt(Math.max(0,1-(x/.18)**2));
+    p.addScaledVector(back,rear*Math.max(0,contour-delta.dot(back)));
+  }
 
   // Keep each panel on its original side of the leg. A nearest-point
   // push alone traps the front of the dress under a sharply raised knee.
-  function wrap({p,x,z}) {
+  function wrap({p,x,z,rear}) {
+    if (rear===1) return;
     radial.copy(side).multiplyScalar(x).addScaledVector(forward,z);
     for (let pass=0;pass<3;pass++) for (const {start,axis,swing} of legs) {
       delta.subVectors(p,start);
@@ -77,7 +110,7 @@ export function dressMotion(mesh,bones) {
       if (!weight) continue;
       const lift=Math.max(sweep,saturate(z*2+.5+Math.max(0,axis.y)*1.8));
       normal.copy(radial).applyQuaternion(turn.identity().slerp(swing,lift));
-      p.addScaledVector(normal,weight*Math.max(0,radius-normal.dot(delta)));
+      p.addScaledVector(normal,(1-rear)*weight*Math.max(0,radius-normal.dot(delta)));
     }
   }
 
@@ -86,6 +119,19 @@ export function dressMotion(mesh,bones) {
       l.hip.getWorldPosition(l.start);
       l.knee.getWorldPosition(l.axis).sub(l.start).normalize();
     }
+    pelvis.getWorldQuaternion(rotation);
+    seat.lerpVectors(legs[0].start,legs[1].start,.5);
+    for (const hand of hands) {
+      hand.wrist.getWorldPosition(hand.start);
+      hand.finger.getWorldPosition(hand.axis).sub(hand.start);
+      hand.length=hand.axis.length();
+      hand.axis.divideScalar(hand.length);
+      hand.inward.subVectors(seat,hand.start);
+      hand.inward.addScaledVector(hand.axis,-hand.inward.dot(hand.axis)).normalize();
+    }
+    back.set(0,0,-1).applyQuaternion(rotation);
+    across.set(1,0,0).applyQuaternion(rotation);
+    rise.copy(up).applyQuaternion(rotation);
     side.subVectors(legs[0].start,legs[1].start).setY(0).normalize();
     forward.crossVectors(side,up);
     yaw.setFromAxisAngle(up,Math.atan2(-side.z,side.x));
@@ -118,8 +164,18 @@ export function dressMotion(mesh,bones) {
       particle.anchor.copy(skin);
     }
     for (const particle of particles) {
-      particle.p.copy(particle.anchor);
+      const {rest,anchor,rear}=particle;
+      if (rear) {
+        // Carry the seat with the pelvis. Below it the free hem hangs
+        // toward gravity instead of swinging with a raised thigh.
+        direction.subVectors(rest,hipCenter).applyQuaternion(rotation).add(seat);
+        const drop=Math.max(0,hipCenter.y-rest.y);
+        direction.addScaledVector(rise,drop).addScaledVector(down,drop);
+        anchor.lerp(direction,rear);
+      }
+      particle.p.copy(anchor);
       wrap(particle);
+      support(particle);
     }
     const pin=.08*saturate(1-1.8*Math.max(legs[0].axis.y,legs[1].axis.y));
     for (let pass=0;pass<10;pass++) {
@@ -130,8 +186,11 @@ export function dressMotion(mesh,bones) {
         delta.multiplyScalar(.48*(1-length/d));
         a.sub(delta); b.add(delta);
       }
-      for (const {p,anchor,pin:attachment} of particles) {
-        p.lerp(anchor,pin*attachment);
+      for (const particle of particles) {
+        const {p,anchor,rear}=particle;
+        p.lerp(anchor,pin*particle.pin+.12*rear);
+        support(particle);
+        clearHands(p);
         for (const {start,axis} of legs) {
           delta.subVectors(p,start);
           const t=delta.dot(axis);

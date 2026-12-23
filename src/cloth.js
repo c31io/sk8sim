@@ -70,8 +70,9 @@ export function clothMotion(bones,locks,model,poseBody) {
   const pelvis=point(), neck=point(), head=point();
   const legs=['左','右'].map(side=>({
     thigh:bones.get(side+'足D'), shin:bones.get(side+'ひざD'), foot:bones.get(side+'足首D'),
-    arm:bones.get(side+'腕'), hand:bones.get(side+'手首'),
-    hip:point(), knee:point(), ankle:point(), shoulder:point(), wrist:point()
+    arm:bones.get(side+'腕'), hinge:bones.get(side+'ひじ'), hand:bones.get(side+'手首'),
+    finger:bones.get(side+'中指先'),
+    hip:point(), knee:point(), ankle:point(), shoulder:point(), elbow:point(), wrist:point(), tip:point()
   }));
   // The cloth is one-way coupled. Keep the hanging strips outside the
   // trunk and bent legs without applying an extra reaction to the skater.
@@ -116,7 +117,8 @@ export function clothMotion(bones,locks,model,poseBody) {
         exclude(p,neck,head,.115);
         exclude(p,pelvis,neck,.16);
         for (const l of legs) {
-          exclude(p,l.shoulder,l.wrist,.088);
+          exclude(p,l.shoulder,l.elbow,.088);
+          exclude(p,l.elbow,l.wrist,.074);
           exclude(p,l.hip,l.knee,.105);
           exclude(p,l.knee,l.ankle,.08);
         }
@@ -178,6 +180,8 @@ export function clothMotion(bones,locks,model,poseBody) {
           for (const leg of legs) {
             exclude(p,leg.hip,leg.knee,wide ? .14 : .10);
             exclude(p,leg.knee,leg.ankle,wide ? .11 : .075);
+            // The hanging cuff extends well past its simulated spine.
+            exclude(p,leg.wrist,leg.tip,wide ? .19 : .065);
           }
           p.add(offset);
           p.y=Math.max(wide ? .13 : .055,p.y);
@@ -213,7 +217,9 @@ export function clothMotion(bones,locks,model,poseBody) {
         l.shin.getWorldPosition(l.knee);
         l.foot.getWorldPosition(l.ankle);
         l.arm.getWorldPosition(l.shoulder);
+        l.hinge.getWorldPosition(l.elbow);
         l.hand.getWorldPosition(l.wrist);
+        l.finger.getWorldPosition(l.tip);
       }
       delta.subVectors(legs[0].hip,legs[1].hip);
       orientation.setFromAxisAngle(up,Math.atan2(-delta.z,delta.x));
