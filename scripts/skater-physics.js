@@ -26,6 +26,16 @@ export async function checkSkater(attempt) {
   const hem=fabric.filter(i=>vertex.getZ(i)<-.14 && Math.abs(vertex.getX(i))<.06 && vertex.getY(i)<.85);
   assert.ok(hem.length,'rear hem samples');
   const back=new Vector3();
+  // Track both sides of the fitted panel just above the hip pivots.
+  // At peak compression the original linear blend rolled these behind
+  // the thigh and almost as far forward as the joint itself.
+  const pivot=rig.bind.get('左足D');
+  const rearPanel=pmx.vertices.flatMap((_,i)=>{
+    const x=Math.abs(vertex.getX(i)), y=vertex.getY(i)-pivot.y;
+    return x>.04 && x<.09 && y>0 && y<.02 && vertex.getZ(i)<pivot.z-.082
+      && rig.mesh.geometry.attributes.shorts.getX(i) ? [i] : [];
+  });
+  assert.ok(rearPanel.some(i=>vertex.getX(i)>0) && rearPanel.some(i=>vertex.getX(i)<0));
   const panels=pmx.faces.filter(f=>f.indices.every(i=>cloth.has(i))).map(f=>f.indices.map(i=>cloth.get(i)));
   const sleeves=new Map();
   for (const [i,v] of pmx.vertices.entries()) {
@@ -183,6 +193,14 @@ export async function checkSkater(attempt) {
       const hips=position('左足D').lerp(position('右足D'),.5);
       rig.bones.get('下半身').getWorldQuaternion(rotation);
       back.set(0,0,-1).applyQuaternion(rotation);
+      if (t===rolling || t===0 || t===model.finish) {
+        for (const i of rearPanel) {
+          rig.mesh.applyBoneTransform(i,p.fromBufferAttribute(vertex,i));
+          p.add(offset.fromBufferAttribute(drape,i));
+          const depth=p.sub(hips).dot(back);
+          assert.ok(depth>.04 && depth<.107,`${tricks[k]}: fitted hip panel at ${depth} m behind the pivot at ${t} ms`);
+        }
+      }
       for (const id of hem) assert.ok(relative.subVectors(cloth.get(id),hips).dot(back)>.08,
         `${tricks[k]}: rear hem moved between the legs at ${t} ms`);
       for (const arm of armLinks) {

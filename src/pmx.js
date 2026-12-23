@@ -32,11 +32,12 @@ async function materials({materials,textures},{mesh,bones},safetyPants,key) {
     // The neutral expression has a hidden decal. The hair shadow is
     // untextured black (its normal-map entry isn't a diffuse texture).
     const shaded=r+g+b>0 && opacity>0 && m.textureIndex>=0;
-    // The PMX preview texture flattens the fringe over the eyebrows.
-    // The original has the same RGB, with coverage in the alpha channel.
+    // The PMX preview flattens the fringe coverage and skin occlusion
+    // channels. Their original D maps have the same RGB plus this data.
     const hair=m.name==='发';
+    const original=hair || m.name==='肌' || m.name==='面';
     const [map,colorNode]=shaded ? await Promise.all([
-      load(hair ? 'other tex/T_actor_jsspsi_hair_01_D.png' : textures[m.textureIndex],true),shade(m.name)
+      load(original ? textures[m.textureIndex].replace('textures/','other tex/') : textures[m.textureIndex],true),shade(m.name)
     ]) : [null,null];
     // Alpha-to-coverage keeps the overlapping locks depth-sorted without
     // sending the lit color shader through its own shadow pass.
@@ -50,8 +51,13 @@ async function materials({materials,textures},{mesh,bones},safetyPants,key) {
       material.alphaToCoverage=true;
       material.opacityNode=mix(.75,1,smoothstep(.16,.72,texture(map).a));
     }
+    if (m.name==='发影' || m.name==='目影') {
+      const layer=m.name==='发影' ? 'hairshadow' : 'eyeshadow';
+      const mask=await load(`other tex/T_actor_common_${layer}_01_M.png`);
+      material.opacityNode=texture(mask).r.mul(opacity);
+    }
     // The correction is in posed mesh space, after PMX skinning.
-    if (m.name==='Cloth1' || m.name==='Cloth1Alpha') {
+    if (m.name==='Cloth1' || m.name==='Cloth1Alpha' || m.name==='肌') {
       material.positionNode=positionLocal.add(attribute('drape','vec3'));
     }
     return material;

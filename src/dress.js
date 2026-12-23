@@ -1,4 +1,4 @@
-import { Quaternion, Vector3 } from 'three/webgpu';
+import { MathUtils, Quaternion, Vector3 } from 'three/webgpu';
 
 const point=()=>new Vector3();
 const up=new Vector3(0,1,0);
@@ -44,6 +44,64 @@ function fabric(mesh) {
   return {particles,edges,samples,offset,first,last};
 }
 
+// The fitted panel has no corrective morph. Linear skinning rolls its
+// entire back under the pelvis at high flexion. Spread that bend between
+// the waist and the free thigh instead, leaving the joint pivots alone.
+function hipSurface(mesh,hipCenter,legs) {
+  const {position,shorts,drape}=mesh.geometry.attributes;
+  const samples=[];
+  const rest=point(), skinned=point(), target=point(), other=point();
+  const rotation=new Quaternion();
+  const halfWidth=legs[0].hip.position.x;
+  for (let i=0;i<position.count;i++) {
+    if (!shorts.getX(i)) continue;
+    rest.fromBufferAttribute(position,i).sub(hipCenter);
+    const {x,y,z}=rest;
+    const mask=MathUtils.smoothstep(-z,.008,.064)*MathUtils.smoothstep(y,-.15,-.065)
+      *(1-MathUtils.smoothstep(y,.03,.085))*(1-MathUtils.smoothstep(Math.abs(x),.115,.155));
+    if (!mask) continue;
+    samples.push({i,rest:rest.clone(),mask,left:MathUtils.smoothstep(x,-.035,.035),
+      bend:MathUtils.smoothstep(-y,-.074,.13)});
+  }
+
+  function wrap(out,leg,sample,x) {
+    out.copy(sample.rest);
+    out.x-=x;
+    const {bend}=sample;
+    out.applyQuaternion(rotation.identity().slerp(leg.hip.quaternion,bend));
+    // In a tuck the lower panel spans the bend under tension instead
+    // of following a circular arc. Keep both ends and hip width fixed.
+    const span=1-2*bend*bend*(1-bend)*leg.flex;
+    out.y*=span;
+    out.z*=span;
+    out.x+=x;
+  }
+
+  return (seat,pelvis,rise,back)=>{
+    for (const leg of legs) {
+      leg.flex=MathUtils.smoothstep(leg.axis.dot(rise),-.85,.55);
+      leg.depth=0;
+    }
+    for (const sample of samples) {
+      const {i,left,mask}=sample;
+      const flex=MathUtils.lerp(legs[1].flex,legs[0].flex,left);
+      mesh.applyBoneTransform(i,skinned.fromBufferAttribute(position,i));
+      if (left) wrap(target,legs[0],sample,halfWidth);
+      if (left<1) {
+        wrap(other,legs[1],sample,-halfWidth);
+        if (left) target.lerp(other,1-left);
+        else target.copy(other);
+      }
+      target.applyQuaternion(pelvis).add(seat).sub(skinned).multiplyScalar(mask*flex*.82);
+      drape.setXYZ(i,target.x,target.y,target.z);
+      const depth=target.add(skinned).sub(seat).dot(back);
+      const leg=legs[left>.5 ? 0 : 1];
+      leg.depth=Math.max(leg.depth,depth);
+    }
+    drape.addUpdateRange(samples[0].i*3,(samples.at(-1).i-samples[0].i+1)*3);
+  };
+}
+
 // Sixteen continuous columns, not the almost unweighted *_skirtA/B/C
 // controls. Each can swing from its waistband pivot without stretching.
 export function dressMotion(mesh,bones,hipCenter) {
@@ -60,6 +118,7 @@ export function dressMotion(mesh,bones,hipCenter) {
   const {position}=mesh.geometry.attributes;
   const pelvis=bones.get('下半身'), rotation=new Quaternion();
   const seat=point(), back=point(), across=point(), rise=point();
+  const fitHips=hipSurface(mesh,hipCenter,legs);
   const hands=['左','右'].map(side=>({
     wrist:bones.get(side+'手首'),finger:bones.get(side+'中指先'),
     start:point(),axis:point(),inward:point(),length:0
@@ -84,8 +143,8 @@ export function dressMotion(mesh,bones,hipCenter) {
     if (!rear) return;
     delta.subVectors(p,seat);
     const x=delta.dot(across), y=delta.dot(rise);
-    const depth=.105-.05*saturate((y-.02)/.115);
-    const contour=depth*Math.sqrt(Math.max(0,1-(x/.18)**2));
+    const depth=MathUtils.lerp(legs[1].depth,legs[0].depth,MathUtils.smoothstep(x,-.07,.07));
+    const contour=(depth+.018-.05*saturate((y-.02)/.115))*Math.sqrt(Math.max(0,1-(x/.18)**2));
     p.addScaledVector(back,rear*Math.max(0,contour-delta.dot(back)));
   }
 
@@ -130,6 +189,8 @@ export function dressMotion(mesh,bones,hipCenter) {
     back.set(0,0,-1).applyQuaternion(rotation);
     across.set(1,0,0).applyQuaternion(rotation);
     rise.copy(up).applyQuaternion(rotation);
+    offset.clearUpdateRanges();
+    fitHips(seat,rotation,rise,back);
     side.subVectors(legs[0].start,legs[1].start).setY(0).normalize();
     forward.crossVectors(side,up);
     yaw.setFromAxisAngle(up,Math.atan2(-side.z,side.x));
@@ -228,7 +289,6 @@ export function dressMotion(mesh,bones,hipCenter) {
       delta.subVectors(particle.p,skin);
       offset.setXYZ(i,delta.x,delta.y,delta.z);
     }
-    offset.clearUpdateRanges();
     offset.addUpdateRange(first*3,(last-first+1)*3);
     offset.needsUpdate=true;
   };
