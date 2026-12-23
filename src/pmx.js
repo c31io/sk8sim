@@ -1,4 +1,5 @@
 import * as T from 'three/webgpu';
+import { attribute, positionLocal } from 'three/tsl';
 import { MMDParser } from '@noname0310/mmd-parser';
 import { height } from './anthropometry.js';
 
@@ -27,13 +28,18 @@ async function materials({materials,textures},geometry) {
       map.flipY=false;
       map.wrapS=map.wrapT=T.RepeatWrapping;
     }
-    return new T.MeshLambertMaterial({name:m.name,map,color:new T.Color(r,g,b),
+    const params={name:m.name,map,color:new T.Color(r,g,b),
       side:m.flag&1 ? T.DoubleSide : T.FrontSide,visible:opacity>0,
-      opacity,transparent:opacity<1,depthWrite:opacity===1,alphaTest:.05});
+      opacity,transparent:opacity<1,depthWrite:opacity===1,alphaTest:.05};
+    if (m.name!=='Cloth1' && m.name!=='Cloth1Alpha') return new T.MeshLambertMaterial(params);
+    // The correction is in posed mesh space, after PMX skinning.
+    const fabric=new T.MeshLambertNodeMaterial(params);
+    fabric.positionNode=positionLocal.add(attribute('drape','vec3'));
+    return fabric;
   }));
 }
 
-function skin({vertices,faces}) {
+export function skin({vertices,faces}) {
   const n=vertices.length, geometry=new T.BufferGeometry();
   const positions=new Float32Array(n*3), normals=new Float32Array(n*3), uv=new Float32Array(n*2);
   const indices=new Uint16Array(n*4), weights=new Float32Array(n*4);

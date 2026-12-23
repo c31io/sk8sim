@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { MMDParser } from '@noname0310/mmd-parser';
 import { Quaternion, SkinnedMesh, Vector3 } from 'three/webgpu';
-import { bindSkeleton } from '../src/pmx.js';
+import { bindSkeleton, skin } from '../src/pmx.js';
 import { animateSkater } from '../src/skater.js';
 import { tricks } from '../src/model.js';
 
@@ -10,24 +10,54 @@ export async function checkSkater(attempt) {
   const soles=[0,1].map(()=>({position:new Vector3(),quaternion:new Quaternion()}));
   const data=await readFile('.skater/祀.pmx');
   const pmx=MMDParser.parsePmx(data.buffer.slice(data.byteOffset,data.byteOffset+data.byteLength),true);
-  const rig=bindSkeleton(pmx,new SkinnedMesh());
+  const rig=bindSkeleton(pmx,new SkinnedMesh(skin(pmx)));
   const actor=animateSkater(rig);
   // Independently measure the deforming joints, not control targets or
   // the centroid reported by the pose solver.
   const position=name=>rig.bones.get(name).getWorldPosition(new Vector3());
   const rotation=new Quaternion();
   let worstCOM=0,worstBoot=0;
+  const {position:vertex,drape}=rig.mesh.geometry.attributes;
+  const fabric=pmx.vertices.flatMap((v,i)=>v.skinIndices.some((n,j)=>
+    v.skinWeights[j]>0 && pmx.bones[n].name.startsWith('裙子_')) ? [i] : []);
+  const cloth=new Map(fabric.map(id=>[id,new Vector3()]));
+  const panels=pmx.faces.filter(f=>f.indices.every(i=>cloth.has(i))).map(f=>f.indices.map(i=>cloth.get(i)));
+  assert.ok(panels.length>0,'native dress has weighted triangles');
+  const p=new Vector3(),offset=new Vector3(),axis=new Vector3(),relative=new Vector3();
+  let minimum=Infinity;
+  function clearance(point,hip,length) {
+    relative.subVectors(point,hip);
+    const along=Math.max(0,Math.min(length,relative.dot(axis)));
+    const radius=.087-.036*Math.min(1,Math.max(0,(along-.12)/.26));
+    minimum=Math.min(minimum,relative.addScaledVector(axis,-along).length()-radius);
+  }
   for (let k=0;k<tricks.length;k++) {
     const model=attempt(k,0);
     actor.setup(model);
-    for (let t=0;t<=model.finish;t+=4) {
+    // Include both asymmetric tucks and the deepest part of absorption.
+    const times=new Set([0,model.finish,model.landing.rolling,model.land,model.catchTime??model.release]);
+    for (let t=0;t<model.finish;t+=4) times.add(t);
+    for (const t of times) {
       const body=model.moveFeet(soles,model.at(t),t);
       actor.pose(body,soles,t);
+      for (const [id,v] of cloth) {
+        rig.mesh.applyBoneTransform(id,v.fromBufferAttribute(vertex,id));
+        v.add(offset.fromBufferAttribute(drape,id));
+      }
       const hips=position('左足D').lerp(position('右足D'),.5);
       const mass=hips.lerp(position('首'),.54).multiplyScalar(.497).addScaledVector(position('頭'),.081);
       for (const [i,side] of ['左','右'].entries()) {
         const hip=position(side+'足D'), knee=position(side+'ひざD'), ankle=position(side+'足首D');
         const toe=position(side+'足先EX');
+        const length=axis.subVectors(knee,hip).length();
+        axis.divideScalar(length);
+        for (const v of cloth.values()) clearance(v,hip,length);
+        for (const [a,b,c] of panels) {
+          clearance(p.addVectors(a,b).add(c).divideScalar(3),hip,length);
+          clearance(p.lerpVectors(a,b,.5),hip,length);
+          clearance(p.lerpVectors(b,c,.5),hip,length);
+          clearance(p.lerpVectors(c,a,.5),hip,length);
+        }
         mass.addScaledVector(hip.lerp(knee,.5),.10).addScaledVector(knee.lerp(ankle,.5),.0465)
           .addScaledVector(ankle.lerp(toe,.5),.0145)
           .addScaledVector(position(side+'腕').lerp(position(side+'手首'),.5),.05);
@@ -38,6 +68,8 @@ export async function checkSkater(attempt) {
       worstCOM=Math.max(worstCOM,mass.distanceTo(body.center));
     }
   }
+  assert.ok(minimum>=0,`dress penetrates the thigh by ${-minimum} m`);
+  console.log(`Minimum sampled native dress clearance: ${(minimum*1000).toFixed(2)} mm.`);
   assert.ok(worstCOM<.0001,`native COM drift: ${worstCOM} m`);
   assert.ok(worstBoot<.001,`native forefoot drift: ${worstBoot} m`);
   console.log(`Native skeleton: maximum COM error ${(worstCOM*1000).toFixed(3)} mm, forefoot error ${(worstBoot*1000).toFixed(3)} mm.`);

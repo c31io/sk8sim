@@ -2,6 +2,7 @@ import { Quaternion, Vector3 } from 'three/webgpu';
 import { balancePose } from './balance.js';
 import { armMotion } from './arms.js';
 import { clothMotion } from './cloth.js';
+import { dressMotion } from './dress.js';
 import { loadSkin } from './pmx.js';
 
 const up=new Vector3(0,1,0), across=new Vector3(1,0,0);
@@ -36,6 +37,7 @@ export function animateSkater({mesh,bind,bones}) {
     return {arm,elbow,humerus,forearm};
   });
   const balance=balancePose(bind,legs);
+  const dress=dressMotion(mesh,bones);
   let current,trajectory,fabric;
   function setup(model) {
     if (current===model) return;
@@ -87,6 +89,7 @@ export function animateSkater({mesh,bind,bones}) {
   function pose(body,soles,time) {
     poseBody(body,soles,time);
     fabric(time);
+    dress();
     return head.getWorldPosition(delta).y+.25;
   }
   return {mesh,setup,pose};

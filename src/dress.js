@@ -1,0 +1,171 @@
+import { BufferAttribute, DynamicDrawUsage, Quaternion, Vector3 } from 'three/webgpu';
+
+const point=()=>new Vector3();
+const up=new Vector3(0,1,0);
+const saturate=x=>Math.min(1,Math.max(0,x));
+
+// UV cuts duplicate vertices. Weld only the fabric solver's particles, not
+// the PMX geometry: split normals, UVs, skin weights and indices stay intact.
+function fabric(mesh) {
+  const {geometry,skeleton}=mesh;
+  const {position,skinIndex,skinWeight}=geometry.attributes;
+  const skirt=skeleton.bones.map(b=>b.name.startsWith('裙子_'));
+  const offset=new BufferAttribute(new Float32Array(position.count*3),3).setUsage(DynamicDrawUsage);
+  geometry.setAttribute('drape',offset);
+  const sewn=new Map(), samples=new Map(), particles=[], edges=[];
+  let first=position.count,last=0;
+  for (let i=0;i<position.count;i++) {
+    let j=0;
+    while (j<4 && !(skinWeight.getComponent(i,j)>0 && skirt[skinIndex.getComponent(i,j)])) j++;
+    if (j===4) continue;
+    first=Math.min(first,i); last=i;
+    const rest=point().fromBufferAttribute(position,i);
+    const key=`${rest.x.toFixed(4)},${rest.y.toFixed(4)},${rest.z.toFixed(4)}`;
+    let particle=sewn.get(key);
+    if (!particle) {
+      const r=Math.hypot(rest.x,rest.z-.03);
+      particle={id:particles.length,rest,x:rest.x/r,z:(rest.z-.03)/r,
+        pin:saturate((rest.y-1.003)/.063),p:point(),anchor:point()};
+      particles.push(particle);
+      sewn.set(key,particle);
+    }
+    samples.set(i,{particle,skin:point()});
+  }
+  const used=new Set(), faces=geometry.index.array;
+  for (let i=0;i<faces.length;i+=3) for (let j=0;j<3;j++) {
+    const a=samples.get(faces[i+j])?.particle, b=samples.get(faces[i+(j+1)%3])?.particle;
+    if (!a || !b || a===b) continue;
+    const key=Math.min(a.id,b.id)*particles.length+Math.max(a.id,b.id);
+    if (used.has(key)) continue;
+    used.add(key);
+    edges.push({a:a.p,b:b.p,length:1.15*a.rest.distanceTo(b.rest)});
+  }
+  return {particles,edges,samples,offset,first,last};
+}
+
+// Sixteen continuous columns, not the almost unweighted *_skirtA/B/C
+// controls. Each can swing from its waistband pivot without stretching.
+export function dressMotion(mesh,bones) {
+  const {particles,edges,samples,offset,first,last}=fabric(mesh);
+  const panels=Array.from({length:16},(_,i)=>{
+    const joints=Array.from({length:12},(_,j)=>bones.get(`裙子_${j}_${i}`));
+    return {root:joints[0],axis:joints[1].position.clone().normalize(),
+      sin:Math.sin(i*Math.PI/8),cos:Math.cos(i*Math.PI/8)};
+  });
+  const legs=['左','右'].map(s=>({hip:bones.get(s+'足D'),knee:bones.get(s+'ひざD'),
+    start:point(),axis:point(),swing:new Quaternion()}));
+  const side=point(), forward=point(), radial=point(), direction=point(), delta=point(), normal=point();
+  const parent=new Quaternion(), yaw=new Quaternion(), turn=new Quaternion();
+  const {position}=mesh.geometry.attributes;
+
+  // Keep each panel on its original side of the leg. A nearest-point
+  // push alone traps the front of the dress under a sharply raised knee.
+  function wrap({p,x,z}) {
+    radial.copy(side).multiplyScalar(x).addScaledVector(forward,z);
+    for (let pass=0;pass<3;pass++) for (const {start,axis,swing} of legs) {
+      delta.subVectors(p,start);
+      const t=delta.dot(axis);
+      if (t<-.03) continue;
+      delta.addScaledVector(axis,-Math.max(0,Math.min(.376,t)));
+      const radius=.114-.035*saturate((t-.12)/.26);
+      const weight=Math.max(saturate((axis.y-.4)*3),saturate((radius+.04-delta.length())/.04),saturate(z*3))*saturate((t+.03)/.09);
+      if (!weight) continue;
+      const lift=saturate(z*2+.5+Math.max(0,axis.y)*1.8);
+      normal.copy(radial).applyQuaternion(turn.identity().slerp(swing,lift));
+      p.addScaledVector(normal,weight*Math.max(0,radius-normal.dot(delta)));
+    }
+  }
+
+  return ()=>{
+    for (const l of legs) {
+      l.hip.getWorldPosition(l.start);
+      l.knee.getWorldPosition(l.axis).sub(l.start).normalize();
+    }
+    side.subVectors(legs[0].start,legs[1].start).setY(0).normalize();
+    forward.crossVectors(side,up);
+    yaw.setFromAxisAngle(up,Math.atan2(-side.z,side.x));
+    // Separate flexion from splay. A shortest-arc swing from straight
+    // down flips the fold direction when the knee rises above the hip.
+    for (const {axis,swing} of legs) {
+      const pitch=Math.atan2(axis.dot(forward),-axis.y);
+      const splay=Math.asin(Math.max(-1,Math.min(1,axis.dot(side))));
+      swing.setFromAxisAngle(side,-pitch).multiply(turn.setFromAxisAngle(forward,splay));
+    }
+    panels[0].root.parent.getWorldQuaternion(parent).invert();
+    for (const {root,axis,sin,cos} of panels) {
+      radial.copy(side).multiplyScalar(sin).addScaledVector(forward,cos);
+      let lift=0;
+      for (const l of legs) {
+        const pitch=Math.acos(Math.max(-1,Math.min(1,-l.axis.y)));
+        lift=Math.max(lift,pitch*saturate(.65+1.1*l.axis.dot(radial)));
+      }
+      const angle=.34+Math.max(0,lift-.43)*(.45+.3*cos);
+      direction.copy(radial).multiplyScalar(Math.sin(angle)).addScaledVector(up,-Math.cos(angle));
+      root.quaternion.setFromUnitVectors(delta.copy(axis).applyQuaternion(yaw),direction).multiply(yaw).premultiply(parent);
+      root.updateWorldMatrix(false,true);
+    }
+    // Resolve the actual weighted surface between the bones. Starting
+    // from the current skin, rather than the last draw, also works on seek.
+    for (const [i,{particle,skin}] of samples) {
+      mesh.applyBoneTransform(i,skin.fromBufferAttribute(position,i));
+      particle.anchor.copy(skin);
+    }
+    for (const particle of particles) {
+      particle.p.copy(particle.anchor);
+      wrap(particle);
+    }
+    const pin=.08*saturate(1-1.8*Math.max(legs[0].axis.y,legs[1].axis.y));
+    for (let pass=0;pass<10;pass++) {
+      for (const {a,b,length} of edges) {
+        delta.subVectors(a,b);
+        const d=delta.length();
+        if (d<=length) continue;
+        delta.multiplyScalar(.48*(1-length/d));
+        a.sub(delta); b.add(delta);
+      }
+      for (const {p,anchor,pin:attachment} of particles) {
+        p.lerp(anchor,pin*attachment);
+        for (const {start,axis} of legs) {
+          delta.subVectors(p,start);
+          const t=delta.dot(axis);
+          delta.addScaledVector(axis,-Math.max(0,Math.min(.376,t)));
+          const r=.113-.038*saturate((t-.12)/.26), d=delta.length();
+          if (d<r && d>0) p.addScaledVector(delta,r/d-1);
+        }
+      }
+    }
+    // At the coarser hem, both endpoints can clear while the edge cuts
+    // through the thigh. Project the closest interior point, distributing
+    // the correction between the two endpoints by their barycentric weights.
+    for (let pass=0;pass<3;pass++) {
+      let contact=false;
+      for (const {a,b} of edges) {
+        direction.subVectors(b,a);
+        if (direction.lengthSq()<.06**2) continue;
+        for (const {start,axis} of legs) {
+          normal.copy(direction).addScaledVector(axis,-axis.dot(direction));
+          delta.subVectors(a,start);
+          const t=-delta.dot(normal)/normal.lengthSq();
+          if (!(t>0 && t<1)) continue;
+          delta.addScaledVector(direction,t);
+          const u=delta.dot(axis);
+          delta.addScaledVector(axis,-Math.max(0,Math.min(.376,u)));
+          const r=.104-.036*saturate((u-.12)/.26), d=delta.length();
+          if (d>=r || !d) continue;
+          delta.multiplyScalar((r/d-1)/(t*t+(1-t)*(1-t)));
+          a.addScaledVector(delta,1-t);
+          b.addScaledVector(delta,t);
+          contact=true;
+        }
+      }
+      if (!contact) break;
+    }
+    for (const [i,{particle,skin}] of samples) {
+      delta.subVectors(particle.p,skin);
+      offset.setXYZ(i,delta.x,delta.y,delta.z);
+    }
+    offset.clearUpdateRanges();
+    offset.addUpdateRange(first*3,(last-first+1)*3);
+    offset.needsUpdate=true;
+  };
+}
