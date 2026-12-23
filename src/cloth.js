@@ -214,7 +214,7 @@ export function clothMotion(bones,locks,model,poseBody) {
   for (let sample=-100;sample<=last;sample++) {
     if (sample===-100 || sample>0) {
       const t=Math.min(model.finish,Math.max(0,sample*step));
-      const body=model.moveFeet(feet,model.at(t,frame),t);
+      const body=model.poseAt(feet,model.at(t,frame),t);
       poseBody(body,feet,t);
       offset.set(frame.x,0,frame.z).addScaledVector(drift,-t*.001);
       bones.get('下半身').getWorldPosition(pelvis);

@@ -165,7 +165,7 @@ export function poseEffort(model,dt,footOffset) {
 // keeps substep contact chatter out of the second derivative. Do not filter
 // the shoe load or angular displacement. Endpoints use one-sided stencils.
 export function jointDemand(model) {
-  const {finish,at,moveFeet,riderMass,settings}=model;
+  const {finish,at,poseAt,riderMass,settings}=model;
   const step=Math.min(10,Math.floor(finish/2));
   const size=2*step+1;
   const motion=bodyMotion(model), integrate=energyIntegrator();
@@ -180,7 +180,7 @@ export function jointDemand(model) {
     const mid=Math.max(step,Math.min(finish-step,t));
     for (;next<=mid+step;next++) {
       at(next,f);
-      const body=moveFeet(feet,f,next), pair=ring[next%size];
+      const body=poseAt(feet,f,next), pair=ring[next%size];
       origin.set(f.x,0,f.z);
       for (let i=0;i<2;i++) {
         const l=body.legs[i], p=pair[i];

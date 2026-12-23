@@ -98,7 +98,7 @@ function closest(c,dc,h,dy,lo,hi) {
 }
 
 export function obstacleClearance(model) {
-  const {at,trick,direction,land,finish,settings,moveFeet}=model;
+  const {at,trick,direction,land,finish,settings,poseAt}=model;
   const rod=trick===0, count=trick<=1 ? 4 : 3, height=count*2*half;
   const f={};
   let peak=-Infinity, apex=land;
@@ -186,7 +186,7 @@ export function obstacleClearance(model) {
       hanger.setFromEuler(rotation.set(lean,sign*steering*lean,0,'YXZ')).premultiply(board);
       sweep(tires,hanger,f.x+pivot.x,f.y+pivot.y,f.z+pivot.z);
     }
-    moveFeet(feet,f,time);
+    poseAt(feet,f,time);
     for (let i=0;i<2;i++) {
       const {position:p,quaternion:q}=feet[i];
       sweep(sole,q,f.x+p.x,p.y,f.z+p.z,settings.shoe,i ? -1 : 1);

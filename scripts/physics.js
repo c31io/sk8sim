@@ -8,7 +8,6 @@ import { channels, inverseDynamics } from '../src/actuation.js';
 import { activeEnergy, energyIntegrator, motionSample } from '../src/metabolism.js';
 import { axleX, boltOffset, halfWidth, innerBolt, mount, outerBolt, profile, railWidth } from '../src/geometry.js';
 import { Quaternion, Vector3 } from 'three/webgpu';
-import { footMotion } from '../src/foot-motion.js';
 import { armMotion } from '../src/arms.js';
 import { rim, forefoot, toe } from '../src/sole.js';
 import { steadyGrip } from '../src/pushes.js';
@@ -49,7 +48,7 @@ function execute(trick,mode,p) {
   assert.ok(!run.joints.first,`${id}: ${JSON.stringify(run.joints.first)}`);
   assert.ok(run.landing && run.finish>run.landing.rolling+run.landing.rise && !run.balanceLost && run.trucks.bite===null,id);
   const setup=run.at(0);
-  run.moveFeet(joints,setup,0);
+  run.poseAt(joints,setup,0);
   for (const [i,foot] of p.feet.entries()) {
     if (foot.pop) continue;
     const sign=Math.sign(foot.x), shoe=joints[i];
@@ -127,7 +126,7 @@ function checkCatch(m,id) {
       `${id}: front foot must check yaw, not just press down`);
   }
   const feet=m.feet.map(()=>({position:new Vector3(),quaternion:new Quaternion()}));
-  m.moveFeet(feet,f,time);
+  m.poseAt(feet,f,time);
   const pressure=new Vector3(f[first+'PointX'],f.y+f[first+'PointY'],f[first+'PointZ']);
   pressure.sub(feet[i].position).applyQuaternion(feet[i].quaternion.clone().invert());
   assert.ok(Math.abs(pressure.y)<.008 && Math.abs(pressure.x)<.055 && Math.abs(pressure.z)<.19,
@@ -144,6 +143,13 @@ function checkCatch(m,id) {
       assert.ok(point.y>.006+profile(point.x,point.z),`${id}: second shoe already touching at ${time}`);
     }
   }
+  // In single support only the catching leg must compensate for a
+  // change in rider height. Its partner should keep swinging freely.
+  const locked=feet[i].position.clone(), freeY=shoe.position.y;
+  f.riderY+=.001;
+  m.poseAt(feet,f,time);
+  near(feet[i].position.distanceTo(locked),0);
+  near(shoe.position.y-freeY,.001,.00001);
 }
 function checkShoveApproach(m,id) {
   const entry=m.at(m.catchTime);
@@ -181,7 +187,7 @@ function checkShoveApproach(m,id) {
     const lastBall=new Vector3();
     for (let t=Math.ceil(m.strike+release.start+release.width);t<grip.plant;t++) {
       const f=m.at(t);
-      m.moveFeet(shoes,f,t);
+      m.poseAt(shoes,f,t);
       const shoe=shoes[i], ball=shoe.position;
       if (i===rear) {
         // Measure the whole recovery, not just the 470–540 ms crossover.
@@ -210,7 +216,7 @@ function checkShoveApproach(m,id) {
     let previous=Infinity, firstZ, firstGrip;
     for (let t=grip.plant-30;t<=grip.plant;t++) {
       const f=m.at(t);
-      m.moveFeet(shoes,f,t);
+      m.poseAt(shoes,f,t);
       q.set(f.qx,f.qy,f.qz,f.qw);
       point.set(grip.x,.006+profile(grip.x,grip.z),grip.z).applyQuaternion(q);
       const shoe=shoes[i].position;
@@ -398,7 +404,7 @@ near(rest.y,.082,.0002); near(rest.vy,0,.001);
 console.log('Free fall, linear/angular impulse, angular momentum, rest contact and relative wind passed.');
 
 function checkMotion(m,id) {
-  const move = m.moveFeet;
+  const move = m.poseAt;
   const feet = [0,1].map(()=>({position:new Vector3(),quaternion:new Quaternion()}));
   const frame = {};
   function seek(t) {
@@ -719,7 +725,7 @@ assert.equal(stepOff.landing,null);
 assert.equal(stepOff.finish,stepOff.land,'no roll-away after a step-off');
 const missFrame=stepOff.at(stepOff.land);
 const freeFeet=[0,1].map(()=>({position:new Vector3(),quaternion:new Quaternion()}));
-footMotion(stepOff)(freeFeet,missFrame,stepOff.land);
+stepOff.poseAt(freeFeet,missFrame,stepOff.land);
 for (const {position} of freeFeet) {
   assert.ok(Math.abs(missFrame.z+position.z-missFrame.riderZ)<.05,'missed shoes should follow the rider, not the deck');
 }
@@ -739,7 +745,7 @@ function checkExtension(m,id) {
     let knee=0,ankle=0,pairedKnee=0,pairedAnkle=0,flex,bend;
     for (let t=start;t<=end;t++) {
       m.at(t,frame);
-      const leg=m.moveFeet(feet,frame,t).legs[i];
+      const leg=m.poseAt(feet,frame,t).legs[i];
       if (t>start) {
         const dk=Math.max(0,flex-leg.flex), da=Math.max(0,bend-leg.bend);
         knee+=dk;
@@ -767,7 +773,7 @@ function checkRearEdge(m,id) {
   const f={};
   function sample(t) {
     m.at(t,f);
-    const leg=m.moveFeet(feet,f,t).legs[i];
+    const leg=m.poseAt(feet,f,t).legs[i];
     rotation.set(f.qx,f.qy,f.qz,f.qw).invert();
     across.set(sign,0,0).applyQuaternion(feet[i].quaternion).applyQuaternion(rotation);
     return leg;
@@ -809,7 +815,7 @@ function soleGap(ball,q,i,length,subdivisions=1) {
 const joints=[0,1].map(()=>({position:new Vector3(),quaternion:new Quaternion()}));
 function checkBody(m,t) {
   const f=m.at(t);
-  const b=m.moveFeet(joints,f,t,true);
+  const b=m.poseAt(joints,f,t,true);
   near(b.legs[0].hip.distanceTo(b.legs[1].hip),.174);
   const center=b.upper.clone().multiplyScalar(.678);
   for (const [i,l] of b.legs.entries()) {
@@ -841,7 +847,7 @@ function checkBody(m,t) {
 function checkArms(m) {
   const sample=armMotion(m), hand=m.settings.hand;
   function seek(t) {
-    const body=m.moveFeet(joints,m.at(t),t,true);
+    const body=m.poseAt(joints,m.at(t),t,true);
     const pose=sample(t,body);
     for (const v of Object.values(pose)) near(v.length(),1);
     near(pose.across.dot(pose.up),0);
@@ -887,26 +893,37 @@ function setupHeading(z,angle) {
   const s=preset(1,0);
   Object.assign(s.feet[0],{z,angle});
   const m=simulate(1,0,s);
-  const [left,right]=m.moveFeet(joints,m.at(0),0).legs;
+  const [left,right]=m.poseAt(joints,m.at(0),0).legs;
   return Math.atan2(right.hip.z-left.hip.z,left.hip.x-right.hip.x);
 }
 const neutralHeading=setupHeading(0,5);
 assert.ok(setupHeading(.05,5)<neutralHeading-.02 && setupHeading(0,25)>neutralHeading+.1,
   'pelvis should follow the stance line and the toe bisector');
 
-function checkOllieSwing(m,pop,id) {
-  // With the deck fixed and the rear sole clear, a change of rider
-  // position must carry the whole free leg, not stretch it to the deck.
-  const guide=m.pulses.find(p=>p.strike && p.foot!==pop);
-  const mid=Math.round((m.strike+guide.width+m.level)/2);
+function checkFreeSwing(m,id) {
+  // Move the rider, not the deck. The entire unsupported chain should
+  // translate rigidly, including the sole, even when the board is inverted.
+  let off=m.release;
+  for (const p of m.pulses) if (p.strike) off=Math.max(off,m.strike+p.start+p.width);
+  const mid=Math.round((off+(m.drag ? m.level : m.catchTime??m.land))/2);
   const f=m.at(mid);
-  const before=m.moveFeet(joints,f,mid).legs[pop];
-  const ankle=before.ankle.clone(), ball=joints[pop].position.clone();
-  f.riderX+=.005;
-  const after=m.moveFeet(joints,f,mid).legs[pop];
-  near(after.ankle.x-ankle.x,.005);
-  near(joints[pop].position.x-ball.x,.005);
+  assert.ok(!f.left && !f.right,`${id}: expected an unloaded swing`);
+  const body=m.poseAt(joints,f,mid);
+  const before=body.legs.map((l,i)=>[l.knee.clone(),l.ankle.clone(),joints[i].position.clone()]);
+  const shift=new Vector3(.005,.003,-.002);
+  f.riderX+=shift.x; f.riderY+=shift.y; f.riderZ+=shift.z;
+  const after=m.poseAt(joints,f,mid);
+  for (const [i,l] of after.legs.entries()) {
+    if (m.drag && !m.feet[i].pop) continue; // The guide still follows the kick.
+    for (const [j,p] of [l.knee,l.ankle,joints[i].position].entries()) {
+      assert.ok(before[i][j].add(shift).distanceTo(p)<1e-7,
+        `${id}: ${m.feet[i].side} free limb stayed tethered to the deck at ${mid} ms`);
+    }
+  }
+}
 
+function checkOllieSwing(m,pop,id) {
+  const f={};
   // A single dropped rim sample can change sole velocity sharply even
   // when both reported hinge rates pass. Measure in deck coordinates.
   const old=[new Vector3(),new Vector3()], velocity=[new Vector3(),new Vector3()];
@@ -914,7 +931,7 @@ function checkOllieSwing(m,pop,id) {
   const start=Math.floor(m.catchTime)-20;
   for (let t=start;t<=m.catchTime+m.returns[0].width+10;t++) {
     m.at(t,f);
-    m.moveFeet(joints,f,t);
+    m.poseAt(joints,f,t);
     q.set(f.qx,f.qy,f.qz,f.qw).invert();
     for (let i=0;i<2;i++) {
       p.copy(joints[i].position);
@@ -941,6 +958,7 @@ function checkObstacle(m,id) {
     assert.ok(m.landing && m.trucks.clearance>.001 && m.finish>m.landing.rolling+m.landing.rise,`${id}: failed roll-away`);
     if (trick===2 || trick===3) near(m.roll*deg,(trick===2?-360:360)*p.hand,8);
     if (trick>=4) near(m.yaw*deg,(trick===4?180:-180)*p.hand*(mode===1?-1:1),8);
+    checkFreeSwing(m,id);
     for (let t=0;t<m.finish;t+=16) checkBody(m,t);
     for (const t of [Math.round(m.strike+12),600,o.time,m.land,m.finish]) checkBody(m,t);
     if (trick===1) {
@@ -1294,7 +1312,7 @@ const heel=preset(3,0);
 const heelRun=simulate(3,0,heel);
 const soles=heel.feet.map(()=>({position:new Vector3(),quaternion:new Quaternion()}));
 const at600=heelRun.at(600);
-footMotion(heelRun)(soles,at600,600);
+heelRun.poseAt(soles,at600,600);
 assert.ok(Math.abs(at600.roll)*deg>35 && at600.left+at600.right===0,'heelflip still rotating freely at 0.60 s');
 for (const {quaternion:q} of soles) {
   assert.ok(new Vector3(0,1,0).applyQuaternion(q).y>=Math.cos(20/deg),'unloaded sole must not chase heelflip roll at 0.60 s');

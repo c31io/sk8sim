@@ -113,7 +113,7 @@ export async function createView(canvas, selectCamera) {
     const full=skater?.mesh.visible;
     let lift=0,body;
     if (soles[0].visible || showRider) {
-      body=current.moveFeet(soles,frame,Math.round(time),showRider);
+      body=current.poseAt(soles,frame,Math.round(time),showRider);
       lift = Math.max(0,soles[0].position.y-y,soles[1].position.y-y);
     }
     const crown=full ? skater.pose(body,soles,time) : 0;

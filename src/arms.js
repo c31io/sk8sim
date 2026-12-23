@@ -42,7 +42,7 @@ function excursions(model) {
   const response=.11, blend=1-Math.exp(-step/(1000*response));
   for (let i=3;i<angles.length;i+=3) {
     const t=Math.min(stop,(i/3-.5)*step);
-    const {upperSpin}=model.moveFeet(feet,model.at(t,frame),t,true);
+    const {upperSpin}=model.poseAt(feet,model.at(t,frame),t,true);
     const j=2*(i/3);
     const dx=frame.riderX-frame.x+response*(frame.riderVx-frame.vx);
     const dz=frame.riderZ-frame.z+response*(frame.riderVz-frame.vz);

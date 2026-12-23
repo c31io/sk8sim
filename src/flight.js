@@ -15,6 +15,15 @@ const ramp=t=>t<=-5 ? 0 : t<5 ? (t+5)**2/20 : t;
 // shin twist and two ankle angles per side. No shoe positions or world
 // shoe rotations in the trajectory. Grip estimates only seed the solve.
 const stride=6+2*8;
+function bounded(channel,value) {
+  if (channel<6) return value;
+  switch ((channel-6)%8) {
+    case 4: return clamp(value,5*rad,150*rad);
+    case 6: return clamp(value,-50*rad,38*rad);
+    case 7: return clamp(value,-30*rad,30*rad);
+    default: return value;
+  }
+}
 
 // Hold endpoint poses and tangents. Minimize squared second differences
 // of the joint controls in between. The pressure poses are soft priors
@@ -27,11 +36,7 @@ function solveSwing(path,constraints) {
       const weight=constraints.has(base/stride-1) ? 12 : 0;
       for (let k=base;k<base+stride;k++) {
         const neighbors=4*(path[k-stride]+path[k+stride])-path[k-2*stride]-path[k+2*stride];
-        let value=(neighbors+weight*prior[k])/(6+weight);
-        const joint=(k-base-6)%8;
-        if (joint===4) value=clamp(value,5*rad,150*rad);
-        if (joint===6) value=clamp(value,-50*rad,38*rad);
-        if (joint===7) value=clamp(value,-30*rad,30*rad);
+        const value=bounded(k-base,(neighbors+weight*prior[k])/(6+weight));
         residual=Math.max(residual,Math.abs(value-path[k]));
         path[k]=value;
       }
@@ -40,34 +45,37 @@ function solveSwing(path,constraints) {
   }
 }
 
-export function ollieMotion(model,seed,body,feet) {
-  const {strike,pulses,catchTime,returns:[pull],settings:{shoe}}=model;
-  const guide=pulses.find(p=>p.strike && p.foot!==pull.foot);
-  const start=Math.ceil(strike+guide.width), end=model.paths[0].plant;
-  if (end<=start) return null;
-  const count=Math.ceil(2*(end-start)/pull.width), dt=(end-start)/count;
-  const path=new Float64Array(stride*(count+3)), state=new Float64Array(stride);
+function planInterval(start,end,model,grips,seed,body,feet) {
+  const {strike,trick}=model;
+  const pull=model.drag && model.returns[0];
   const frame={}, basis=new Matrix4(), thighQ=new Quaternion(), lower=new Quaternion(), turn=new Quaternion();
-  const x=vec(), y=vec(), z=vec(), delta=vec(), axis=vec(), contact=vec(), target=vec();
-  const ankle=new Vector3(0,.075,-.35*shoe);
-  const board=new Quaternion(), inverse=new Quaternion(), normal=vec();
-  const previous=vec(), crossing=vec();
-  const edge=new Vector3(pull.foot ? -forefoot.x : forefoot.x,0,forefoot.z).multiplyScalar(shoe);
-
-  // Boundary conditions: leave the extended pop, fold to level, meet
-  // the pressure strokes and plant. Leave the rest of the swing free.
+  const x=vec(), y=vec(), z=vec(), delta=vec();
+  const spacing=pull ? pull.width/2 : !trick ? 20 : 10;
+  const count=Math.max(3,Math.ceil((end-start)/spacing)), dt=(end-start)/count;
+  const path=new Float64Array(stride*(count+3));
   const knot=time=>Math.round((time-start)/dt);
-  const constraints=new Set([0,1,2,3,knot((start+model.level)/2),knot(model.level),count-1,count]);
-  for (const pulse of model.returns) {
-    const t=strike+pulse.start;
-    // Include approach and departure velocity for the sliding edge.
-    if (pulse===pull) {
-      constraints.add(knot(t)-1);
-      constraints.add(knot(t+pulse.width)+1);
+  const constraints=new Set([0,1,2,3,count-1,count]);
+  if (pull) {
+    constraints.add(knot((start+model.level)/2));
+    constraints.add(knot(model.level));
+    for (const pulse of model.returns) {
+      const t=strike+pulse.start;
+      if (pulse===pull) {
+        constraints.add(knot(t)-1);
+        constraints.add(knot(t+pulse.width)+1);
+      }
+      constraints.add(knot(t));
+      constraints.add(knot(t+pulse.width/2));
+      constraints.add(knot(t+pulse.width));
     }
-    constraints.add(knot(t));
-    constraints.add(knot(t+pulse.width/2));
-    constraints.add(knot(t+pulse.width));
+  } else {
+    // More resolution at the scoop/flick and at the two distinct catches.
+    for (const g of grips) {
+      for (const fraction of [.24,.4,.5,.7]) constraints.add(knot(g.free+fraction*(g.meet-g.free)));
+      for (const offset of [-1,0,1]) constraints.add(knot(g.free)+offset);
+      for (const offset of [-60,-40,-30,-20,-10,0]) constraints.add(knot(g.meet+offset));
+    }
+    for (let j=4;j<count-1;j+=2) constraints.add(j);
   }
   let prev=0;
   for (let j=0;j<=count;j++) {
@@ -109,6 +117,65 @@ export function ollieMotion(model,seed,body,feet) {
     path[i]=2*path[stride+i]-path[2*stride+i];
     path[last+stride+i]=2*path[last+i]-path[last-stride+i];
   }
+  return {start,end,path,dt,count};
+}
+
+// An impact can change the velocity of the contacting leg, not jerk the
+// other knee. Match the pelvis and free limb tangents at a support change.
+// Adjacent intervals can represent the same rotation with opposite signs.
+function joinSwing(before,after,grips) {
+  const a=before.path, b=after.path, last=(before.count+1)*stride;
+  for (let part=-1;part<2;part++) {
+    const g=grips[part];
+    if (g && (after.start<=g.free+1 || after.start>=g.meet)) continue;
+    const offset=part<0 ? 0 : 6+8*part;
+    let dot=0;
+    if (g) for (let j=offset;j<offset+4;j++) dot+=a[last+j]*b[stride+j];
+    for (let j=offset;j<offset+(g ? 8 : 6);j++) {
+      const sign=dot<0 && j<offset+4 ? -1 : 1;
+      const left=last+j, right=stride+j;
+      const velocity=(a[left]-a[left-stride]+sign*(b[right+stride]-b[right]))/(before.dt+after.dt);
+      a[left-stride]=bounded(j,a[left]-velocity*before.dt);
+      b[right+stride]=bounded(j,b[right]+velocity*sign*after.dt);
+      a[left+stride]=2*a[left]-a[left-stride];
+      b[right-stride]=2*b[right]-b[right+stride];
+    }
+  }
+}
+
+export function planFlight(model,grips,seed,constrain,body,feet) {
+  const {strike,catchTime,settings:{shoe},trick}=model;
+  const pull=model.drag && model.returns[0];
+  const shove=trick>=4;
+  const start=Math.floor(Math.min(grips[0].free,grips[1].free));
+  const end=Math.max(grips[0].meet,grips[1].meet);
+  if (end<=start) return null;
+  const landed=grips.every(g=>g.seat);
+  const leave=Math.max(grips[0].free,grips[1].free);
+  // A change of support is a hard boundary, not a soft prior. A spline
+  // straddling impact would average the incoming swing and loaded stance.
+  const cuts=new Set([start,end]);
+  for (const g of grips) {
+    for (const t of [Math.round(strike),pull ? Math.ceil(g.free) : Math.floor(g.free),g.meet]) {
+      if (t>start && t<end) cuts.add(t);
+    }
+  }
+  const ordered=[...cuts].sort((a,b)=>a-b), intervals=[];
+  for (let j=1;j<ordered.length;j++) {
+    intervals.push(planInterval(ordered[j-1],ordered[j],model,grips,seed,body,feet));
+    // The popping leg itself reverses at the ground strike. Averaging
+    // its approach with the rebound would drag the toe through the kick.
+    if (j>1 && ordered[j-1]!==Math.round(strike)) joinSwing(intervals[j-2],intervals[j-1],grips);
+  }
+
+  const state=new Float64Array(stride);
+  const thighQ=new Quaternion(), lower=new Quaternion(), turn=new Quaternion();
+  const x=vec(), y=vec(), z=vec(), delta=vec(), axis=vec(), contact=vec(), target=vec();
+  const ankle=new Vector3(0,.075,-.35*shoe);
+  const board=new Quaternion(), inverse=new Quaternion(), normal=vec();
+  const previous=vec(), crossing=vec();
+  const edge=pull && new Vector3(pull.foot ? -forefoot.x : forefoot.x,0,forefoot.z).multiplyScalar(shoe);
+
   function forward(l,foot,k) {
     l.knee.copy(Y).applyQuaternion(thighQ).multiplyScalar(-thigh).add(l.hip);
     lower.copy(thighQ).multiply(turn.setFromAxisAngle(X,-l.flex));
@@ -138,7 +205,7 @@ export function ollieMotion(model,seed,body,feet) {
     return p.y-profile(p.x,p.z)-.006;
   }
   function support(l,foot,k,sign,f,guide,t) {
-    const slack=1-smooth(Math.min(t-start,end-t)/45);
+    const slack=1-smooth(Math.min(t-Math.ceil(leave),end-t)/45);
     let lastGap,step,goal;
     for (let pass=0;pass<7;pass++) {
       const origin=z.copy(foot.position);
@@ -185,16 +252,54 @@ export function ollieMotion(model,seed,body,feet) {
       forward(l,foot,k);
     }
   }
+  // While one limb is free, constrain only the other limb's loaded
+  // pivot. On approach, align above the grip without planting early.
+  const grip={position:vec(),quaternion:new Quaternion()}, pivot=vec();
+  function intercept(l,foot,i,f,t) {
+    const g=grips[i];
+    if (t<=g.free) {
+      g.anchor.set(0,0,0);
+      g.launch(grip,f,t);
+      delta.copy(g.anchor).applyQuaternion(grip.quaternion).add(grip.position);
+      foot.position.copy(delta).sub(x.copy(g.anchor).applyQuaternion(foot.quaternion));
+      constrain(l,foot,i,g.anchor,g.kick && t>=strike && model.settings.spinScale>=1 ? 1 : 0);
+      return;
+    }
+    if (!g.seat || pull) return;
+    const left=g.meet-t;
+    const align=left<=0 ? 1 : shove ? smooth((55-left)/25) : !trick ? smooth((90-left)/50) : 0;
+    if (align) {
+      g.seat(grip,f,Math.max(t,g.meet));
+      if (left>0) {
+        // Preserve the swing height along the deck normal. World Y
+        // would creep across the grip on a leaning or pitching deck.
+        const height=delta.subVectors(foot.position,grip.position).dot(normal);
+        grip.position.addScaledVector(normal,height);
+        foot.position.lerp(grip.position,align);
+        if (shove) foot.quaternion.slerp(grip.quaternion,align);
+      } else {
+        foot.position.copy(grip.position);
+        foot.quaternion.copy(grip.quaternion);
+      }
+      constrain(l,foot,i,pivot,0);
+    }
+  }
   return (out,soles,f,t)=>{
-    if (t<=start || t>=end) return false;
-    const u=(t-start)/dt, j=Math.floor(u), a=u-j, b=1-a;
+    if (t<=start || (landed && t>=end)) return false;
+    let index=0;
+    while (index+1<intervals.length && intervals[index].end<=t) index++;
+    const {path,dt,start:from,count}=intervals[index];
+    const u=Math.min(count,(t-from)/dt), j=Math.min(count-1,Math.floor(u)), a=u-j, b=1-a;
     const w0=b**3/6,w1=(4-6*a*a+3*a**3)/6,w2=(4-6*b*b+3*b**3)/6,w3=a**3/6;
     for (let i=0;i<stride;i++) {
       const k=j*stride+i;
       state[i]=w0*path[k]+w1*path[k+stride]+w2*path[k+2*stride]+w3*path[k+3*stride];
     }
-    board.set(f.qx,f.qy,f.qz,f.qw);
-    inverse.copy(board).invert(); normal.copy(Y).applyQuaternion(board);
+    if (pull || shove || !trick) {
+      board.set(f.qx,f.qy,f.qz,f.qw);
+      normal.copy(Y).applyQuaternion(board);
+      if (pull) inverse.copy(board).invert();
+    }
     out.center.set(f.riderX-f.x,f.riderY,f.riderZ-f.z);
     out.pelvis.fromArray(state).add(out.center);
     const elapsed=t-catchTime+.25;
@@ -203,7 +308,13 @@ export function ollieMotion(model,seed,body,feet) {
       l.hip.fromArray(state,3).setLength(sign*halfPelvis).add(out.pelvis);
       thighQ.fromArray(state,k).normalize();
       l.flex=state[k+4]; l.bend=state[k+6]; l.bank=state[k+7];
+      const g=grips[i];
+      if (g.kick && t>=strike && model.settings.spinScale>=1 && t<=g.free+.25*(g.meet-g.free)) l.bend=-50*rad;
       forward(l,foot,k);
+      if (!pull || t<=leave) {
+        intercept(l,foot,i,f,t);
+        continue;
+      }
       const load=i===pull.foot ? smooth(1+Math.min(elapsed,pull.width-elapsed)/24) : 0;
       if (load) {
         const s=(ramp(elapsed)-ramp(elapsed-pull.width))/pull.width-.5;

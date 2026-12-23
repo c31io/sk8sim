@@ -116,10 +116,10 @@ export function legSolver({settings,trick,snap,end,strike,overlap,catchTime,land
     const width=halfPelvis*Math.cos(tilt);
     hipAxis.set(facing.z*width,halfPelvis*Math.sin(tilt),-facing.x*width);
   }
-  function solve(leg,foot,i,anchor,fold,load,sweep,thrust,pointToe) {
+  function solve(leg,foot,i,anchor,fold,load,sweep,thrust,pointToe,tracking=false,planted=false) {
     const {position,quaternion:q}=foot;
     const sign=i ? -1 : 1;
-    leg.hip.addScaledVector(hipAxis,sign);
+    if (!tracking) leg.hip.addScaledVector(hipAxis,sign);
     inverse.copy(q).invert();
     axis.subVectors(leg.hip,position).applyQuaternion(inverse).sub(ankleOffset);
     const distance=axis.length();
@@ -127,25 +127,13 @@ export function legSolver({settings,trick,snap,end,strike,overlap,catchTime,land
     axis.normalize();
     if (distance!==d) position.addScaledVector(delta.copy(axis).applyQuaternion(q),distance-d);
     const along=(d*d+shin*shin-thigh*thigh)/(2*d);
-    // Blend the foot's bend plane with the pelvis heading, so the knee
-    // does not whip around with a rolling, flicking or swivelling shoe.
-    const tuck=clamp((.86-leg.hip.y+position.y)/.5,0,1);
-    // Open the knee toward the kick as the leg lengthens. A tucked
-    // knee follows the toe line instead of forcing the ankle to its stop.
-    const opening=fold ? fold*(.12+ease((d-.45)/.34)) : 0;
-    const splay=sign*(.35*tuck-.16+opening);
-    delta.set(facing.x+splay*facing.z,.35*fold,facing.z-splay*facing.x);
-    pole.set(sign*.21,1-.65*fold,.47).addScaledVector(delta.applyQuaternion(inverse),1.55);
-    // In a kickflip the knee leads the toe. Open the thigh from
-    // across the board toward the raised end, then let the foot pass
-    // it. These are preferred bend planes, not prescribed joint angles.
-    if (kick && sign*hand!==end) {
-      if (load) pole.lerp(delta.set(0,.72,hand*2).applyQuaternion(inverse),load);
-      if (sweep) pole.lerp(delta.set(-end*2,1.788,hand*.32).applyQuaternion(inverse),sweep);
+    if (tracking) {
+      // A support constraint acts on the existing swing. Preserve the
+      // planned knee plane instead of choosing another one from the shoe.
+      pole.subVectors(leg.knee,leg.hip).applyQuaternion(inverse);
+    } else {
+      bendPlane(sign,position,d,leg.hip.y,fold,load,sweep,thrust);
     }
-    // As the heel passes the nose, keep the knee behind the ankle
-    // in the direction of the kick, not out over the toe-side rail.
-    if (thrust && sign*hand!==end) pole.lerp(delta.set(end*.4,.4,hand).applyQuaternion(inverse),.4*thrust);
     pole.addScaledVector(axis,-pole.dot(axis)).normalize();
     tibia.copy(axis).multiplyScalar(along).addScaledVector(pole,Math.sqrt(shin*shin-along*along)).divideScalar(shin);
     if (fold && sign*hand===end) {
@@ -157,6 +145,18 @@ export function legSolver({settings,trick,snap,end,strike,overlap,catchTime,land
       const targetBend=.5*flex-33*rad+returning*(.25*flex-37*rad);
       const error=targetBend-Math.atan2(tibia.z,tibia.y);
       tibia.applyAxisAngle(axis,sign*(1.25+.55*returning)*fold*error);
+    }
+    // At the incoming truck, use the knee's remaining swivel before
+    // rolling the sole through the rail at the lateral ankle stop.
+    if (planted && Math.abs(tibia.x)>.5) {
+      const center=axis.x*axis.dot(tibia);
+      const a=tibia.x-center, b=delta.crossVectors(axis,tibia).x;
+      const radius=Math.hypot(a,b);
+      if (radius>1e-8) {
+        const root=Math.acos(clamp((Math.sign(tibia.x)*.5-center)/radius,-1,1));
+        const phase=Math.atan2(b,a);
+        tibia.applyAxisAngle(axis,clamp(phase-Math.sign(phase)*root,-.15,.15));
+      }
     }
     const bend=Math.atan2(tibia.z,tibia.y), bank=Math.asin(clamp(tibia.x,-1,1));
     leg.bend=clamp(bend,-50*rad,38*rad);
@@ -212,7 +212,23 @@ export function legSolver({settings,trick,snap,end,strike,overlap,catchTime,land
     leg.flex=Math.acos(bounded);
     return limitedAnkle;
   }
-  return (body,feet,anchors,f,time,pointToe)=>{
+  function bendPlane(sign,position,d,hipY,fold,load,sweep,thrust) {
+    const tuck=clamp((.86-hipY+position.y)/.5,0,1);
+    const opening=fold ? fold*(.12+ease((d-.45)/.34)) : 0;
+    const splay=sign*(.35*tuck-.16+opening);
+    delta.set(facing.x+splay*facing.z,.35*fold,facing.z-splay*facing.x);
+    pole.set(sign*.21,1-.65*fold,.47).addScaledVector(delta.applyQuaternion(inverse),1.55);
+    // Lead the flick with the knee, then let the toe or heel pass it.
+    if (kick && sign*hand!==end) {
+      if (load) pole.lerp(delta.set(0,.72,hand*2).applyQuaternion(inverse),load);
+      if (sweep) pole.lerp(delta.set(-end*2,1.788,hand*.32).applyQuaternion(inverse),sweep);
+    }
+    if (thrust && sign*hand!==end) pole.lerp(delta.set(end*.4,.4,hand).applyQuaternion(inverse),.4*thrust);
+  }
+  function constrain(leg,foot,i,anchor,pointToe) {
+    return solve(leg,foot,i,anchor,0,0,0,0,pointToe,true,trick>=4 && !anchor.lengthSq());
+  }
+  function posture(body,feet,anchors,f,time,pointToe) {
     body.center.set(f.riderX-f.x,f.riderY,f.riderZ-f.z);
     const l=feet[0].position, r=feet[1].position;
     const soleHeight=(l.y+r.y)/2;
@@ -345,7 +361,8 @@ export function legSolver({settings,trick,snap,end,strike,overlap,catchTime,land
         requested.copy(feet[i].quaternion);
         origin.copy(feet[i].position);
       }
-      const limited=solve(l,feet[i],i,anchors[i],fold,load,sweep,thrust,point);
+      const planted=trick>=4 && catchTime!==null && time>=catchTime;
+      const limited=solve(l,feet[i],i,anchors[i],fold,load,sweep,thrust,point,false,planted);
       if (limited && supports[i]?.(feet[i],f,time,requested,origin)) {
         // Rebuild the chain around the corrected contact, not a visual
         // translation of the sole away from the solved ankle.
@@ -365,7 +382,8 @@ export function legSolver({settings,trick,snap,end,strike,overlap,catchTime,land
         body.pelvis.copy(l.hip).addScaledVector(hipAxis,i?1:-1);
       }
     }
-  };
+  }
+  return {posture,constrain};
 }
 
 // Uniform links. Close the first moment after the final joint and grip

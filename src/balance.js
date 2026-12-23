@@ -335,7 +335,7 @@ export function balancePose(bind,legs) {
     // On a continuous grip stroke the knee must track the rolling shoe.
     // Prefer moving the hips early over winding the shin to its stop and
     // forcing the pelvis to turn abruptly when both contacts lock.
-    for (const l of links) l.twist.weight=model.paths ? .012 : .45;
+    for (const l of links) l.twist.weight=model.drag ? .012 : .45;
     const ground=t=>clamp(Math.max((model.snap-t)/100,(t-model.land)/70),0,1);
     // Keep the obstacle in view on approach. As the board comes up,
     // let the head cover most of the angle and the eyes do the rest.
@@ -345,7 +345,7 @@ export function balancePose(bind,legs) {
     // A dragged foot settles progressively onto its edge. Close the
     // remaining pivot freedom with zero rate at the start of the pull.
     const free=t=>clamp(Math.min((t-model.release)/65,
-      model.paths ? ease((meet-t)/90) : (meet-t)/30),0,1);
+      model.drag ? ease((meet-t)/90) : (meet-t)/30),0,1);
     const {landing}=model;
     function poseAt(t,body,soles,seed,out,deckY) {
       const rise=landing ? ease((t-landing.rolling)/landing.rise) : 0;
@@ -387,7 +387,7 @@ export function balancePose(bind,legs) {
       const radius=pass>2 ? 3 : 6;
       for (let i=0;i<=last;i++) {
         const t=Math.min(i*dt,model.finish);
-        const body=model.moveFeet(feet,model.at(t,frame),t);
+        const body=model.poseAt(feet,model.at(t,frame),t);
         if (pass) {
           seed.fill(0);
           for (let j=i-radius;j<=i+radius;j++) {

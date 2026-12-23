@@ -94,8 +94,8 @@ export async function checkSkater(attempt) {
     // trajectory knots. Check the displayed bones through the whole pull.
     const rates=[];
     const startPull=Math.floor(model.catchTime)-20;
-    const endPull=model.paths ? model.catchTime+model.returns[0].width : 0;
-    if (model.paths) {
+    const endPull=model.drag ? model.catchTime+model.returns[0].width : 0;
+    if (model.drag) {
       for (let t=startPull;t<=endPull;t++) times.add(t);
       for (const name of ['下半身','左足D','右足D','L_sleeveD_01_jnt_30','R_sleeveD_01_jnt_30']) {
         rates.push({bone:rig.bones.get(name),previous:new Quaternion(),limit:name.includes('sleeve') ? 45 : 24});
@@ -111,7 +111,7 @@ export async function checkSkater(attempt) {
     const reachCurl=[0,0];
     let lastTime=0;
     for (const t of [...times].sort((a,b)=>a-b)) {
-      const frame=model.at(t), body=model.moveFeet(soles,frame,t);
+      const frame=model.at(t), body=model.poseAt(soles,frame,t);
       actor.pose(body,soles,t);
       if (rates.length && t>=startPull && t<=endPull) {
         for (const {bone,previous,limit} of rates) {
@@ -263,7 +263,7 @@ export async function checkSkater(attempt) {
     for (const arm of armLinks) assert.ok(arm.min>.1 && arm.max-arm.min>.3 && arm.max<1.5,
       `${tricks[k]}: elbows must soften during balance and extend on recovery`);
     assert.ok(flex>.12,`${tricks[k]}: tail must flex independently of the torso`);
-    actor.pose(model.moveFeet(soles,model.at(0),0),soles,0);
+    actor.pose(model.poseAt(soles,model.at(0),0),soles,0);
     assert.ok(tip.getWorldPosition(p).distanceTo(startTip)<1e-6,'reverse seek restores the tail');
     rig.bones.get('頭').getWorldQuaternion(rotation).invert();
     for (const {bone,initial,motion} of locks) {

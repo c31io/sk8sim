@@ -1,7 +1,7 @@
 import { axleX, halfWidth, innerBolt, mount, profile, railWidth } from './geometry.js';
 import { leadingEdge } from './sole.js';
 import { inputs } from './loads.js';
-import { footMotion } from './foot-motion.js';
+import { bodyMotion } from './body-motion.js';
 import { obstacleClearance } from './obstacle.js';
 import { dynamics } from './dynamics.js';
 import { canPlant } from './legs.js';
@@ -407,7 +407,7 @@ function ollieReturn(config,settings,result,pull) {
   });
 }
 
-function rideAway(run,result,settings,paths,returns,catchTime) {
+function rideAway(run,result,settings,drag,returns,catchTime) {
   const {land,wheels,inFlight,trucks}=result;
   if (trucks.bite!==null) return null;
   const contact=run.at(land);
@@ -438,7 +438,7 @@ function rideAway(run,result,settings,paths,returns,catchTime) {
   const resume=land+.5;
   const pulses=[];
   const feet=settings.landing.map((_,i)=>{
-    let pose=paths?.[i].planted;
+    let pose=drag?.[i].planted;
     if (!pose && catchTime!==null) {
       const push=returns.find(p=>p.foot===i);
       if (push) {
@@ -548,7 +548,7 @@ function enforceLimits(plan) {
   }
   const bounded={...plan,...result,requested:plan,finish,land,at,obstacle,
     landing:null,balanceLost:undefined,catchTime:plan.catchTime<=finish ? plan.catchTime : null,
-    moveFeet:(shoes,frame,time,exchange)=>plan.moveFeet(shoes,frame,Math.min(time,finish),exchange)};
+    poseAt:(shoes,frame,time,exchange)=>plan.poseAt(shoes,frame,Math.min(time,finish),exchange)};
   return Object.assign(bounded,takeoffPeaks(bounded));
 }
 
@@ -561,12 +561,12 @@ export async function loadModel(bytes) {
     const catchTime=intercept(run,result,config,settings);
     if (catchTime!==null) result=analyze(run,config);
     const centerZ=run.at(config.snap).z;
-    const paths=trick===1 && catchTime!==null ? ollieReturn(config,settings,result,catchTime) : null;
-    const landing=rideAway(run,result,settings,paths,config.returns,catchTime);
+    const drag=trick===1 && catchTime!==null ? ollieReturn(config,settings,result,catchTime) : null;
+    const landing=rideAway(run,result,settings,drag,config.returns,catchTime);
     const model={...result,...config,stance:settings.hand<0 ? 1 : 0,mode,settings,landing,catchTime,centerZ,finish:landing?.finish ?? result.land,
-      paths,gripDirection:run.gripDirection};
+      drag,gripDirection:run.gripDirection};
     Object.assign(model,takeoffPeaks(model));
-    model.moveFeet=footMotion(model);
+    model.poseAt=bodyMotion(model);
     model.joints=jointDemand(model);
     model.obstacle=obstacleClearance(model);
     return enforceLimits(model);

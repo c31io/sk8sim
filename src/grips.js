@@ -1,8 +1,6 @@
 import { Quaternion, Vector3 } from 'three/webgpu';
 import { halfWidth, profile, railWidth } from './geometry.js';
 import { outside, forefoot, toe, heel, rim } from './sole.js';
-import { balanceMass, bodyFrame, legSolver, momentumSolver } from './legs.js';
-import { ollieMotion } from './ollie.js';
 
 const up = new Vector3(0,1,0);
 // Assumed active ankle recovery speed, radians per millisecond.
@@ -16,8 +14,8 @@ const pose = () => ({position:new Vector3(),quaternion:new Quaternion()});
 
 // Integrate two linear velocity ramps with a constant-speed crossing
 // between them. Solve the crossing speed from the distance (m, ms).
-function glide(duration,turn,start,end,v0,v1) {
-  const brake=.20*duration;
+function glide(duration,turn,start,end,v0,v1,braking=.20) {
+  const brake=braking*duration;
   const v=(end-start-.5*(turn*v0+brake*v1))/(duration-.5*(turn+brake));
   return t=>{
     if (t<turn) return start+t*(v0+.5*(v-v0)*t/turn);
@@ -27,14 +25,14 @@ function glide(duration,turn,start,end,v0,v1) {
   };
 }
 
-// The shoe origin is the ball marker. During the ollie the joint chain
-// drives both markers; loaded contacts and other tricks use the grip IK.
-export function footMotion(model) {
+// A grip describes release, task-space planning cues and reattachment.
+// Only the contact phases run at playback. Flight is solved in joint space.
+export function gripPlan(model) {
   const {at,settings,snap,strike,land,landing,end,trick} = model;
   const {hand,spinScale,shoe} = settings;
   const board = new Quaternion(), rotation = new Quaternion(), normal = new Vector3();
   const flip = trick===2 || trick===3;
-  const bone=!!model.paths;
+  const bone=!!model.drag;
   const guide = model.pulses.find(p=>p.strike && !model.feet[p.foot].pop);
   const rear = model.pulses.find(p=>p.strike && model.feet[p.foot].pop);
 
@@ -56,9 +54,8 @@ export function footMotion(model) {
 
   const anchors=[new Vector3(),new Vector3()];
   const supports=[];
-  let pointToe=0;
   const anklePivot=new Vector3(0,.075,-.35*shoe);
-  const paths = model.feet.map((foot,i)=>{
+  const grips = model.feet.map((foot,i)=>{
     const sign = i===0 ? 1 : -1;
     const anchor=anchors[i];
     const heading = (f,h) => (h<0 ? Math.PI : 0)+sign*f.angle*Math.PI/180;
@@ -104,7 +101,7 @@ export function footMotion(model) {
     const finalHeading=target ? heading(target,landing?.hand ?? (shove ? -hand : hand)) : initial;
     const meet=intercept ? strike+intercept.start : target?.plant ?? land;
     const from=pose(), release=at(off);
-    const path=model.paths?.[i];
+    const path=model.drag?.[i];
     // During the approach the far rail can still be higher than the catch
     // point. Bound the grip under this shoe by its four outer corners.
     const rails=[];
@@ -251,9 +248,14 @@ export function footMotion(model) {
       board.set(frame.qx,frame.qy,frame.qz,frame.qw);
       clearRim(out,frame,false);
     }
+    function launch(out,frame,time) {
+      pushOff(out,frame,time);
+      if (kick) {
+        if (time<strike) anchor.lerp(shift.set(0,0,shoe*.265),1-smooth((time-leave)/(strike-leave)));
+        return Math.min(1,Math.abs(flick))*smooth(1+(time-strike)/96);
+      }
+    }
     if (path) {
-      // Between release and plant these grip estimates are sampled only
-      // at planning events, never as playback targets for the legs.
       board.set(release.qx,release.qy,release.qz,release.qw).invert();
       shift.copy(from.position);
       shift.y-=release.y;
@@ -267,13 +269,11 @@ export function footMotion(model) {
       // roll. Use the stroke vector, not its vanishing endpoint load.
       const lean=pull ? .5*Math.atan2(end*pull.force[0],-pull.force[1]) : 0;
       const outward=sign*Math.cos(bearing.a), towardToe=Math.sin(bearing.a);
-      return (out,frame,time)=>{
-        if (time<=off) return pushOff(out,frame,time);
-        if (time>=path.plant) {
-          planted(out,frame,path.planted.x,path.planted.z,finalHeading);
-          clearRim(out,frame,true);
-          return;
-        }
+      function plant(out,frame) {
+        planted(out,frame,path.planted.x,path.planted.z,finalHeading);
+        clearRim(out,frame,true);
+      }
+      return {free,meet:path.plant,launch,seat:plant,anchor,prior(out,frame,time) {
         anchor.copy(releaseAnchor).multiplyScalar(1-smooth((time-off)/65));
         const reach=smooth((time-off)/(path.start-off));
         path.at(time,frame,moving);
@@ -324,7 +324,7 @@ export function footMotion(model) {
           out.position.add(shift.set(0,gap,0).applyQuaternion(board));
         }
         out.position.y+=(foot.pop ? .032 : .004)*4*reach*(1-reach);
-      };
+      }};
     }
     // A tangent at the ball cuts into the concave when the shoe flattens
     // across a kick. Support the rigid outline on the high part of the grip.
@@ -405,12 +405,13 @@ export function footMotion(model) {
       anchor.copy(releaseAnchor).lerp(anklePivot,smooth(u/.2)).multiplyScalar(1-smooth((u-.5)/.35));
     }
     const sweep=shove && foot.pop ? (trick===5 ? hand : -hand)*.115*spinScale : 0;
+    const stages={free,meet,launch,seat:target ? seat : null,anchor,kick};
     if (shove && intercept) {
       // The guide clears the pocket first. The rear toe leaves the rising
       // tail later, sometimes already on the side it needs to clear.
       const x0=from.position.x+startX, z0=from.position.z+startZ;
       const outside=check && sweep*z0>0;
-      const crest=check ? (outside ? .36 : .68) : .53;
+      const crest=check ? (outside ? .31 : .68) : .53;
       const peak=to.position.y+(check ? .22 : .34)*shoe;
       const track=meet-30, travel=track-free;
       let reachX,reachZ;
@@ -432,11 +433,11 @@ export function footMotion(model) {
         // longer turn. Otherwise leave most of the flight for the crossing.
         const turn=travel*(outside && trick===5 ? .375 : .10);
         reachX=glide(travel,turn,x0,x1,vx,x1-shift.x);
-        reachZ=glide(travel,turn,z0,z1,vz,z1-shift.z);
+        // When already outside, tuck before crossing and use more of
+        // the swing for translation instead of rushing off the scoop.
+        reachZ=glide(travel,turn,z0,z1,vz,z1-shift.z,outside ? .12 : .20);
       }
-      return (out,frame,time)=>{
-        if (time<=free) return pushOff(out,frame,time);
-        if (time>=meet) return seat(out,frame,time);
+      return {...stages,prior(out,frame,time) {
         const dt=time-free, u=dt/flight, drift=smooth(u);
         const rise=u/crest, fall=(u-crest)/(1-crest);
         const fold=fall<0 ? smooth(rise) : 1-smooth(fall);
@@ -466,7 +467,7 @@ export function footMotion(model) {
         else out.position.y=mix(peak,from.position.y,(1-rise)**2);
         out.quaternion.slerpQuaternions(from.quaternion,airborne,smooth(u/(check ? .5 : .45))).slerp(to.quaternion,drift);
         if (follow) out.quaternion.slerp(rotation.multiplyQuaternions(board,grip.quaternion),follow*follow);
-      };
+      }};
     }
     const alignFrom=descending ? .5 : flip ? 1-48/flight : .60;
     const alignUntil=descending ? .82 : 1;
@@ -481,20 +482,7 @@ export function footMotion(model) {
     const alongReach = (kick ? -.22 : -.275)*end*Math.abs(flick);
     const ankleFlick = (kick ? -.36 : -.24)*hand*flick+.025*scoop;
     const bankFlick = trick===3 ? -.45*end*flick : twist;
-    return (out,frame,time)=>{
-      if (time<=free || (end && strike<0 && !model.airborne)) {
-        pushOff(out,frame,time);
-        if (kick) {
-          // Roll over the toe pad as weight comes off, then transfer
-          // to the outside corner by the first loaded flick sample.
-          pointToe=Math.min(1,Math.abs(flick))*smooth(1+(time-strike)/96);
-          if (time<strike) anchor.lerp(shift.set(0,0,shoe*.265),1-smooth((time-leave)/(strike-leave)));
-        }
-      } else if (target && time>=meet) {
-        seat(out,frame,time);
-      } else {
-        // Interpolate from each shoe's release relative to the moving hips.
-        // This leaves a missed board free to depart underneath the skater.
+    return {...stages,prior(out,frame,time) {
         const u=Math.min(1,(time-free)/flight);
         freeAnkle(u);
         const reach=smooth(u/.24)*(1-smooth((u-.24)/.56));
@@ -550,8 +538,7 @@ export function footMotion(model) {
           const rise=frame.riderY-release.riderY;
           const strength=Math.min(1,Math.abs(flick));
           out.position.y=mix(out.position.y,tipHeight-.05-offset+rise,stroke*strength);
-          if (kick) pointToe=strength*(1-smooth((u-.29)/.30));
-          else out.position.y+=.145*strength*smooth((u-.18)/.19)*(1-smooth((u-.37)/.31));
+          if (!kick) out.position.y+=.145*strength*smooth((u-.18)/.19)*(1-smooth((u-.37)/.31));
         }
         // Keep the other shoe clear while the first one arrests the
         // rotation. Both ends of this tuck follow solved contact times.
@@ -569,39 +556,8 @@ export function footMotion(model) {
           }
           out.position.y+=smooth((u-.50)/.12)*(lift+.018*smooth((meet-time)/24));
         }
-      }
-    };
+        if (kick) return Math.min(1,Math.abs(flick))*(1-smooth((u-.29)/.30));
+    }};
   });
-  const solve=legSolver(model,supports), body=bodyFrame();
-  function gripPose(out,feet,frame,time) {
-    pointToe=0;
-    for (let i=0;i<2;i++) {
-      anchors[i].set(0,0,0);
-      paths[i](feet[i],frame,time);
-    }
-    solve(out,feet,anchors,frame,time,pointToe);
-  }
-  const airborne=bone && ollieMotion(model,gripPose,body,[pose(),pose()]);
-  function sample(out,feet,frame,time) {
-    if (!airborne || !airborne(out,feet,frame,time)) gripPose(out,feet,frame,time);
-    balanceMass(out,feet,shoe);
-  }
-  // Sampling either side, rather than differencing playback frames, also
-  // works on pause, backward seeks and changes of playback speed.
-  let prev,next,scratch,momentum;
-  const other={};
-  return (feet,frame,time,exchange=false)=>{
-    sample(body,feet,frame,time);
-    if (exchange) {
-      if (!momentum) {
-        prev=bodyFrame(); next=bodyFrame(); scratch=[pose(),pose()];
-        momentum=momentumSolver(model.riderMass);
-      }
-      const start=Math.max(0,time-1), stop=Math.min(model.finish,time+1);
-      sample(prev,scratch,at(start,other),start);
-      sample(next,scratch,at(stop,other),stop);
-      momentum(body,prev,next,(stop-start)/1000,frame);
-    }
-    return body;
-  };
+  return {grips,anchors,supports};
 }
