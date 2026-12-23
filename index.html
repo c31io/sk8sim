@@ -90,13 +90,7 @@
         <section class="setup">
           <h2><i data-lucide="sliders-horizontal"></i>Setup</h2>
           <button id="passage"></button>
-          <h3>Stance</h3><div class="group" id="stance" role="group" aria-label="Stance"></div>
-          <h3>Riding mode</h3><div class="group" id="mode" role="group" aria-label="Riding mode"></div>
-          <h3>Surface</h3>
-          <div id="surface" role="group" aria-label="Surface">
-            <button type="button" aria-pressed="true" disabled><span></span>Smooth</button>
-            <button type="button" disabled><span></span>Rough · To-do</button>
-          </div>
+          <p>Regular · Normal · Smooth</p>
         </section>
         <section class="analysis">
           <div class="group" id="panes" role="group" aria-label="Analysis panel"></div>
@@ -150,7 +144,7 @@
   <dialog aria-labelledby="notes-title">
     <form method="dialog"><button title="Close" aria-label="Close"><i data-lucide="x"></i></button></form>
     <h2 id="notes-title">Model notes</h2>
-    <p>These are approximate inputs for one possible trajectory, not measured technique or coaching advice. The skater is 155 cm and 40 kg, equally skilled in every stance.</p>
+    <p>These are approximate inputs for one possible trajectory, not measured technique or coaching advice. The skater is 155 cm and 40 kg, riding left foot forward on smooth ground. The board travels nose first, with the right foot on the tail for popped tricks.</p>
     <h3>Rider views</h3>
     <p>Skater uses the model’s original skeleton. The hips, spine and limbs move together to keep the estimated center of mass on the path set by the forces. The mass distribution is an estimate, not a measurement of the mesh. The arms open on takeoff, rise beside the chest as the knees absorb the landing and relax as the rider stands. The tail follows the waist. Sleeves and ribbons respond to motion, gravity and airflow. Their motion is visual only and adds no forces to the rider. Legs shows the simulated joints as colored links. Feet shows just the shoes and board. Use the footprints button to hide the shoes for a board-only view.</p>
     <h3>Skater dynamics</h3>
@@ -170,11 +164,10 @@
     <h3>Reading the board</h3>
     <p>The longer end is the nose. The stripe marks the tail. In Top view, use Foot setup to move the L and R pressure dots. Positive angle opens the toes toward the nearest end. Shoe angle and length change the outline, not the force at a fixed dot.</p>
     <p>Dots mark the balls of the feet. The arrow starts at the modeled contact. On ollies and flips the guide shoe rolls onto its outside edge. The pressure travels up the kick during the push, with flips finishing on the outer toe or heel. The shoe paths illustrate the inputs, not measured tracking.</p>
-    <p>Boned ollie: the guide shoe slides on its outside edge, then rolls onto the grip as the leg extends. The board moves out toward that foot. The popping knee folds up. The outside edge of the back shoe draws the board back under the rider, then the sole rolls flat for landing. Over the stack, the leading truck rises first, then the trailing truck. Fakie and nollie lead with the popped end, so the pull starts earlier. Foot setup → Landing sets the intended stance, not a fixed destination. The positions reached when grip takes hold carry through touchdown and roll-away. Landing shows the actual positions and each truck’s first load to the millisecond.</p>
+    <p>Boned ollie: the guide shoe slides on its outside edge, then rolls onto the grip as the leg extends. The board moves out toward that foot. The popping knee folds up. The outside edge of the back shoe draws the board back under the rider, then the sole rolls flat for landing. Over the stack, the leading truck rises first, then the trailing truck. Foot setup → Landing sets the intended stance, not a fixed destination. The positions reached when grip takes hold carry through touchdown and roll-away. Landing shows the actual positions and each truck’s first load to the millisecond.</p>
     <p>Positive pitch means the end opposite the pop is high. The dashed line marks the original travel line; the lateral offset above the board is relative to the moving skater.</p>
     <p>On flips, the toe or heel pushes forward and down off the pocket. The popping foot meets the rising rail when the remaining roll matches the estimated braking distance at the current rotation speed. The guide foot can join when that rail comes within 6 mm of level after the first push. Change the flick or Catch scale to see how the timing changes.</p>
     <p>The shoes aim for the catch instead of following the spinning deck. The model allows up to 20° of sole tilt from horizontal at interception and budgets 10 radians per second for flattening the shoe afterward. These are motion assumptions, not measured ankle limits. The pressure can move under a planted foot without the whole shoe sliding.</p>
-    <p>Stance sets the rider’s natural front foot: left for Regular, right for Goofy. Either stance can ride all four modes. Normal rolls nose-first and pops the tail. Switch rolls tail-first and pops the nose. Fakie rolls tail-first and pops the tail. Nollie rolls nose-first and pops the nose. A hippie jump has no pop, so modes with the same rolling direction can give identical results.</p>
     <h3>Foot force and skater energy</h3>
     <p>The graph and shoe labels show how hard each foot pushes down on the board in newtons. Total is the sum of the downward components. Gray bands compress time only on the plots. Playback and the scrubber stay linear.</p>
     <p>Arrows show each push’s full direction, including sideways and forward components. A cross in a circle points away from you, a dot toward you. During the shared drive and after landing, grip direction is averaged over up to 90 ms on either side. The graph, loads and energy calculation are not smoothed this way.</p>
@@ -190,7 +183,7 @@
     <p>This idealized shape follows the timing pattern in <a href="https://www.thedailypush.com/content/how-to-increase-your-pop" target="_blank" rel="noopener">The Daily Push</a>, not a replay of a particular jump. Jump and pop share one impulse budget. The pop uses part of that budget. Left drive share sets how much of the remaining impulse comes from the left foot, not its share at every instant.</p>
     <p>We fitted the presets to clear the assigned obstacle by 1–3 cm while reducing peak shoe force, ankle torque and excess height. The net upward impulse per kilogram is 2.57 m/s for the hippie jump, 2.875 for the ollie, 2.76 for the kickflip, 2.69 for the heelflip and 2.36 for either pop shove-it. These are inputs, not the skater’s measured takeoff speeds. Edits do not trigger a new fit.</p>
     <p>The <a href="https://moticon.com/publications/bipedal-in-shoe-kinetics-of-skateboarding-the-ollie" target="_blank" rel="noopener">rolling ollie study</a> reported a mean peak takeoff force of 2.55 times body weight. That’s a comparison for the combined push, not a target for one foot or another trick.</p>
-    <p>The boned ollie uses a 44 ms guide stroke, a 48 ms rear drag and a 36 ms braking load. Over the stack, normal and switch add a 70 ms guide push; fakie and nollie finish with a 42 ms check from the popping foot. Other popped tricks use a 24 ms guide stroke. These are fitted inputs, not measured forces or prescribed board angles.</p>
+    <p>The boned ollie uses a 44 ms guide stroke, a 70 ms guide push over the stack, a 48 ms rear drag and a 36 ms braking load. Other popped tricks use a 24 ms guide stroke. These are fitted inputs, not measured forces or prescribed board angles.</p>
     <p>Along-track push scales a fitted push or pull on the deck during the loaded snap. A hippie jump shares it between the unloading feet. It changes the relative speed of the skater and board before release. It does not pull them together in flight.</p>
     <p>The 2.25 kg board starts at 3.6 m/s on smooth ground. The solver integrates linear and angular momentum at 2 kHz. Wheel and wood contacts apply impact, friction and rolling resistance. The wheels are rounded ground contacts, not independent spinning bodies. The grid is a distance reference.</p>
     <p>Hippie jumps start with both feet over the bolts. For popped tricks the guide shoe starts with its leading edge 3 cm behind the inner mounting holes. On ollies and flips the popping knee and ankle reach their extension limits together at ground strike. On kickflips the guide ankle is already pointed as the outer toe presses the pocket.</p>

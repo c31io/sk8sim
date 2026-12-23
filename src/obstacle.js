@@ -110,7 +110,7 @@ export function obstacleClearance(model) {
   at(apex,f);
   const z=f.z, center=direction*f.x;
   // Compare fixed stations at 15 mm intervals in a window around the apex.
-  // Work in the direction of travel so fakie/switch use identical tests.
+  // Measure crossings along the direction of travel.
   const step=.015, mid=28, first=center-mid*step, r=rod ? radius : ply;
   const stations=Array.from({length:2*mid+1},(_,i)=>({x:first+i*step,gap:Infinity,time:apex,board:false}));
   const previous=new Float64Array(skins.length+2*tires.length+2*sole.length);

@@ -4,7 +4,7 @@ import { MMDParser } from '@noname0310/mmd-parser';
 import { Line3, Quaternion, Ray, SkinnedMesh, Triangle, Vector3 } from 'three/webgpu';
 import { bindSkeleton, skin } from '../src/pmx.js';
 import { animateSkater } from '../src/skater.js';
-import { modes, preset, stances, tricks } from '../src/model.js';
+import { tricks } from '../src/model.js';
 import { hipGeometry } from './hip-geometry.js';
 import { dressGeometry } from './dress-geometry.js';
 
@@ -121,10 +121,8 @@ export async function checkSkater(attempt) {
       highestLoad=Math.max(highestLoad,load);
     }
   }
-  for (const k of tricks.keys()) for (const mode of modes.keys()) for (const stance of stances.keys()) {
-    const label=`${stances[stance]} ${modes[mode]} ${tricks[k]}`;
-    const detailed=mode===0 && (stance===0 || k===1) || k===3 && mode===2+stance;
-    const model=attempt(k,mode,preset(k,mode,stance));
+  for (const [k,label] of tricks.entries()) {
+    const model=attempt(k);
     actor.setup(model);
     const initialBend=new Quaternion(), startTip=new Vector3();
     let flex=0;
@@ -141,16 +139,14 @@ export async function checkSkater(attempt) {
     const rates=[];
     const startPull=Math.floor(model.catchTime)-20;
     const endPull=model.drag ? model.catchTime+model.returns[0].width : 0;
-    if (model.drag && detailed) {
+    if (model.drag) {
       for (let t=startPull;t<=endPull;t++) times.add(t);
       for (const name of ['下半身','左足D','右足D','L_sleeveD_01_jnt_30','R_sleeveD_01_jnt_30']) {
         rates.push({bone:rig.bones.get(name),previous:new Quaternion(),limit:name.includes('sleeve') ? 45 : 24});
       }
     }
-    // Sample each 8 ms knot and midpoint throughout the tuck. Keep
-    // the complete fabric and recovery sweeps for the reference cases.
-    for (let t=0;t<model.finish;t+=detailed ? 4 : 24) times.add(t);
-    if (!detailed) for (let t=4*Math.floor((model.snap-40)/4);t<=model.land+24;t+=4) times.add(t);
+    // Sample each 8 ms knot and midpoint, including recovery.
+    for (let t=0;t<model.finish;t+=4) times.add(t);
     const armLinks=['左','右'].map(side=>({
       shoulder:rig.bones.get(side+'腕'), elbow:rig.bones.get(side+'ひじ'),
       wrist:rig.bones.get(side+'手首'), tip:rig.bones.get(side+'中指先'),
@@ -183,9 +179,9 @@ export async function checkSkater(attempt) {
       const airborne=t>=model.release && t<=model.land;
       const layers=t%24===0 || airborne && t%8===0 || t===rolling || t===model.catchTime ||
         t===model.obstacle.time || t===model.finish || t===model.land;
-      if (layers || detailed || airborne) rig.mesh.updateMatrixWorld(true);
+      rig.mesh.updateMatrixWorld(true);
       if (layers || airborne) checkGeometry(sample);
-      if (detailed || layers) for (const [id,v] of cloth) {
+      for (const [id,v] of cloth) {
         rig.mesh.applyBoneTransform(id,v.fromBufferAttribute(vertex,id));
         v.add(offset.fromBufferAttribute(drape,id));
       }
@@ -218,10 +214,6 @@ export async function checkSkater(attempt) {
         }
       }
       assert.ok(armGap>=0,`${sample}: arm or hand penetrates a leg by ${-armGap} m`);
-      if (!detailed) {
-        lastTime=t;
-        continue;
-      }
       if (rates.length && t>=startPull && t<=endPull) {
         for (const {bone,previous,limit} of rates) {
           bone.getWorldQuaternion(rotation);
@@ -363,7 +355,6 @@ export async function checkSkater(attempt) {
       worstCOM=Math.max(worstCOM,mass.distanceTo(body.center));
       lastTime=t;
     }
-    if (!detailed) continue;
     for (const arm of armLinks) assert.ok(arm.min>.1 && arm.max-arm.min>.3 && arm.max<1.5,
       `${tricks[k]}: elbows must soften during balance and extend on recovery`);
     assert.ok(flex>.12,`${tricks[k]}: tail must flex independently of the torso`);
@@ -381,7 +372,7 @@ export async function checkSkater(attempt) {
     assert.ok(locks[0].motion>locks[4].motion && locks[1].motion>locks[4].motion,
       `${tricks[k]}: long hair should swing more freely than the fringe`);
   }
-  console.log(`Native hip matrix: ${tricks.length*modes.length*stances.length} cases, peak coupled load ${highestLoad.toFixed(2)}, pelvis ${fastestPelvis.toFixed(1)} rad/s, hip ${fastestHip.toFixed(1)} rad/s.`);
+  console.log(`Native hip matrix: ${tricks.length} cases, peak coupled load ${highestLoad.toFixed(2)}, pelvis ${fastestPelvis.toFixed(1)} rad/s, hip ${fastestHip.toFixed(1)} rad/s.`);
   assert.ok(handGap>=0,`hand penetrates fabric by ${-handGap} m`);
   console.log(`Minimum sampled hand/fabric clearance: ${(1000*handGap).toFixed(2)} mm.`);
   console.log(`Minimum sampled arm/leg clearance: ${(1000*armGap).toFixed(2)} mm.`);

@@ -11,8 +11,6 @@ import { stockStiffness, steering } from './trucks.js';
 import { riderMass } from './anthropometry.js';
 
 export const tricks = ['Hippie jump', 'Ollie', 'Kickflip', 'Heelflip', 'FS pop shove-it', 'BS pop shove-it'];
-export const stances = ['Regular', 'Goofy'];
-export const modes = ['Normal', 'Switch', 'Fakie', 'Nollie'];
 const weight = riderMass*9.81;
 
 // Ball markers and centers of pressure are distinct. On a heelflip the
@@ -31,21 +29,16 @@ const tailPressure=[0,.020,.016,.005,.024,.024];
 
 // Ball-of-foot locations in deck coordinates. Angles are measured
 // from across the deck toward the end closest to the shoe. Not universal fits.
-export function preset(trick, mode, stance = 0, shoe = .27) {
-  const end = mode === 1 || mode === 3 ? 1 : -1;
-  const hand = stance === 1 ? -1 : 1;
+export function preset(trick, shoe = .27) {
   const guideAngle=[9,16,35,10,12,12][trick];
   const guideX=trick===0 ? mount : innerBolt-.030-shoe*leadingEdge(guideAngle);
-  const feet = [hand,-hand].map((sign,i) => {
-    const pop = trick !== 0 && sign === end;
-    const popX=(sign > 0 ? .365 : .34)+(trick===1 ? .015 : 0);
-    const x = pop ? popX : guideX;
-    const z = pop ? rearOffset[trick] : ballOffset[trick];
-    const angle = pop ? 5 : guideAngle;
-    return {side:i ? 'right' : 'left', pop, x:sign*x,z:hand*z,angle};
-  });
+  const feet = [
+    {side:'left',pop:false,x:guideX,z:ballOffset[trick],angle:guideAngle},
+    trick ? {side:'right',pop:true,x:trick===1 ? -.355 : -.34,z:rearOffset[trick],angle:5}
+          : {side:'right',pop:false,x:-guideX,z:ballOffset[trick],angle:guideAngle}
+  ];
   const landing = feet.map(({side}) => ({side,x:.205,z:trick>=4 ? 0 : .025,angle:9}));
-  return {...capacities,feet,landing,hand,shoe,share:.5,popScale:1,travelScale:1,spinScale:1,guideScale:1,
+  return {...capacities,feet,landing,hand:1,shoe,share:.5,popScale:1,travelScale:1,spinScale:1,guideScale:1,
     catchScale:1,air:true,wind:0,crosswind:0,stiffness:stockStiffness,carve:0};
 }
 
@@ -67,10 +60,9 @@ function gripPoint(settings,i,hand,f,shove) {
   return foot;
 }
 
-function experiment(trick,mode,settings) {
-  const {feet,hand,share,popScale,spinScale,guideScale,air,wind,crosswind,catchScale}=settings;
-  const commands=inputs(trick,mode,hand);
-  const direction = mode===1 || mode===2 ? -1 : 1;
+function experiment(trick,settings) {
+  const {feet,share,popScale,spinScale,guideScale,air,wind,crosswind,catchScale}=settings;
+  const commands=inputs(trick);
   const pop = feet.findIndex(f => f.pop);
   const end = pop<0 ? 0 : Math.sign(feet[pop].x);
   const pulses = [];
@@ -89,8 +81,7 @@ function experiment(trick,mode,settings) {
   }
   const jumpImpulse=riderMass*obstacleSpeed[trick];
   const force=pop<0 ? 0 : commands.snapForce*popScale;
-  // With no pop the foot leading in the direction of travel goes first.
-  const lead=pop<0 ? Number(direction!==hand) : 1-pop;
+  const lead=0;
   const loads=takeoff(weight,jumpImpulse,share,lead,force,trick);
   for (const [foot,curve] of loads.entries()) {
     const {z,pop}=feet[foot];
@@ -99,7 +90,7 @@ function experiment(trick,mode,settings) {
     // Equal drive impulses balance across the deck over the shared push.
     const offset=trick===3 ? (pop ? .04-commands.balance : commands.balance-.07) :
       pop ? -rearOffset[trick] : -ballOffset[trick];
-    const center=Math.max(-.09,Math.min(.09,z+hand*offset));
+    const center=Math.max(-.09,Math.min(.09,z+offset));
     pulses.push({foot,start:0,width:curve.length/2,point:[x,.024+profile(x,center),center],force:[0,-1,0],curve});
   }
   // Transfer momentum while the shoe is still loaded, never during free
@@ -107,7 +98,7 @@ function experiment(trick,mode,settings) {
   // jump shares the push between the two unloading shoes.
   const travel=commands.travel*settings.travelScale*(pop<0 ? 1 : popScale);
   const duration=pop<0 ? 16 : 40;
-  const peak=direction*travel*Math.PI*500/duration;
+  const peak=travel*Math.PI*500/duration;
   for (let i=0;i<2;i++) {
     if (pop>=0 && i!==pop) continue;
     const fraction=pop>=0 ? 1 : i===0 ? share : 1-share;
@@ -134,7 +125,7 @@ function experiment(trick,mode,settings) {
     const limit = Math.min(.098,halfWidth(x+drag/2));
     // Removing a scoop also removes the guide's offset turning lever.
     const reach = trick>=2 ? spinScale : 1;
-    const z = Math.min(limit,Math.max(-limit,guide.z+hand*(commands.edge*reach-ballOffset[trick])));
+    const z = Math.min(limit,Math.max(-limit,guide.z+commands.edge*reach-ballOffset[trick]));
     const down=commands.guide*guideScale;
     airbornePush(pulses,1-pop,0,width,x,z,down+transfer*guideScale,commands.forward*down,commands.side*spinScale*guideScale,drag);
     // When the guide truck leads, let it rise first. Press through the
@@ -151,7 +142,7 @@ function experiment(trick,mode,settings) {
     }
     if (commands.scoop && catchScale>0) {
       for (const i of [1-pop,pop]) {
-        const {x,z}=stancePoint(settings.landing[i],i,-hand);
+        const {x,z}=stancePoint(settings.landing[i],i,-1);
         const front=i!==pop;
         const across=front ? commands.frontPressure : commands.backPressure;
         airbornePush(returns,i,null,37,x,z+across,(front ? commands.front : commands.back)*catchScale,
@@ -162,17 +153,10 @@ function experiment(trick,mode,settings) {
       // Pull back along the rising kick. Its downward and backward loads
       // reverse pitch; delayed guide pressure brakes the return to level.
       const rear=settings.landing[pop], front=settings.landing[1-pop];
-      const popFirst=direction===end;
-      const rearReach=popFirst ? .092 : .065;
-      const frontReach=popFirst ? .080 : .055;
-      airbornePush(returns,pop,commands.delay,48,end*(rear.x+rearReach),commands.rearZ+hand*(rear.z-.025),
+      airbornePush(returns,pop,commands.delay,48,end*(rear.x+.065),commands.rearZ+(rear.z-.025),
         commands.rear*catchScale,-commands.pull*catchScale,commands.rearSide*catchScale,end*.08);
-      const check=commands.delay+(popFirst ? 120 : 123);
-      airbornePush(returns,1-pop,check,36,-end*(front.x+frontReach),commands.frontZ+hand*(front.z-.025),
+      airbornePush(returns,1-pop,commands.delay+123,36,-end*(front.x+.055),commands.frontZ+(front.z-.025),
         commands.front*catchScale,commands.checkAlong*catchScale,commands.frontSide*catchScale,end*.054);
-      // Fakie and nollie clear the popped truck first. Let the pull
-      // carry through level, then arrest the rebound with that foot.
-      if (commands.settle) airbornePush(returns,pop,check+118,42,end*.232,0,commands.settle*catchScale,0,0);
     } else if ((trick===2 || trick===3) && catchScale>0) {
       airbornePush(returns,pop,null,24,end*settings.landing[pop].x,commands.rearZ,
         commands.rear*catchScale,0,commands.rearSide*catchScale);
@@ -180,12 +164,12 @@ function experiment(trick,mode,settings) {
         commands.front*catchScale,0,commands.frontSide*catchScale);
     }
   }
-  return {trick,pulses,returns,direction,end,lead,jumpImpulse,travel,snap,overlap,popWidth:pop<0 ? overlap : popWidth,duration:snap+1110,
+  return {trick,pulses,returns,direction:1,end,lead,jumpImpulse,travel,snap,overlap,popWidth:pop<0 ? overlap : popWidth,duration:snap+1110,
     // In a loaded squat the hips sit low but the trunk still carries
     // most of the mass. Measure the start from the deck center.
     riderMass,riderOffset:[(feet[0].x+feet[1].x)/2,.018+crouch[trick],(pulses[0].point[2]+pulses[1].point[2])/2],
-    gripUntil:snap,velocity:[direction*3.6,0,0],stiffness:settings.stiffness,carve:hand*settings.carve,
-    wind:[direction*wind,0,hand*crosswind],density:air ? 1.225 : 0};
+    gripUntil:snap,velocity:[3.6,0,0],stiffness:settings.stiffness,carve:settings.carve,
+    wind:[wind,0,crosswind],density:air ? 1.225 : 0};
 }
 
 function analyze(run,config) {
@@ -554,8 +538,8 @@ function enforceLimits(plan) {
 
 export async function loadModel(bytes) {
   const solve = await dynamics(bytes);
-  return (trick,mode,settings=preset(trick,mode)) => {
-    const config=experiment(trick,mode,settings);
+  return (trick,settings=preset(trick)) => {
+    const config=experiment(trick,settings);
     const run=solve(config);
     let result=analyze(run,config);
     const catchTime=intercept(run,result,config,settings);
@@ -563,7 +547,7 @@ export async function loadModel(bytes) {
     const centerZ=run.at(config.snap).z;
     const drag=trick===1 && catchTime!==null ? ollieReturn(config,settings,result,catchTime) : null;
     const landing=rideAway(run,result,settings,drag,config.returns,catchTime);
-    const model={...result,...config,stance:settings.hand<0 ? 1 : 0,mode,settings,landing,catchTime,centerZ,finish:landing?.finish ?? result.land,
+    const model={...result,...config,settings,landing,catchTime,centerZ,finish:landing?.finish ?? result.land,
       drag,gripDirection:run.gripDirection};
     Object.assign(model,takeoffPeaks(model));
     model.poseAt=bodyMotion(model);

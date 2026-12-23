@@ -325,12 +325,9 @@ try {
     await click('3D');
     assert.equal((await pixels()).grip,posed.grip,'reverse seek restores the skater and trailing fabric');
     await click('Side');
-    await click('Goofy');
     await click('Ollie');
     await phase('Bone');
-    await stage.screenshot({path:'.playwright/skater-goofy.png'});
-    await click('Regular');
-    await click('Side');
+    await stage.screenshot({path:'.playwright/skater-bone.png'});
     await page.fill('#time','700');
     await stage.screenshot({path:'.playwright/ollie-ankle.png'});
     await phase('Back drag');
@@ -533,10 +530,8 @@ try {
   const reference = await response();
   await page.getByRole('slider',{name:'Right · tail'}).press('Home');
   assert.notEqual(await response(),reference,'pop contact must change the computed response');
-  await click('Goofy');
-  assert.ok(await page.getByRole('slider',{name:'Left · tail'}).isVisible());
-  await click('Regular');
   await click('Inputs & air');
+  await click('Reset inputs');
   await page.uncheck('#air');
   assert.match(await response(),/0\.00 N/);
   await page.check('#air');
@@ -593,16 +588,9 @@ try {
   assert.ok(clearWidth>0 && clearWidth<await plottedWidth(280,20),'compress the unloaded part of the jump');
   assert.equal(await page.locator('#handoff').isVisible(),false);
   await click('BS pop shove-it');
-  for (const [stance,tail,nose] of [['Goofy','L','R'],['Regular','R','L']]) {
-    await click(stance);
-    for (const [mode,first,pop] of [['Normal','Nose',tail],['Switch','Tail',nose],['Fakie','Tail',tail],['Nollie','Nose',nose]]) {
-      await click(mode);
-      await phase('Pop');
-      assert.ok((await page.locator('#pushes text:visible').textContent()).startsWith(pop),`${stance} ${mode}: wrong popping foot`);
-      assert.ok((await page.locator('#run-info').textContent()).includes(`${stance} · ${mode} · Smooth. ${first} first`));
-    }
-  }
-  assert.ok(await page.getByRole('button',{name:'Rough · To-do'}).isDisabled());
+  await phase('Pop');
+  assert.match(await page.locator('#pushes text:visible').textContent(),/^R/);
+  assert.match(await page.locator('#run-info').textContent(),/Regular · Normal · Smooth\. Nose first/);
   await click('Top');
   for (const t of [0,80,140,200,260,140]) {
     await page.fill('#time',String(t));

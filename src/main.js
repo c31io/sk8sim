@@ -2,7 +2,7 @@ import '@fontsource-variable/inter';
 import './style.css';
 import { createIcons, UserRound, Info, Footprints, Maximize, Orbit, Play, Pause, RotateCcw,
   ArrowDownToLine, ChevronDown, SlidersHorizontal, Activity, ListOrdered, X, Box } from 'lucide';
-import { loadModel, preset, tricks, stances, modes } from './model.js';
+import { loadModel, preset, tricks } from './model.js';
 import { leadingEdge } from './sole.js';
 import { createView } from './view.js';
 import { momentumPlots } from './rider.js';
@@ -380,7 +380,7 @@ function breakdown(m, seek) {
   });
   $('#marks').innerHTML = phases.filter(([t])=>t>0 && t<m.finish).map(([t]) => `<b style="left:${100*t/m.finish}%"></b>`).join('');
   const last = m.at(m.land);
-  $('#run-info').textContent = `${tricks[m.trick]} · ${stances[m.stance]} · ${modes[m.mode]} · Smooth. ${m.direction === 1 ? 'Nose' : 'Tail'} first, ${Math.abs(last.x).toFixed(2)} m along track, ${Math.hypot(last.vx,last.vz).toFixed(2)} m/s horizontal speed at ${m.land} ms. Estimated skater effort through ${m.land} ms: ${joules(m.joints.energy(m.land,0)+m.joints.energy(m.land,1))}.`;
+  $('#run-info').textContent = `${tricks[m.trick]} · Regular · Normal · Smooth. Nose first, ${Math.abs(last.x).toFixed(2)} m along track, ${Math.hypot(last.vx,last.vz).toFixed(2)} m/s horizontal speed at ${m.land} ms. Estimated skater effort through ${m.land} ms: ${joules(m.joints.energy(m.land,0)+m.joints.energy(m.land,1))}.`;
   let previous=-1;
   return (ms,f) => {
     trucks(f);
@@ -410,11 +410,9 @@ async function init() {
   const skater = $('#display button'), displayStatus = $('#display-status');
   let displayRequest = 0;
   selectDisplay(displays.indexOf('Feet'));
-  let trick = 2, stance = 0, mode = 0;
-  let settings = preset(trick,mode,stance);
+  let trick = 2;
+  let settings = preset(trick);
   buttons('#tricks',tricks,i => { trick = i; changePreset(); },pictogram)(trick);
-  buttons('#stance',stances,i => { stance = i; changePreset(); })(stance);
-  buttons('#mode',modes,i => { mode = i; changePreset(); })(mode);
   const selectPose = buttons('#poses',['Takeoff','Landing'],i=>skip(i ? model.land : 0));
   buttons('#panes',['Energy','Foot setup','Inputs & air'],i=>{
     ['#energy','#placement','#drives'].forEach((id,j)=>$(id).hidden=i!==j);
@@ -476,7 +474,7 @@ async function init() {
   }
   function skip(t,refresh=false) { playing(false); seek(t,refresh); }
   function changePreset(reset=false) {
-    const defaults = preset(trick,mode,stance,reset ? undefined : settings.shoe);
+    const defaults = preset(trick,reset ? undefined : settings.shoe);
     if (!reset) for (const key of channels) defaults[key]=settings[key];
     settings = reset ? defaults : {...defaults,stiffness:settings.stiffness,carve:settings.carve,
       air:settings.air,wind:settings.wind,crosswind:settings.crosswind};
@@ -565,11 +563,11 @@ async function init() {
     for (let k=5;k<=400;k+=5) {
       if (model!==original) return;
       candidate.stiffness=k;
-      const run=test(trick,mode,candidate);
+      const run=test(trick,candidate);
       const roll=trick===2 ? -2 : trick===3 ? 2 : 0;
-      const yaw=trick<4 ? 0 : (trick===4 ? 1 : -1)*(mode===1 ? -1 : 1);
+      const yaw=trick<4 ? 0 : trick===4 ? 1 : -1;
       if (run.landing && run.balanceLost===undefined && run.trucks.bite===null && run.trucks.clearance>=.001 &&
-          Math.abs(run.roll-roll*settings.hand*Math.PI)<Math.PI/6 && Math.abs(run.yaw-yaw*settings.hand*Math.PI)<Math.PI/6) {
+          Math.abs(run.roll-roll*Math.PI)<Math.PI/6 && Math.abs(run.yaw-yaw*Math.PI)<Math.PI/6) {
         const slider=$('#bushings input');
         slider.value=k;
         slider.oninput();
@@ -597,7 +595,7 @@ async function init() {
   function setup(group) {
     fit.disabled=false;
     fitStatus.textContent='';
-    const bounded=simulate(trick,mode,settings);
+    const bounded=simulate(trick,settings);
     model=preview.checked && bounded.requested ? bounded.requested : bounded;
     const limit=model.joints.first;
     $('#joint-status').classList.toggle('exceeded',!!limit);
