@@ -3,6 +3,4 @@ dist/
 public/physics.wasm
 .playwright/
 .skater/
-/intro.mp4
-/intro-mobile.mp4
-/intro-mobile-signal.mp4
+/videos/

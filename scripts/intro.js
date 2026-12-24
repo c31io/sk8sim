@@ -1,7 +1,7 @@
 // npm run intro -- [output.mp4] [--landscape | --draft]
-// Default: compact portrait. Both landscape exports use the original edit.
+// Default: compact portrait in videos/. Supply a path to export elsewhere.
 import { execFileSync, spawn } from 'node:child_process';
-import { existsSync, mkdtempSync, renameSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, renameSync, rmSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { chromium } from 'playwright';
@@ -12,13 +12,15 @@ const draft=args.includes('--draft'), portrait=!draft && !args.includes('--lands
 const paths=args.filter(arg=>arg!=='--draft' && arg!=='--landscape');
 if (paths.length>1 || (paths.length && !/\.mp4$/i.test(paths[0])))
   throw new Error('Usage: npm run intro -- [output.mp4] [--landscape | --draft]');
-const output=resolve(paths[0] ?? (portrait ? 'intro-mobile.mp4' : 'intro.mp4'));
+const filename=paths[0] ?? (portrait ? 'intro-mobile.mp4' : 'intro.mp4');
+const output=resolve(dirname(filename)==='.' ? 'videos' : '.',filename);
 if (existsSync(output)) throw new Error(`Choose a new output path: ${output} already exists`);
 if (!existsSync('.skater/祀.pmx')) throw new Error('Install the local Skater model first. See SKATER.md.');
 const [width,height,fps]=portrait ? [720,1280,30] : draft ? [1280,720,30] : [1920,1080,60];
 // Budget about 4 MB for the mobile cut. Let the moving shots
 // borrow bits from the title cards without spiking the streaming rate.
 const quality=portrait ? ['-preset','slow','-b:v','960k','-maxrate','1350k','-bufsize','1920k'] : ['-crf','16'];
+mkdirSync(dirname(output),{recursive:true});
 const temp=mkdtempSync(join(dirname(output),'.sk8sim-'));
 const movie=join(temp,'intro.mp4');
 let browser,server;
