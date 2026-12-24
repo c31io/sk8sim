@@ -66,11 +66,24 @@ export function animateSkater({mesh,bind,bones,locks}) {
       shoulder:bones.get(side+'肩'),cancel:bones.get(side+'肩C')};
   });
   const dress=dressMotion(mesh,bones,hipCenter);
-  let current,fabric;
-  function setup(model) {
-    if (current===model) return;
-    current=model;
-    fabric=clothMotion(bones,locks,model,poseBody);
+  const fabrics=new WeakMap();
+  let fabric;
+  function setup(model,through=model.finish) {
+    fabric=fabrics.get(model);
+    if (!fabric) {
+      fabric=clothMotion(bones,locks,model,poseBody);
+      fabrics.set(model,fabric);
+    }
+    fabric.prepare(through);
+  }
+  // Blend local bone rotations, not world-space joint positions. Keep
+  // every bind length intact and fit the dress to the intermediate legs.
+  const start=center.position.clone();
+  let rotations;
+  function capture() {
+    start.copy(center.position);
+    rotations??=Array.from(bones.values(),bone=>[bone.quaternion,new Quaternion()]);
+    for (const [live,saved] of rotations) saved.copy(live);
   }
 
   // The center is the only translated bone. All other transforms use
@@ -110,11 +123,15 @@ export function animateSkater({mesh,bind,bones,locks}) {
       drives[2].quaternion.copy(foot.quaternion);
     }
   }
-  function pose(body,soles,time) {
+  function pose(body,soles,time,blend=1) {
     poseBody(body);
-    fabric(time);
+    fabric.apply(time);
+    if (blend<1) {
+      center.position.lerp(start,1-blend);
+      for (const [live,saved] of rotations) live.slerp(saved,1-blend);
+    }
     dress();
     return head.getWorldPosition(delta).y+.25;
   }
-  return {mesh,setup,pose};
+  return {mesh,setup,pose,capture,prepare:time=>fabric.prepare(time)};
 }

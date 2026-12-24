@@ -13,6 +13,8 @@ try {
   const page = await browser.newPage({ viewport: { width:1440, height:960 } });
   page.setDefaultTimeout(15000);
   const errors = [];
+  let modelRequests=0;
+  page.on('request',request=>{ if (request.url().endsWith('.pmx')) modelRequests++; });
   page.on('pageerror', error => errors.push(error.message));
   page.on('console', msg => { if (msg.type() === 'error') errors.push(msg.text()); });
   await page.goto(server.resolvedUrls.local[0]);
@@ -20,7 +22,15 @@ try {
   assert.equal(await page.locator('canvas').getAttribute('data-backend'), 'webgpu', errors.join('\n'));
   await page.evaluate(() => document.fonts.ready);
   const stage = page.locator('.stage');
-  const click = name => page.getByRole('button', {name, exact:true}).click();
+  const settled=()=>page.locator('#tricks[aria-busy]').waitFor({state:'detached'});
+  const click=async name=>{
+    await page.getByRole('button',{name,exact:true}).click();
+    await settled();
+  };
+  const adjust=async (slider,key)=>{
+    await slider.press(key);
+    await settled();
+  };
   const display = page.locator('#display [aria-pressed=true]');
   assert.equal(await display.innerText(),'Feet');
   await page.screenshot({ path:'.playwright/desktop.png',fullPage:true });
@@ -53,7 +63,7 @@ try {
   assert.equal(await capacity.innerText(),'Within joint limits');
   assert.equal(await page.locator('#sequence').getByText('Roll away').count(),1);
   await page.getByRole('button',{name:'Inputs & air',exact:true}).click();
-  await page.getByRole('slider',{name:'Knee speed',exact:true}).press('Home');
+  await adjust(page.getByRole('slider',{name:'Knee speed',exact:true}),'Home');
   assert.match(await capacity.innerText(),/^Stopped · (left|right) (ankle|knee) (speed|torque)/);
   const lastValid=Number(await page.locator('#time').getAttribute('max'));
   assert.ok(lastValid>0 && await page.locator('#sequence').getByText('Roll away').count()===0);
@@ -75,16 +85,16 @@ try {
   await click('Legs');
   assert.equal(await page.locator('#ankle-peaks tbody tr').count(),1,'no landing peaks beyond a stopped attempt');
   await click('Feet');
-  await page.getByRole('button',{name:'Reset inputs',exact:true}).click();
+  await click('Reset inputs');
   await click('Energy');
-  await page.getByRole('button',{name:'Hippie jump',exact:true}).click();
+  await click('Hippie jump');
   assert.equal(await capacity.innerText(),'Within joint limits');
   await page.getByRole('button',{name:'Inputs & air',exact:true}).click();
-  await page.getByRole('slider',{name:'Knee speed',exact:true}).press('Home');
+  await adjust(page.getByRole('slider',{name:'Knee speed',exact:true}),'Home');
   assert.match(await capacity.innerText(),/knee speed/);
-  await page.getByRole('button',{name:'Reset inputs',exact:true}).click();
+  await click('Reset inputs');
   await click('Energy');
-  await page.getByRole('button',{name:'Kickflip',exact:true}).click();
+  await click('Kickflip');
   assert.ok(!await page.isChecked('#preview'));
   // Read the browser-composited image, not a canvas flag or a renderer draw count.
   async function pixels() {
@@ -325,6 +335,8 @@ try {
     await click('3D');
     assert.equal((await pixels()).grip,posed.grip,'reverse seek restores the skater and trailing fabric');
     await click('Side');
+    const canvas=page.locator('canvas'), originalCanvas=await canvas.elementHandle();
+    const kickPose=await pixels();
     await click('Ollie');
     await phase('Bone');
     await stage.screenshot({path:'.playwright/skater-bone.png'});
@@ -332,7 +344,23 @@ try {
     await stage.screenshot({path:'.playwright/ollie-ankle.png'});
     await phase('Back drag');
     await stage.screenshot({path:'.playwright/skater-back-drag.png'});
+    const backDrag=await page.inputValue('#time');
     await click('Kickflip');
+    assert.equal(await page.inputValue('#time'),String(flightTime));
+    const transitioning=page.locator('canvas[data-transition]');
+    await transitioning.waitFor({state:'attached'});
+    await transitioning.waitFor({state:'detached'});
+    assert.deepEqual(await pixels(),kickPose,'return to the same kickflip pose, camera and cloth');
+    await click('Ollie');
+    assert.equal(await page.inputValue('#time'),backDrag);
+    await page.fill('#time','220');
+    await transitioning.waitFor({state:'detached'});
+    assert.equal(await page.inputValue('#time'),'220','scrubbing interrupts the blend');
+    await click('Kickflip');
+    await transitioning.waitFor({state:'detached'});
+    assert.equal(await display.innerText(),'Skater');
+    assert.equal(await originalCanvas.evaluate(node=>node===document.querySelector('canvas')),true);
+    assert.equal(modelRequests,1,'trick changes must reuse the PMX');
   } else {
     assert.match(status,/npm run skater/);
     assert.equal(await display.innerText(),'Feet');
@@ -378,7 +406,7 @@ try {
   await page.fill('#time',String(rearTime+lag+1));
   assert.equal(await page.locator('#pushes text:visible').count(),2);
   await click('Inputs & air');
-  await page.getByRole('slider',{name:'Catch scale'}).press('Home');
+  await adjust(page.getByRole('slider',{name:'Catch scale'}),'Home');
   assert.equal(await page.locator('#sequence').getByText('Catch',{exact:true}).count(),0);
   await click('Energy');
   assert.equal(await energy.getByRole('rowheader',{name:'Catch'}).count(),0,'no catch work for a missed catch');
@@ -455,10 +483,10 @@ try {
   assert.equal(await page.locator('#feet').getAttribute('aria-pressed'),'true');
   assert.match(await page.locator('#placement p').innerText(),/intended stance/);
   const aim=page.getByRole('slider',{name:'Right · tail'});
-  await aim.press('ArrowLeft');
+  await adjust(aim,'ArrowLeft');
   const actual=Number((await page.locator('#description').innerText()).match(/R: ([0-9]+) mm toward tail/)[1]);
   assert.ok(Math.abs(actual-Number(await aim.inputValue()))<10,'rear foot follows the edited landing reach');
-  await aim.press('ArrowRight');
+  await adjust(aim,'ArrowRight');
   await click('Energy');
   await click('Side');
   await phase('Bone');
@@ -495,7 +523,7 @@ try {
   await click('Landing');
   const catchSlider=page.getByRole('slider',{name:'Left · tail'});
   await catchSlider.press('ArrowLeft');
-  await catchSlider.press('ArrowLeft');
+  await adjust(catchSlider,'ArrowLeft');
   await phase('Catch');
   const editedGrip=await caughtAt();
   assert.equal(editedGrip,originalGrip-10);
@@ -516,7 +544,7 @@ try {
   assert.ok(touchdown>300 && touchdown<Number(await page.locator('#time').getAttribute('max')));
   const landingSlider=page.getByRole('slider',{name:'Right · tail'});
   assert.equal(await landingSlider.inputValue(),'205');
-  await landingSlider.press('ArrowRight');
+  await adjust(landingSlider,'ArrowRight');
   const editedTouch=Number(await page.inputValue('#time'));
   assert.notEqual(editedTouch,touchdown,'the new rear grip should change flight');
   const reported=Number((await page.locator('#description').innerText()).match(/R: ([0-9]+) mm toward tail/)[1]);
@@ -528,17 +556,18 @@ try {
   assert.equal(await landingSlider.inputValue(),'340');
   const response = () => page.locator('#response').innerText();
   const reference = await response();
-  await page.getByRole('slider',{name:'Right · tail'}).press('Home');
+  await adjust(page.getByRole('slider',{name:'Right · tail'}),'Home');
   assert.notEqual(await response(),reference,'pop contact must change the computed response');
   await click('Inputs & air');
   await click('Reset inputs');
   await page.uncheck('#air');
+  await settled();
   assert.match(await response(),/0\.00 N/);
   await page.check('#air');
-  await page.getByRole('slider',{name:'Crosswind'}).press('End');
+  await adjust(page.getByRole('slider',{name:'Crosswind'}),'End');
   assert.notEqual(await response(),reference,'relative wind must affect the board');
   await click('Reset inputs');
-  await page.getByRole('slider',{name:'Pop scale'}).press('Home');
+  await adjust(page.getByRole('slider',{name:'Pop scale'}),'Home');
   assert.match(await response(),/No launch/);
   assert.equal(await page.locator('#sequence').getByText('Roll away').count(),0);
   await click('Reset inputs');
@@ -547,12 +576,13 @@ try {
   await click('Inputs & air');
   const spring=page.getByRole('slider',{name:'Bushing stiffness'});
   const stock=await spring.inputValue();
-  await spring.press('Home');
+  await adjust(spring,'Home');
   assert.ok(await page.locator('#bite').isVisible(),'very soft setup should bite');
   assert.equal(await page.inputValue('#time'),await page.locator('#time').getAttribute('max'));
   assert.equal(await page.locator('#sequence').getByText('Roll away').count(),0);
   await click('Find softest landing setup');
   await page.waitForSelector('#fit-status:text(\"Softest tested\")');
+  await settled();
   assert.ok(Number(await spring.inputValue())<Number(stock),'a level landing should allow softer trucks than the single-wheel proof load');
   assert.ok(await page.locator('#bite').isHidden());
   const tightest=await page.inputValue('#time');
@@ -562,7 +592,7 @@ try {
   assert.ok(parseFloat(await page.locator('#wheel-gap').innerText())>=1);
   await page.click('#stock');
   await click('Ollie');
-  await page.getByRole('slider',{name:'Approach lean'}).press('End');
+  await adjust(page.getByRole('slider',{name:'Approach lean'}),'End');
   await page.fill('#time','100');
   const truckValue=id=>page.locator(id).innerText().then(parseFloat);
   assert.ok(await truckValue('#nose-steer')*await truckValue('#tail-steer')<0,'trucks steer oppositely');
@@ -643,7 +673,7 @@ try {
   await player.screenshot({path:'.playwright/rider-landing.png'});
   await click('Hippie jump');
   await click('Inputs & air');
-  await page.getByRole('slider',{name:'Crosswind'}).press('End');
+  await adjust(page.getByRole('slider',{name:'Crosswind'}),'End');
   await phase('Balance lost');
   assert.equal(await page.locator('#support').innerText(),'Outside wheel support');
   assert.equal(await page.locator('#sequence').getByText('Roll away',{exact:true}).count(),0);

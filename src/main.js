@@ -2,7 +2,8 @@ import '@fontsource-variable/inter';
 import './style.css';
 import { createIcons, UserRound, Info, Footprints, Maximize, Orbit, Play, Pause, RotateCcw,
   ArrowDownToLine, ChevronDown, SlidersHorizontal, Activity, ListOrdered, X, Box } from 'lucide';
-import { loadModel, preset, tricks } from './model.js';
+import { preset, tricks } from './model.js';
+import { simulations } from './simulations.js';
 import { leadingEdge } from './sole.js';
 import { createView } from './view.js';
 import { momentumPlots } from './rider.js';
@@ -426,7 +427,9 @@ async function init() {
   selectDisplay(displays.indexOf('Feet'));
   let trick = 2;
   let settings = preset(trick);
-  buttons('#tricks',tricks,i => { trick = i; changePreset(); },pictogram)(trick);
+  const times=new Float64Array(tricks.length), setups=[];
+  const selectTrick=buttons('#tricks',tricks,changeTrick,pictogram);
+  selectTrick(trick);
   const selectPose = buttons('#poses',['Takeoff','Landing'],i=>skip(i ? model.land : 0));
   buttons('#panes',['Energy','Foot setup','Inputs & air'],i=>{
     ['#energy','#placement','#drives'].forEach((id,j)=>$(id).hidden=i!==j);
@@ -442,9 +445,9 @@ async function init() {
   $('#notes').onclick = () => $('dialog').showModal();
   $('#proof').textContent=`The default (${stockStiffness} N·m/rad) is the softest 5 N·m/rad step leaving at least 1 mm in an estimated single-wheel load test. It puts one truck’s entire share of a 160 ms landing on one wheel (about ${Math.round(proofLoad)} N), assuming equal load between trucks and descent at takeoff speed.`;
   $('#stock').textContent=`Default: ${stockStiffness} N·m/rad`;
-  const physics=fetch('/physics.wasm').then(res=>res.arrayBuffer());
-  const [simulate, view] = await Promise.all([
-    physics.then(loadModel),
+  const simulate=simulations();
+  const [initial,view]=await Promise.all([
+    simulate(trick,settings),
     createView($('canvas'), name => selectCamera(views.indexOf(name))),
   ]);
   const panel=$('#rider-panel');
@@ -453,6 +456,7 @@ async function init() {
   const sample={};
   function seek(value,refresh=false) {
     ms = Math.min(value, model.finish);
+    times[model.trick]=ms;
     const onDeck = canEditLanding && ms>=model.land;
     if (refresh || landed!==onDeck) {
       const switched=landed!==onDeck;
@@ -487,13 +491,13 @@ async function init() {
     createIcons({icons:{Play,Pause},root:$('#play')});
   }
   function skip(t,refresh=false) { playing(false); seek(t,refresh); }
-  function changePreset(reset=false) {
-    const defaults = preset(trick,reset ? undefined : settings.shoe);
-    if (!reset) for (const key of channels) defaults[key]=settings[key];
-    settings = reset ? defaults : {...defaults,stiffness:settings.stiffness,carve:settings.carve,
-      air:settings.air,wind:settings.wind,crosswind:settings.crosswind};
-    controls();
-    setup();
+  function changeTrick(target) {
+    // Preserve local foot and impulse edits. A size change needs a new
+    // stance; the shared rider and environment inputs always travel along.
+    const saved=setups[target];
+    const next=saved?.shoe===settings.shoe ? {...saved} : preset(target,settings.shoe);
+    for (const key of [...channels,'stiffness','carve','air','wind','crosswind']) next[key]=settings[key];
+    setup(null,target,next);
   }
   function controls(positionsOnly=false) {
     $('#positions').replaceChildren();
@@ -561,23 +565,24 @@ async function init() {
     $('#wind').hidden=!settings.air;
   }
   $('#air').onchange=e=>{ settings.air=e.target.checked; $('#wind').hidden=!settings.air; setup(); };
-  $('#revert').onclick=()=>changePreset(true);
+  $('#revert').onclick=()=>{
+    settings=preset(trick);
+    controls();
+    setup();
+  };
   // Test the same inputs, in ascending order: changing the stiffness can
   // change the pop and catch, so successful landings are not monotonic.
   const fit=$('#fit'), fitStatus=$('#fit-status');
-  let fitting;
+  let request=0;
   fit.onclick=async()=>{
-    const original=model;
+    const original=request;
     fit.disabled=true;
     fitStatus.textContent='Testing landings…';
-    // A second WASM instance keeps the playback samples intact during fitting.
-    fitting ??= physics.then(loadModel);
-    const test=await fitting;
     const candidate={...settings};
     for (let k=5;k<=400;k+=5) {
-      if (model!==original) return;
       candidate.stiffness=k;
-      const run=test(trick,candidate);
+      const run=await simulate(trick,candidate,true);
+      if (request!==original) return;
       const roll=trick===2 ? -2 : trick===3 ? 2 : 0;
       const yaw=trick<4 ? 0 : trick===4 ? 1 : -1;
       if (run.landing && run.balanceLost===undefined && run.trucks.bite===null && run.trucks.clearance>=.001 &&
@@ -588,29 +593,57 @@ async function init() {
         fitStatus.textContent=`Softest tested for this run: ${k} N·m/rad.`;
         return;
       }
-      await new Promise(requestAnimationFrame);
     }
-    if (model===original) {
+    if (original===request) {
       fit.disabled=false;
       fitStatus.textContent='No supported landing with 1 mm clearance in this range.';
     }
   };
   const preview=$('#preview'), capacity=$('#capacity');
   preview.onchange=()=>setup();
-  capacity.onclick=()=>{
+  capacity.onclick=async()=>{
     const t=model.joints.first.time;
     if (!preview.checked) {
       preview.checked=true;
-      setup();
+      if (!await setup()) return;
     }
     setDisplay('Legs');
     skip(t);
   };
-  function setup(group) {
-    fit.disabled=false;
+  async function setup(group,target=trick,inputs=settings) {
+    const id=++request;
+    fit.disabled=true;
     fitStatus.textContent='';
-    const bounded=simulate(trick,settings);
+    const nav=$('#tricks');
+    selectTrick(target);
+    nav.setAttribute('aria-busy','true');
+    try {
+      const bounded=await simulate(target,inputs);
+      if (id!==request) return false;
+      const switching=target!==trick;
+      if (switching) {
+        setups[trick]=settings;
+        trick=target;
+        settings=inputs;
+      }
+      if (switching || group!==null) present(bounded,group,switching);
+      return true;
+    } catch (error) {
+      if (id===request) {
+        selectTrick(trick);
+        displayStatus.textContent=`Could not simulate ${tricks[target]}: ${error.message}`;
+      }
+      return false;
+    } finally {
+      if (id===request) {
+        fit.disabled=false;
+        nav.removeAttribute('aria-busy');
+      }
+    }
+  }
+  function present(bounded,group,switching=false) {
     model=preview.checked && bounded.requested ? bounded.requested : bounded;
+    if (switching) controls();
     const limit=model.joints.first;
     $('#joint-status').classList.toggle('exceeded',!!limit);
     capacity.disabled=!limit;
@@ -635,7 +668,7 @@ async function init() {
     if (!panel.hidden) prepareRider();
     phase = breakdown(model,skip);
     const previewLanding=group==='#positions' && landed && canEditLanding;
-    skip(group==='#bushings' ? model.trucks.time : previewLanding ? model.land : 0,true);
+    skip(switching ? times[trick] : group==='#bushings' ? model.trucks.time : previewLanding ? model.land : 0,true);
   }
   $('#play').onclick = () => {
     if (ms === model.finish) seek(0);
@@ -650,7 +683,7 @@ async function init() {
   async function setDisplay(name) {
     const request=++displayRequest;
     let message='';
-    if (name==='Skater') {
+    if (name==='Skater' && !view.hasSkater) {
       skater.setAttribute('aria-busy','true');
       displayStatus.textContent='Loading skater…';
       try {
@@ -682,7 +715,7 @@ async function init() {
   }
   $('#expand').onclick = () => document.fullscreenElement ? document.exitFullscreen() : $('.player').requestFullscreen();
   controls();
-  setup();
+  present(initial);
   $('#engine').textContent = 'WebGPU · WebAssembly';
   $('#loading').hidden = true;
   $('main').inert = false;

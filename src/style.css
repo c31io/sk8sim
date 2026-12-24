@@ -24,6 +24,12 @@ header { background:white; border-bottom:1px solid var(--line); }
 #tricks { display:grid; grid-template-columns:repeat(6,1fr); gap:10px; margin:26px 0 20px; }
 #tricks button { min-height:64px; color:#51576a; background:white; border:1px solid var(--line); gap:12px; border-radius:13px; font-weight:600; font-size:clamp(13px,1.1vw,16px); letter-spacing:-.25px; white-space:nowrap; }
 #tricks button:hover { border-color:#a99cf5; }
+#tricks[aria-busy] [aria-pressed=true] { cursor:progress; }
+@media (prefers-reduced-motion:no-preference) {
+  #tricks[aria-busy] [aria-pressed=true] .pic { animation:solving .6s ease-in-out infinite alternate; }
+  @keyframes solving { to { opacity:.35; } }
+}
+canvas[data-transition] ~ :is(#rider-overlay,#pushes) { visibility:hidden; }
 #tricks .pic { width:38px; flex:none; }
 #tricks [aria-pressed=true] { color:var(--accent); background:#f1efff; border-color:#8168fe; box-shadow:inset 0 0 0 .5px #8168fe; }
 .workspace { display:grid; grid-template-columns:minmax(0,1fr) clamp(352px,30%,408px); gap:20px; }

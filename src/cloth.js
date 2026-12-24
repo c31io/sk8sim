@@ -255,7 +255,7 @@ export function clothMotion(bones,locks,model,poseBody) {
       a=p;
     }
   }
-  for (let sample=-100;sample<=last;sample++) {
+  function bake(sample) {
     if (sample===-100 || sample>0) {
       const t=Math.min(model.finish,Math.max(0,sample*step));
       const body=model.poseAt(feet,model.at(t,frame),t);
@@ -293,7 +293,14 @@ export function clothMotion(bones,locks,model,poseBody) {
     follow(tail,sample);
     for (const lock of hair) follow(lock,sample);
   }
-  return time=>{
+  // Advance only as far as needed for interpolation. Reverse seeks and
+  // visits to a previously viewed trick read the stored rotations directly.
+  let baked=-101;
+  function prepare(time) {
+    const end=Math.min(last,Math.ceil(time/step));
+    while (baked<end) bake(++baked);
+  }
+  function apply(time) {
     const s=Math.min(time/step,last), i=Math.floor(s), j=Math.min(i+1,last);
     for (const {root,links} of chains) {
       root.parent.getWorldQuaternion(parent);
@@ -308,5 +315,6 @@ export function clothMotion(bones,locks,model,poseBody) {
         parent.copy(orientation);
       }
     }
-  };
+  }
+  return {prepare,apply};
 }

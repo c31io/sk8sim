@@ -12,19 +12,9 @@ const fields = ['x','y','z','qx','qy','qz','qw','vx','vy','vz','lx','ly','lz',
 
 const loads = fields.indexOf('left');
 const shear = fields.indexOf('leftForceX');
-// Views expire on the next run. Units: m, s, kg, N; timeline in milliseconds.
-export async function dynamics(bytes) {
-  const { instance } = await WebAssembly.instantiate(bytes,{math:Math});
-  const wasm = instance.exports;
-  const view = (address,length) => new Float64Array(wasm.memory.buffer,address,length);
-  const raw = view(wasm.samples(),3201*fields.length);
-  const curves=[0,1].map(i=>view(wasm.curve(i),3200));
-  const initial = view(wasm.state(),31);
-  const stride=15;
-  const commands = view(wasm.inputs(),wasm.capacity()*stride);
-  const optimizer=shooting(wasm,view);
-  panels(view(wasm.airfoil(),64*7));
-  contactHull(view(wasm.probes(),18*4));
+
+// Live WASM views and transferred recordings have the same frame layout.
+export function boardSamples(raw) {
   function at(ms, out = {}) {
     const offset = Math.round(ms)*fields.length;
     for (let i=0;i<fields.length;i++) out[fields[i]]=raw[offset+i];
@@ -61,6 +51,22 @@ export async function dynamics(bytes) {
       out.rightForceZ=out.right*rz/ry;
     }
   }
+  return {at,gripDirection};
+}
+// Views expire on the next run. Units: m, s, kg, N; timeline in milliseconds.
+export async function dynamics(bytes) {
+  const { instance } = await WebAssembly.instantiate(bytes,{math:Math});
+  const wasm = instance.exports;
+  const view = (address,length) => new Float64Array(wasm.memory.buffer,address,length);
+  const raw = view(wasm.samples(),3201*fields.length);
+  const curves=[0,1].map(i=>view(wasm.curve(i),3200));
+  const initial = view(wasm.state(),31);
+  const stride=15;
+  const commands = view(wasm.inputs(),wasm.capacity()*stride);
+  const optimizer=shooting(wasm,view);
+  panels(view(wasm.airfoil(),64*7));
+  contactHull(view(wasm.probes(),18*4));
+  const {at,gripDirection}=boardSamples(raw);
   function integrate(pulses,duration,resume=0,trial=false,linear=false) {
     pulses.forEach(({start,width,point,force,foot=0,strike=false,flat=false,curve,scoop,passive,slide=0,rise=0,across=0,brakeRadius=0},i) => {
       if (curve) {
@@ -82,6 +88,7 @@ export async function dynamics(bytes) {
     initial.set([...position,...velocity,...momentum,...orientation,rolling,restitution,gravity,...wind,density,riderMass,gripUntil,...riderOffset,
       stiffness,progression,axleInertia,damping,steering,carve]);
     return {strike:integrate(pulses,duration),at,raw,duration,integrate,gripDirection,optimizer,
+      snapshot:finish=>raw.slice(0,(finish+1)*fields.length),
       flight:(contacts,end,linear)=>integrate(contacts,end,0,true,linear)};
   };
 }

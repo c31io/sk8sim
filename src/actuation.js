@@ -224,7 +224,7 @@ export function collocate(model,contacts,supports) {
 // Test every 1 ms interval. The 10 ms spacing of the acceleration stencil
 // keeps substep contact chatter out of the second derivative. Do not filter
 // the shoe load or angular displacement. Endpoints use one-sided stencils.
-export function jointDemand(model) {
+export function jointDemand(model,record) {
   const {finish,at,poseAt,riderMass,settings}=model;
   const step=Math.min(10,Math.floor(finish/2));
   const size=2*step+1;
@@ -241,6 +241,7 @@ export function jointDemand(model) {
     for (;next<=mid+step;next++) {
       at(next,f);
       const body=poseAt(feet,f,next), pair=ring[next%size];
+      if (record) record(body,feet,next,finish);
       origin.set(f.x,0,f.z);
       for (let i=0;i<2;i++) {
         const l=body.legs[i], p=pair[i];
@@ -266,7 +267,11 @@ export function jointDemand(model) {
       }
     }
   }
-  return {first,
+  return jointSamples(first,values);
+}
+
+export function jointSamples(first,values) {
+  return {first,values,
     energy(t,i) { return values[(2*Math.round(t)+i)*stride+fields.length]; },
     read(t,i,out) {
       const offset=(2*Math.round(t)+i)*stride;

@@ -112,23 +112,50 @@ export async function createView(canvas, selectCamera) {
     skater.mesh.visible=false;
     scene.add(skater.mesh);
   }
-  const frame = {};
+  const frame = {}, from={}, rotation=new T.Quaternion();
+  const reducedMotion=matchMedia('(prefers-reduced-motion: reduce)');
+  let animation=0, start, blend=1;
+  function stopBlend() {
+    cancelAnimationFrame(animation);
+    animation=0;
+    blend=1;
+    canvas.removeAttribute('data-transition');
+  }
+  function advance(now) {
+    blend=T.MathUtils.smoothstep(now,start,start+280);
+    if (blend<1) animation=requestAnimationFrame(advance);
+    else stopBlend();
+    draw();
+  }
   function draw() {
     if (!current || !width || !height) return;
     current.at(time,frame);
-    const {x,y,z,pitch,yaw,qx,qy,qz,qw} = frame;
+    board.quaternion.set(frame.qx,frame.qy,frame.qz,frame.qw);
+    if (blend<1) {
+      // Presentation only. Never interpolate a force, joint measurement
+      // or simulation time between two unrelated physical trajectories.
+      board.quaternion.slerp(rotation,1-blend);
+      for (const k of ['x','y','z','riderX','riderY','riderZ','tailLean','noseLean']) {
+        frame[k]=T.MathUtils.lerp(from[k],frame[k],blend);
+      }
+      const {x,y,z,w}=board.quaternion;
+      frame.yaw=Math.atan2(2*(w*y-x*z),1-2*(y*y+z*z));
+    }
+    const {x,y,z,pitch,yaw} = frame;
     board.position.y = y;
-    board.quaternion.set(qx,qy,qz,qw);
     const airborne = Math.max(0,y-.082);
     drawObstacle(current,frame);
     const showRider=!rider.hasAttribute('hidden');
     const full=skater?.mesh.visible;
     let lift=0,body;
     if (soles[0].visible || showRider) {
+      // Cloth sampling also poses the rig; do it before obtaining the
+      // destination pose from the recording's reusable sample buffers.
+      if (full) skater.prepare(time);
       body=current.poseAt(soles,frame,Math.round(time),showRider);
       lift = Math.max(0,soles[0].position.y-y,soles[1].position.y-y);
     }
-    const crown=full ? skater.pose(body,soles,time) : 0;
+    const crown=full ? skater.pose(body,soles,time,blend) : 0;
     // Height changes don't change scale in plan view. Keep the bolts a stable
     // distance apart as the feet slide, with room for the board to turn.
     const side = Math.cos(elevation);
@@ -207,10 +234,20 @@ export async function createView(canvas, selectCamera) {
   setView('3D');
   return {
     setView,
+    get hasSkater() { return !!skater; },
     setup(result) {
+      stopBlend();
       if (current && current.settings.hand !== result.settings.hand) azimuth += Math.PI;
+      if (skater?.mesh.visible) {
+        if (current.trick!==result.trick && !reducedMotion.matches) {
+          Object.assign(from,frame);
+          rotation.copy(board.quaternion);
+          skater.capture();
+          blend=0;
+        }
+        skater.setup(result,0);
+      }
       current = result;
-      if (skater?.mesh.visible) skater.setup(current);
       for (const sole of soles) sole.scale.setScalar(current.settings.shoe);
     },
     loadSkater() {
@@ -218,7 +255,8 @@ export async function createView(canvas, selectCamera) {
     },
     setDisplay(name) {
       const full=name==='Skater';
-      if (full) skater.setup(current);
+      stopBlend();
+      if (full) skater.setup(current,time);
       if (skater) skater.mesh.visible=full;
       rider.toggleAttribute('hidden',name==='Feet');
       rider.querySelector('.skeleton').style.display=full ? 'none' : '';
@@ -232,6 +270,15 @@ export async function createView(canvas, selectCamera) {
       draw();
     },
     showPushes(value) { pushes.toggleAttribute('hidden',!value); draw(); },
-    seek(ms) { time = ms; draw(); },
+    seek(ms) {
+      if (animation) stopBlend();
+      time=ms;
+      if (blend===0) canvas.setAttribute('data-transition','');
+      draw();
+      if (blend===0) {
+        start=performance.now();
+        animation=requestAnimationFrame(advance);
+      }
+    },
   };
 }

@@ -543,7 +543,7 @@ export async function loadModel(bytes,ollieSearch) {
     }
     return spinPlans.get(trick);
   }
-  function assemble(config,settings,articulate=true) {
+  function assemble(config,settings,articulate=true,record) {
     const {trick}=config;
     const run=solve(config);
     let result=analyze(run,config);
@@ -557,14 +557,15 @@ export async function loadModel(bytes,ollieSearch) {
     if (articulate) {
       Object.assign(model,takeoffPeaks(model));
       model.poseAt=bodyMotion(model);
+      if (record) model.frames=run.snapshot(model.finish);
     } else model.optimizer=run.optimizer;
     return model;
   }
-  return (trick,settings=preset(trick)) => {
+  return (trick,settings=preset(trick),record) => {
     const config=experiment(trick,settings,trick>=2 ? spinning(trick) : inputs(trick));
     if (trick===1) planOllie(config,settings);
-    const model=assemble(config,settings);
-    model.joints=jointDemand(model);
+    const model=assemble(config,settings,true,record);
+    model.joints=jointDemand(model,record);
     model.obstacle??=obstacleClearance(model);
     return enforceLimits(model);
   };
