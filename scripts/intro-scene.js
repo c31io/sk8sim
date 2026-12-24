@@ -1,5 +1,6 @@
 import '@fontsource-variable/inter';
-import { Quaternion, Vector3 } from 'three/webgpu';
+import { PerspectiveCamera, Quaternion, RenderPipeline, Vector3 } from 'three/webgpu';
+import { pass, screenUV, uniform, vec2 } from 'three/tsl';
 import { createStage } from '../src/view.js';
 import { loadModel, tricks } from '../src/model.js';
 
@@ -53,20 +54,57 @@ function follow(model,t,f,crown) {
       const crane=air(50,strike+80,strike+110,catchTime+30);
       return [44-78*p,11+24*crane,1.86-.64*turn,mid-.27*turn,.10-.20*p];
     }
-    case 5: { // High trailing angle descends toward the incoming truck.
-      const catchIn=air(strike-80,catchTime,catchTime,land+100);
-      return [-45+56*p,40-34*p,1.94-.56*catchIn,mid-.29*catchIn,.18-.29*p];
+    case 5: { // Chase the turning tail. Follow part of the actual half-turn
+      // so the deck still rotates in frame. Yaw wraps at the catch.
+      const turn=-Math.acos(Math.cos(f.yaw))/rad;
+      const scoop=air(80,strike+110,catchTime-40,land+110);
+      return [54+.55*turn-23*p,16+18*scoop-10*p,1.94-.60*scoop,mid-.31*scoop,.10-.19*p,48+8*scoop];
     }
-    case 3: { // Lead the heel from the nose, then let the rider pass the lens.
-      const heel=air(55,strike+55,catchTime-25,land+60);
+    case 3: { // Counter-orbit from behind the heel. Drop to truck height
+      // during the flip and back away on a longer lens as the rider exits.
+      const heel=air(50,strike+45,catchTime-20,land+70);
+      const arc=ease((t-60)/(land+60));
       const ride=ease((t-landing.rolling)/(finish-landing.rolling));
-      return [48-35*p-39*ride,10+12*heel-4*ride,1.85-.64*heel+.31*ride,mid-.36*heel,.18-.13*p-.92*ride];
+      return [-60+105*arc+24*ride,15-21*heel-9*ride,1.9-.65*heel+.25*ride,
+        mid-.37*heel,.08-.16*p-.68*ride,51+10*heel-24*ride];
     }
   }
 }
 
-export async function studio(width) {
-  const height=width*9/16;
+// Equidistant lens: distance from the optical axis is proportional to
+// ray angle. Inverse-map to a perspective pass, matching the corners so
+// there are no black borders. Titles are composited after the lens.
+function fisheye(aspect) {
+  const eye=new PerspectiveCamera(90,aspect,.025,12);
+  const diagonal=Math.hypot(aspect,1), angle=uniform(1);
+  let pipeline;
+  function draw(renderer,scene) {
+    if (!pipeline) {
+      const color=pass(scene,eye,{stencilBuffer:true}).getTextureNode();
+      const delta=screenUV.sub(.5);
+      const r=delta.mul(vec2(aspect,1)).length().mul(2/diagonal).max(.00001);
+      const scale=r.mul(angle).tan().div(r.mul(angle.tan()));
+      pipeline=new RenderPipeline(renderer,color.sample(delta.mul(scale).add(.5)));
+    }
+    pipeline.render();
+  }
+  return (degrees,span,x,y,z,yaw,elevation)=>{
+    angle.value=degrees*rad;
+    eye.fov=2*Math.atan(Math.tan(angle.value)/diagonal)/rad;
+    eye.updateProjectionMatrix();
+    // Match the central magnification while changing focal length.
+    const distance=span*diagonal/(2*angle.value), radius=distance*Math.cos(elevation);
+    eye.position.set(x+radius*Math.sin(yaw),y+distance*Math.sin(elevation),z+radius*Math.cos(yaw));
+    eye.lookAt(x,y,z);
+    return draw;
+  };
+}
+
+export async function studio(width,height) {
+  const mobile=height>width, aspect=width/height;
+  const W=mobile ? 1080 : 1920, H=mobile ? 1920 : 1080;
+  const square=Math.min(width,height);
+  const lens=fisheye(aspect);
   const source=document.createElement('canvas');
   const [stage,simulate]=await Promise.all([
     createStage(source),
@@ -79,13 +117,13 @@ export async function studio(width) {
   const canvas=document.createElement('canvas');
   canvas.width=width; canvas.height=height;
   const ctx=canvas.getContext('2d',{alpha:false});
-  ctx.scale(width/1920,width/1920);
+  ctx.scale(width/W,width/W);
   const mark=new Image();
   mark.src='/mark.svg';
   await Promise.all([mark.decode(),document.fonts.load('800 110px "Inter Variable"')]);
-  const wash=ctx.createRadialGradient(930,455,60,960,540,1180);
+  const wash=ctx.createRadialGradient(W*.48,H*.42,60,W/2,H/2,1180);
   wash.addColorStop(0,'#fcfcff'); wash.addColorStop(1,'#dcdff8');
-  const night=ctx.createLinearGradient(0,0,1920,1000);
+  const night=ctx.createLinearGradient(0,0,W,H);
   night.addColorStop(0,'#12132a'); night.addColorStop(.52,'#201d40'); night.addColorStop(1,'#342771');
   const sample={},screenUp=new Vector3(),inverse=new Quaternion();
   const legend=ctx.createRadialGradient(200,86,100,200,86,425);
@@ -133,13 +171,29 @@ export async function studio(width) {
         break;
       case 5: view=[-20+44*u,72,1.02,f.y,0]; break;
     }
-    let [angle,tilt,span,y,x]=view;
+    let [angle,tilt,span,y,x,wide]=view;
     const yaw=angle*rad, elevation=tilt*rad, radius=3*Math.cos(elevation);
+    if (mobile) {
+      // Compose for the short axis instead of cropping the wide master.
+      // Keep a deck and both shoes across the close-ups. Pull back for
+      // outstretched arms and shorten the final pass across the lens.
+      if (!portrait) {
+        const detail=ease((1.8-span)/.8);
+        x*=.35;
+        y+=.09+.21*detail;
+        span=Math.max(1.13,.79*span);
+      }
+      span/=aspect;
+    }
     let z=(f.riderZ-f.z)*(full ? .5 : 0);
     if (portrait && shot.trick===4) {
       // Keep the face centered as the camera passes the leading shoulder.
       const head=actor.mesh.skeleton.getBoneByName('頭').getWorldPosition(screenUp);
       x=head.x; z=head.z;
+    }
+    if (wide) {
+      stage.render(f,Math.PI+yaw,full,lens(wide,span,x,y,z,yaw,elevation));
+      return;
     }
     let shift=0;
     if (!portrait) {
@@ -152,7 +206,7 @@ export async function studio(width) {
       const below=.41*Math.abs(screenUp.x)+.085*Math.abs(screenUp.y)+.105*Math.abs(screenUp.z);
       shift=Math.min(0,center-below+span*.44);
     }
-    camera.top=span/2+shift; camera.right=span*8/9;
+    camera.top=span/2+shift; camera.right=span*aspect/2;
     camera.left=-camera.right; camera.bottom=-span/2+shift;
     camera.updateProjectionMatrix();
     camera.position.set(x+radius*Math.sin(yaw),y+3*Math.sin(elevation),z+radius*Math.cos(yaw));
@@ -168,22 +222,28 @@ export async function studio(width) {
   function card(u) {
     const enter=ease(u*6), exit=ease((1-u)*8);
     ctx.fillStyle=night;
-    ctx.fillRect(0,0,1920,1080);
+    ctx.fillRect(0,0,W,H);
     ctx.globalAlpha=.15+.85*enter*exit;
     if (!shot.chapter) {
       ctx.textAlign='center';
-      ctx.drawImage(mark,886,143,148,148);
-      text('SK8SIM',960,493,184,890,paper,-9);
-      text('Skateboard physics lab',960,580,54,540,lilac,-1.5);
-      text('WebAssembly   /   Three.js   /   WebGPU',960,691,31,510,paper);
-      text('Arknights: Endfield    ·    祀 by 茶叶味香皂    ·    Aplaybox 53A0yW33VBny',960,896,28,520,paper);
-      text('Personal, noncommercial display',960,948,25,480,lilac);
+      ctx.translate(W/2,mobile ? 295 : 0);
+      ctx.drawImage(mark,-74,143,148,148);
+      text('SK8SIM',0,493,184,890,paper,-9);
+      text('Skateboard physics lab',0,580,54,540,lilac,-1.5);
+      text('WebAssembly   /   Three.js   /   WebGPU',0,691,mobile ? 38 : 31,510,paper);
+      if (mobile) {
+        text('Arknights: Endfield   ·   祀 by 茶叶味香皂',0,1010,38,520,paper);
+        text('Aplaybox 53A0yW33VBny',0,1072,34,520,paper);
+      } else {
+        text('Arknights: Endfield    ·    祀 by 茶叶味香皂    ·    Aplaybox 53A0yW33VBny',0,896,28,520,paper);
+      }
+      text('Personal, noncommercial display',0,mobile ? 1160 : 948,mobile ? 32 : 25,480,lilac);
       return;
     }
     const {trick,chapter,title,lines}=shot;
     const t=trick===0 ? model.obstacle.time : trick===2 ? Math.round(model.strike) : 0;
     render(t,u,true);
-    const cx=1420+48*(1-enter),cy=540,r=385;
+    const cx=(mobile ? W/2 : 1420)+48*(1-enter),cy=mobile ? 663 : 540,r=385;
     ctx.save();
     ctx.translate(cx,cy);
     ctx.strokeStyle='#b9acff80'; ctx.lineWidth=2;
@@ -194,8 +254,20 @@ export async function studio(width) {
     ctx.beginPath(); ctx.arc(0,0,r+21,-Math.PI/2,2*Math.PI*u-Math.PI/2); ctx.strokeStyle=lilac; ctx.lineWidth=5; ctx.stroke();
     ctx.beginPath(); ctx.arc(0,0,r,0,2*Math.PI); ctx.clip();
     ctx.fillStyle='#e8e6ff'; ctx.fillRect(-r,-r,2*r,2*r);
-    ctx.drawImage(source,(width-height)/2,0,height,height,-r,-r,2*r,2*r);
+    ctx.drawImage(source,(width-square)/2,(height-square)/2,square,square,-r,-r,2*r,2*r);
     ctx.restore();
+    if (mobile) {
+      ctx.drawImage(mark,75,105,58,58);
+      text('SK8SIM',147,150,44,840,paper,-1.5);
+      ctx.textAlign='right';
+      text(chapter,W-76,145,28,680,lilac,2);
+      ctx.textAlign='center';
+      ctx.translate(W/2,32*(1-enter));
+      text(title[0],0,1280,137,820,paper,-7);
+      text(title[1],0,1420,137,820,lilac,-7);
+      if (lines) for (let i=0;i<lines.length;i++) text(lines[i],0,1540+i*60,44,480,paper,-.8);
+      return;
+    }
     ctx.drawImage(mark,112,90,58,58);
     text('SK8SIM',186,135,44,840,paper,-1.5);
     ctx.translate(0,32*(1-enter));
@@ -210,13 +282,14 @@ export async function studio(width) {
     if (shot.seconds) card(u);
     else {
       render(Math.round(index*step),u,false);
-      ctx.fillStyle=wash; ctx.fillRect(0,0,1920,1080);
-      ctx.drawImage(source,0,0,1920,1080);
+      ctx.fillStyle=wash; ctx.fillRect(0,0,W,H);
+      ctx.drawImage(source,0,0,W,H);
       ctx.fillStyle=legend; ctx.fillRect(0,0,640,540);
-      text(tricks[shot.trick],84,120,61,820,ink,-2.8);
-      text(`${shot.speed}×`,87,181,37,680,violet,-1);
-      ctx.drawImage(mark,1778,72,62,62);
-      ctx.fillStyle=violet; ctx.fillRect(0,1072,1920*u,8);
+      const top=mobile ? 180 : 120;
+      text(tricks[shot.trick],84,top,mobile ? 72 : 61,820,ink,-2.8);
+      text(`${shot.speed}×`,87,top+61,mobile ? 44 : 37,680,violet,-1);
+      ctx.drawImage(mark,W-142,top-48,62,62);
+      ctx.fillStyle=violet; ctx.fillRect(0,H-8,W*u,8);
     }
     ctx.restore();
     return canvas.toDataURL('image/jpeg',.97).split(',')[1];

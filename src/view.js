@@ -104,7 +104,7 @@ export async function createStage(canvas,pixelRatio=1) {
     scene.add(skater.mesh);
     return skater;
   }
-  function render(frame,azimuth,full) {
+  function render(frame,azimuth,full,lens) {
     const {x,y,z,yaw}=frame;
     if (full) {
       // Orbit with the viewer, but keep the key above the rider even
@@ -123,7 +123,8 @@ export async function createStage(canvas,pixelRatio=1) {
     poseTail(frame.tailLean);
     poseNose(frame.noseLean);
     renderer.updateFrame();
-    renderer.render(scene,camera);
+    if (lens) lens(renderer,scene);
+    else renderer.render(scene,camera);
   }
   return {board,soles,camera,centerline,safetyPants,drawObstacle,render,
     setSize:(w,h)=>renderer.setSize(w,h,false),

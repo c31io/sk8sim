@@ -1,4 +1,5 @@
-// npm run intro -- [output.mp4] [--draft]   (local PMX, WebGPU Chromium, FFmpeg)
+// npm run intro -- [output.mp4] [--landscape | --draft]
+// Default: compact portrait. Both landscape exports use the original edit.
 import { spawn } from 'node:child_process';
 import { existsSync, mkdtempSync, renameSync, rmSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
@@ -6,13 +7,18 @@ import { pipeline } from 'node:stream/promises';
 import { chromium } from 'playwright';
 import { createServer } from 'vite';
 
-const args=process.argv.slice(2), draft=args.includes('--draft');
-const paths=args.filter(arg=>arg!=='--draft');
-if (paths.length>1 || (paths.length && !/\.mp4$/i.test(paths[0]))) throw new Error('Usage: npm run intro -- [output.mp4] [--draft]');
-const output=resolve(paths[0] ?? 'intro.mp4');
+const args=process.argv.slice(2);
+const draft=args.includes('--draft'), portrait=!draft && !args.includes('--landscape');
+const paths=args.filter(arg=>arg!=='--draft' && arg!=='--landscape');
+if (paths.length>1 || (paths.length && !/\.mp4$/i.test(paths[0])))
+  throw new Error('Usage: npm run intro -- [output.mp4] [--landscape | --draft]');
+const output=resolve(paths[0] ?? (portrait ? 'intro-mobile.mp4' : 'intro.mp4'));
 if (existsSync(output)) throw new Error(`Choose a new output path: ${output} already exists`);
 if (!existsSync('.skater/祀.pmx')) throw new Error('Install the local Skater model first. See SKATER.md.');
-const fps=draft ? 30 : 60, width=draft ? 1280 : 1920;
+const [width,height,fps]=portrait ? [720,1280,30] : draft ? [1280,720,30] : [1920,1080,60];
+// Budget about 4 MB for the 32-second mobile cut. Let the moving shots
+// borrow bits from the title cards without spiking the streaming rate.
+const quality=portrait ? ['-preset','slow','-b:v','960k','-maxrate','1350k','-bufsize','1920k'] : ['-crf','16'];
 const temp=mkdtempSync(join(dirname(output),'.sk8sim-'));
 const movie=join(temp,'intro.mp4');
 let browser,server;
@@ -28,11 +34,11 @@ try {
   const page=await browser.newPage();
   page.on('pageerror',error=>console.error(error));
   await page.goto(new URL('film',server.resolvedUrls.local[0]).href);
-  const count=await page.evaluate(async width=>{
+  const count=await page.evaluate(async ([width,height])=>{
     const {studio}=await import('/scripts/intro-scene.js');
-    window.film=await studio(width);
+    window.film=await studio(width,height);
     return film.count;
-  },width);
+  },[width,height]);
   let frames=0;
   async function* render() {
     for (let i=0;i<count;i++) {
@@ -49,7 +55,7 @@ try {
   // Backpressure bounds memory; never publish a partial or failed encode.
   const ffmpeg=spawn('ffmpeg',['-hide_banner','-loglevel','error','-f','image2pipe','-framerate',String(fps),
     '-c:v','mjpeg','-i','pipe:0','-an','-c:v','libx264','-vf','scale=in_range=full:out_range=tv:out_color_matrix=bt709',
-    '-pix_fmt','yuv420p','-colorspace','bt709','-color_range','tv','-crf','16','-movflags','+faststart',movie],
+    '-pix_fmt','yuv420p','-colorspace','bt709','-color_range','tv',...quality,'-movflags','+faststart',movie],
     {stdio:['pipe','ignore','inherit']});
   const encoded=new Promise((done,fail)=>{
     ffmpeg.once('error',fail);
@@ -57,7 +63,7 @@ try {
   });
   await Promise.all([pipeline(render(),ffmpeg.stdin),encoded]);
   renameSync(movie,output);
-  console.log(`${output} · ${width}×${width*9/16} · ${fps} fps · ${frames} frames · ${(frames/fps).toFixed(2)} s`);
+  console.log(`${output} · ${width}×${height} · ${fps} fps · ${frames} frames · ${(frames/fps).toFixed(2)} s`);
 } finally {
   await browser?.close();
   await server?.close();
