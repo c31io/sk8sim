@@ -27,7 +27,7 @@ const edit=[
 const clamp=x=>Math.max(0,Math.min(1,x));
 const ease=x=>clamp(x)**2*(3-2*clamp(x));
 const rad=Math.PI/180;
-const ink='#17182c', violet='#6244ed', lilac='#b9acff', paper='#f4f4ff';
+const ink='#191919', signal='#fffa00', paper='#f7f7f6', muted='#525454', line='#c5c7c6';
 
 // All distances are metres in the deck-tracking frame. Azimuth 0 is a
 // toe-side broadside. Positive azimuth looks back from ahead of the nose.
@@ -134,12 +134,15 @@ export async function studio(width,height) {
   mark.src='/mark.svg';
   await Promise.all([mark.decode(),document.fonts.load('800 110px "Inter Variable"')]);
   const wash=ctx.createRadialGradient(W*.48,H*.42,60,W/2,H/2,1180);
-  wash.addColorStop(0,'#fcfcff'); wash.addColorStop(1,'#dcdff8');
-  const night=ctx.createLinearGradient(0,0,W,H);
-  night.addColorStop(0,'#12132a'); night.addColorStop(.52,'#201d40'); night.addColorStop(1,'#342771');
+  wash.addColorStop(0,'white'); wash.addColorStop(1,'#e8eae9');
   const sample={},screenUp=new Vector3(),inverse=new Quaternion();
-  const legend=ctx.createRadialGradient(200,86,100,200,86,425);
-  legend.addColorStop(0,'#f5f6ffff'); legend.addColorStop(1,'#f5f6ff00');
+  const tile=document.createElement('canvas');
+  tile.width=tile.height=12;
+  const stripe=tile.getContext('2d');
+  stripe.strokeStyle='#858585';
+  stripe.lineWidth=2;
+  stripe.moveTo(-1,13); stripe.lineTo(13,-1); stripe.stroke();
+  const hatch=ctx.createPattern(tile,'repeat');
   let shot,model,frames,step;
   function prepare(index,fps) {
     shot=edit[index];
@@ -234,84 +237,128 @@ export async function studio(width,height) {
     camera.lookAt(x,y,z);
     stage.render(f,Math.PI+yaw,full);
   }
-  function text(label,x,y,size,weight,color,spacing=0) {
+  function rect(x,y,w,h,color) {
     ctx.fillStyle=color;
+    ctx.fillRect(x,y,w,h);
+  }
+  function type(size,weight,spacing=0) {
     ctx.font=`${weight} ${size}px "Inter Variable", "Microsoft YaHei", sans-serif`;
     ctx.letterSpacing=`${spacing}px`;
+  }
+  function text(label,x,y,size,weight,color,spacing=0) {
+    type(size,weight,spacing);
+    ctx.fillStyle=color;
     ctx.fillText(label,x,y);
   }
-  function card(u) {
-    const enter=ease(u*6), exit=ease((1-u)*8);
-    ctx.fillStyle=night;
-    ctx.fillRect(0,0,W,H);
-    ctx.globalAlpha=.15+.85*enter*exit;
-    if (!shot.chapter) {
-      ctx.textAlign='center';
-      ctx.translate(W/2,mobile ? 295 : 0);
-      ctx.drawImage(mark,-74,143,148,148);
-      text('SK8SIM',0,493,184,890,paper,-9);
-      text('Skateboard physics lab',0,580,54,540,lilac,-1.5);
-      text('WebAssembly   /   Three.js   /   WebGPU',0,691,mobile ? 38 : 31,510,paper);
-      if (mobile) {
-        text('Arknights: Endfield   ·   祀 by 茶叶味香皂',0,1010,38,520,paper);
-        text('Aplaybox 53A0yW33VBny',0,1072,34,520,paper);
-      } else {
-        text('Arknights: Endfield    ·    祀 by 茶叶味香皂    ·    Aplaybox 53A0yW33VBny',0,896,28,520,paper);
-      }
-      text('Personal, noncommercial display',0,mobile ? 1160 : 948,mobile ? 32 : 25,480,lilac);
-      return;
+  function headline(label,x,y,size,progress,brackets=false) {
+    type(size,800,-.048*size);
+    const length=ctx.measureText(label).width;
+    if (brackets) rect(x-.46*size,y-.85*size,length+.92*size,1.1*size,'#f7f7f6eb');
+    rect(x-3,y-.145*size,(length+6)*progress,size*.19,signal);
+    ctx.fillStyle=ink;
+    ctx.fillText(label,x,y);
+    if (!brackets) return;
+    for (const sign of [-1,1]) {
+      const side=x+(sign>0 ? length : 0)+sign*size*.34;
+      rect(side,y-.72*size,4,.76*size,muted);
+      rect(side,y-.72*size,-sign*.13*size,4,muted);
+      rect(side,y+.04*size,-sign*.13*size,4,muted);
     }
+  }
+  function credits(u) {
+    const enter=ease(u*5);
+    rect(0,0,W,H,ink);
+    rect(0,0,18,H,signal);
+    ctx.save();
+    ctx.globalAlpha=.28;
+    ctx.transform(1,0,-.34,1,W*.9,0);
+    rect(0,0,120,H,hatch);
+    rect(162,0,120,H,hatch);
+    ctx.restore();
+    ctx.textAlign='center';
+    ctx.translate(W/2,mobile ? 300 : 0);
+    ctx.drawImage(mark,-74,143,148,148);
+    text('SK8SIM',0,493,184,920,paper,-9);
+    const rule=340*enter;
+    rect(-rule,527,2*rule,8,signal);
+    text('SKATEBOARD PHYSICS LAB',0,603,35,650,paper,5);
+    text('WebAssembly   /   Three.js   /   WebGPU',0,705,mobile ? 38 : 31,510,'#cdcecd');
+    if (mobile) {
+      text('Arknights: Endfield   ·   祀 by 茶叶味香皂',0,1010,38,520,paper);
+      text('Aplaybox 53A0yW33VBny',0,1072,34,520,paper);
+    } else {
+      text('Arknights: Endfield    ·    祀 by 茶叶味香皂    ·    Aplaybox 53A0yW33VBny',0,896,28,520,paper);
+    }
+    text('Personal, noncommercial display',0,mobile ? 1160 : 948,mobile ? 32 : 25,480,'#cdcecd');
+  }
+  function card(u) {
+    if (!shot.chapter) return credits(u);
     const {trick,chapter,title,lines}=shot;
     const t=trick===0 ? model.obstacle.time : trick===2 ? Math.round(model.strike) : 0;
     render(t,u,true);
-    const cx=(mobile ? W/2 : 1420)+48*(1-enter),cy=mobile ? 663 : 540,r=385;
+    const enter=ease(u*6), margin=mobile ? 76 : 112;
+    rect(0,0,W,H,paper);
+    ctx.drawImage(mark,margin,94,60,60);
+    text('SK8SIM',margin+76,140,46,900,ink,-2);
     ctx.save();
-    ctx.translate(cx,cy);
-    ctx.strokeStyle='#b9acff80'; ctx.lineWidth=2;
-    for (let i=0;i<72;i++) {
-      ctx.rotate(Math.PI/36);
-      ctx.beginPath(); ctx.moveTo(r+21,0); ctx.lineTo(r+(i%6 ? 29 : 45),0); ctx.stroke();
-    }
-    ctx.beginPath(); ctx.arc(0,0,r+21,-Math.PI/2,2*Math.PI*u-Math.PI/2); ctx.strokeStyle=lilac; ctx.lineWidth=5; ctx.stroke();
-    ctx.beginPath(); ctx.arc(0,0,r,0,2*Math.PI); ctx.clip();
-    ctx.fillStyle='#e8e6ff'; ctx.fillRect(-r,-r,2*r,2*r);
-    ctx.drawImage(source,(width-square)/2,(height-square)/2,square,square,-r,-r,2*r,2*r);
+    ctx.textAlign='right';
+    text(chapter,W-margin,136,28,670,ink,2);
     ctx.restore();
-    if (mobile) {
-      ctx.drawImage(mark,75,105,58,58);
-      text('SK8SIM',147,150,44,840,paper,-1.5);
-      ctx.textAlign='right';
-      text(chapter,W-76,145,28,680,lilac,2);
-      ctx.textAlign='center';
-      ctx.translate(W/2,32*(1-enter));
-      text(title[0],0,1280,137,820,paper,-7);
-      text(title[1],0,1420,137,820,lilac,-7);
-      if (lines) for (let i=0;i<lines.length;i++) text(lines[i],0,1540+i*60,44,480,paper,-.8);
-      return;
+    rect(margin,189,W-2*margin,2,line);
+    rect(margin,186,124,8,ink);
+
+    // Keep the studio take transparent over the chapter artwork. The
+    // sliding yellow field and index sit behind, never over, the subject.
+    const size=mobile ? 898 : 790;
+    const x=mobile ? (W-size)/2 : W-margin-size, y=mobile ? 222 : 212;
+    ctx.save();
+    ctx.translate(x,y);
+    rect(size*(.67-.24*enter),0,size*.39,size,signal);
+    ctx.globalAlpha=.6;
+    text(chapter.slice(0,2),-20,size*.47,size*.49,920,hatch,-.037*size);
+    ctx.globalAlpha=1;
+    for (let j=0;j<=40;j++) {
+      const tick=j%5 ? 10 : 24;
+      rect(size-tick,j*size/40,tick,2,muted);
     }
-    ctx.drawImage(mark,112,90,58,58);
-    text('SK8SIM',186,135,44,840,paper,-1.5);
-    ctx.translate(0,32*(1-enter));
-    text(chapter,118,338,28,680,lilac,3);
-    text(title[0],108,498,137,820,paper,-7);
-    text(title[1],108,641,137,820,lilac,-7);
-    if (lines) for (let i=0;i<lines.length;i++) text(lines[i],118,780+i*56,40,480,paper,-.8);
+    ctx.drawImage(source,(width-square)/2,(height-square)/2,square,square,0,0,size,size);
+    rect(0,size,size,2,line);
+    rect(0,size-3,size*u,7,ink);
+    ctx.restore();
+
+    ctx.translate(margin,(mobile ? 1304 : 474)+28*(1-enter));
+    text(title[0],-5,0,137,800,ink,-6.5);
+    headline(title[1],-5,143,137,enter);
+    if (lines) for (let i=0;i<lines.length;i++)
+      text(lines[i],0,264+i*58,mobile ? 44 : 40,480,ink,-.8);
+    rect(0,lines ? 394 : 247,128,16,hatch);
+  }
+  function action(index,u) {
+    render(Math.round(index*step),u,false);
+    rect(0,0,W,H,wash);
+    ctx.save();
+    ctx.globalAlpha=.14;
+    ctx.transform(1,0,-.34,1,W*.94,0);
+    rect(0,0,68,H,hatch);
+    rect(108,0,68,H,hatch);
+    ctx.restore();
+    ctx.drawImage(source,0,0,W,H);
+    const top=mobile ? 180 : 120;
+    headline(tricks[shot.trick],102,top,mobile ? 72 : 61,1,true);
+    const size=mobile ? 42 : 35;
+    type(size,720,-1);
+    const speed=`${shot.speed}×`;
+    rect(78,top+32,ctx.measureText(speed).width+42,size+24,ink);
+    text(speed,99,top+42+size*.87,size,720,signal,-1);
+    ctx.drawImage(mark,W-142,top-52,62,62);
+    rect(0,H-12,W,12,ink);
+    rect(0,H-12,W*u,12,signal);
   }
   function frame(index) {
     const u=index/(frames-1);
     ctx.save();
     if (shot.seconds) card(u);
-    else {
-      render(Math.round(index*step),u,false);
-      ctx.fillStyle=wash; ctx.fillRect(0,0,W,H);
-      ctx.drawImage(source,0,0,W,H);
-      ctx.fillStyle=legend; ctx.fillRect(0,0,640,540);
-      const top=mobile ? 180 : 120;
-      text(tricks[shot.trick],84,top,mobile ? 72 : 61,820,ink,-2.8);
-      text(`${shot.speed}×`,87,top+61,mobile ? 44 : 37,680,violet,-1);
-      ctx.drawImage(mark,W-142,top-48,62,62);
-      ctx.fillStyle=violet; ctx.fillRect(0,H-8,W*u,8);
-    }
+    else action(index,u);
     ctx.restore();
     return canvas.toDataURL('image/jpeg',.97).split(',')[1];
   }
