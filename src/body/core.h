@@ -61,7 +61,7 @@ struct Link {
     V offset,thigh,shin,ball,lever,across,pad,pivot;
     Q upper,lower,foot;
     double freedom,off,rollRoom,support,tracking;
-    Track *plane,*reach;
+    Track *plane,*reach,*sole;
 };
 struct Arm {
     V upper,fore,moment,socket,lever; Q clavicle; double side;

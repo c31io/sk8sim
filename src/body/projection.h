@@ -561,8 +561,10 @@ void prepareLeg(Link& l,const Leg& leg,const Sole& sole,double ground,double ris
     // Keep the scooping toe loaded after the guide lifts. During a
     // kickflip, blend out of the toe pivot without a cusp at handoff.
     double roll=l.rollRoom;
-    double motion=ollie || shove || (flip && !i) ? l.freedom : free;
-    double swingRoom=kick ? free+roll*(1-free) : max(roll,motion);
+    // A free heel catch still needs ankle rotation while the rear knee
+    // folds. Close the boot's range with its own contact, not the end
+    // of the flick, which would lock its orientation before touchdown.
+    double swingRoom=kick ? free+roll*(1-free) : max(roll,ollie || shove || flip ? l.freedom : free);
     l.toe.high=swingRoom*35*rad; l.toe.low=-l.toe.high;
     l.roll.high=swingRoom*30*rad; l.roll.low=-l.roll.high;
     l.pitch.high=swingRoom*38*rad; l.pitch.low=-l.pitch.high;

@@ -53,7 +53,7 @@ static void initTracks() {
         if (ollie || flip) {
             l.plane=&track(l.flex.axis,shank,0);
             l.reach=&track(l.thigh,l.chain,0);
-            track(l.foot,boot,flip ? .008 : .002);
+            l.sole=&track(l.foot,boot,flip ? .008 : .002);
         }
         // Flexion alone misses the knee swinging across the body. Limit
         // both the hinge swivel and thigh turn through a loaded pivot.
@@ -132,6 +132,12 @@ static void poseAt(double t,Body& body,Sole* soles,const Frame& frame,const doub
         const double phase=(t-toeRelease)/(g.meet-toeRelease);
         const double recovery=ease(heelCatch ? 2*phase-1 : phase);
         l.tracking=(heelCatch ? 1.4 : .42)*recovery*recovery*(1-rise);
+        // Slow the rear boot as the heel catch approaches without
+        // welding its orientation to the incoming grip in mid-air.
+        if (heelCatch && refining && l.i) {
+            l.sole->weight=.008+.12*recovery;
+            l.sole->speed=recovery && t<g.meet ? 10 : 0;
+        }
     }
     if (shove) for (Param* p:armControls) {
         const double room=1-.90*rise;
@@ -308,7 +314,7 @@ static void fitMotion() {
         if (ollie && track.orientation) track.weight*=2;
         // A short heel-to-guide transfer mustn't move the correction
         // into a jerk at the spine or the shoulder sockets.
-        if (heelCatch && (track.orientation==&chest || track.orientation==&armPose[0].clavicle ||
+        if (heelCatch && (track.orientation==&pelvis || track.orientation==&chest || track.orientation==&armPose[0].clavicle ||
             track.orientation==&armPose[1].clavicle)) track.weight=.06;
         if (ollie || flip) for (Arm& arm:armPose) {
             if (track.direction==&arm.upper || track.direction==&arm.fore) {

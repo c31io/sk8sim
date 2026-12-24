@@ -90,6 +90,17 @@ function execute(trick) {
       shoe(1-pop)>pressure(1-pop) && pressure(1-pop)>0,`${id}: stagger the balls and counterload the heel side`);
     // The drive impulses balance across the deck, not each instant of the push.
     near(pressure(0),-pressure(1));
+    // As the rear leg tucks and opens for the catch, the knee should
+    // sweep back once, not dart toward the nose and reverse. Measure
+    // in the rider's frame so travel and board drift cancel out.
+    let previous, backtrack=0;
+    for (let t=Math.ceil((run.release+run.catchTime)/2);t<run.catchTime;t++) {
+      const body=checkBody(run,t);
+      const x=body.legs[pop].knee.x-body.center.x;
+      if (previous!==undefined) backtrack+=Math.max(0,x-previous);
+      previous=x;
+    }
+    assert.ok(backtrack<.015,`${id}: rear knee reversed ${backtrack*1000} mm approaching the catch`);
     const flick=run.pulses.find(p=>p.strike && p.foot!==pop);
     for (const fraction of [.125,.5,.875]) {
       const t=Math.round(run.strike+flick.start+fraction*flick.width);
