@@ -285,9 +285,8 @@ export function legSolver({settings,trick,snap,end,strike,overlap,catchTime,land
       body.pelvis.y+=(.060+.038*ease((.68-body.center.y+f.y)/.10))*stretch;
     }
     if (trick>=4 && catchTime!==null) {
-      // Bone the catch over the incoming truck. Sit toward the tucked
-      // rear leg and hike the reaching hip, without moving the rider COM
-      // or sliding either shoe once it has taken pressure.
+      // Give the trailing knee room while the guide takes pressure.
+      // The grip and joint limits determine the actual knee bends.
       const t=time-catchTime;
       const unwind=1-ease((t-35)/175);
       const tuck=ease((t+105)/105)*unwind;
@@ -299,9 +298,8 @@ export function legSolver({settings,trick,snap,end,strike,overlap,catchTime,land
       // heel, preserving knee travel as the feet close on their grips.
       body.pelvis.z+=hand*(.03*fold-.44*shoe*ease((t+150)/85)*unwind);
     }
-    // A shove keeps the pop knee slightly bent for the scoop. Stand
-    // up over that ankle, hiking the opposite hip as the guide rides
-    // up the kick, then let the rising legs fold under the rider.
+    // Seed the whole scoop with a bent knee. Hike the opposite hip
+    // as the guide rides up the kick, then fold under the rider.
     const dt=time-strike;
     const press=trick>=4 && strike>0 ? ease(1+dt/150)*(1-ease(dt/155)) : 0;
     if (press) {

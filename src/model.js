@@ -22,9 +22,8 @@ const rearOffset=[0,0,0,-.040,-.025,.025];
 // Fitted net drive impulse per kg, not launch velocity. Lower the drive
 // and peak snap together, leaving room for the catch and wheel clearance.
 const obstacleSpeed=[2.57,2.875,2.76,2.69,2.31,2.31];
-// The bone and the turning catch need more leg reach at touchdown.
 // Pair the starting height with the impulse, not a translation in flight.
-const crouch=[.61,.60,.61,.61,.62,.61];
+const crouch=[.61,.60,.61,.61,.61,.61];
 // Use the outside of the forefoot for leverage on the shorter tail.
 // The ball marker stays at the chosen setup position.
 const tailPressure=[0,.020,.016,.005,.024,.024];
@@ -68,14 +67,16 @@ function experiment(trick,settings,commands=inputs(trick)) {
   const end = pop<0 ? 0 : Math.sign(feet[pop].x);
   const pulses = [];
   const returns = [];
-  function airbornePush(list,foot,start,width,x,z,down,forward,lateral,slide=0) {
+  function airbornePush(list,foot,start,width,x,z,down,forward,lateral,slide=0,across=0) {
     const peak=Math.PI*500/width;
-    // The fitted point is the middle of the loaded stroke. Approximate the
-    // short section of curved grip by its slope across the stroke.
-    const rise=slide ? profile(x+slide/2,z)-profile(x-slide/2,z) : 0;
-    const push={foot,start,width,point:[x,.024+profile(x,z),z],strike:true,slide,rise,
+    // Straight chord of the curved kick, including the toe rolling across it.
+    const from=profile(x-slide/2,z-across/2);
+    const rise=slide || across ? profile(x+slide/2,z+across/2)-from : 0;
+    const height=across ? from+rise/2 : profile(x,z);
+    const push={foot,start,width,point:[x,.024+height,z],strike:true,slide,rise,across,
       force:[-end*forward*peak,-down*peak,lateral*peak]};
     list.push(push);
+    return push;
   }
   const jumpImpulse=riderMass*obstacleSpeed[trick];
   const force=pop<0 ? 0 : commands.snapForce*popScale;
@@ -105,40 +106,32 @@ function experiment(trick,settings,commands=inputs(trick)) {
   if (pop>=0 && trick!==1) {
     const guide=feet[1-pop];
     const width=24;
-    // The scoop includes a downward stroke. Shift its share of rebound
-    // pressure between the feet without adding a second jump.
-    const transfer=commands.scoop ? commands.rear*(1-spinScale) : 0;
     if (commands.scoop) {
-      const rear=feet[pop];
-      // Start on the same pressure line used during the shared drive;
-      // the staggered ball marker rolls onto this point as the tail drops.
-      // Push slightly toward the guide end as the tail rises. This keeps
-      // the turning couple within the grip available on the tilted kick.
-      const down=commands.rear*spinScale;
-      airbornePush(pulses,pop,0,width,rear.x,pulses[pop].point[2],down,.18*down,commands.scoop*spinScale);
+      // One uninterrupted scoop from rebound to toe-off. Let pressure
+      // roll in toward the bolts as the tail turns out under the shoe.
+      // Removing the turn leaves the vertical support on the same foot.
+      const across=2*commands.scoopZ*spinScale;
+      const stroke=airbornePush(pulses,pop,0,118,feet[pop].x+commands.slide/2,pulses[pop].point[2]+across/2,
+        commands.rear,commands.push*spinScale,commands.scoop*spinScale,commands.slide,across);
+      stroke.scoop=true;
     }
     // Aim at the pocket, independent of how far back the slide starts.
-    const x = -end*(commands.scoop ? .34 : .335);
+    const x = -end*(commands.pocket ?? .335);
     const drag=commands.scoop ? 0 : -end*.036;
     const limit = Math.min(.098,halfWidth(x+drag/2));
     // Removing a scoop also removes the guide's offset turning lever.
     const z = Math.min(limit,Math.max(-limit,guide.z+commands.edge*spinScale-ballOffset[trick]));
     const down=commands.guide*guideScale;
-    airbornePush(pulses,1-pop,0,width,x,z,down+transfer*guideScale,commands.forward*down,commands.side*spinScale*guideScale,drag);
-    if (commands.scoop) {
-      // Finish closer to the bolts and release before the turning tail
-      // carries the rear ankle too far across the rider's recovery path.
-      airbornePush(pulses,pop,84,36,end*.325,commands.checkZ*spinScale,commands.check*spinScale,
-        commands.push*spinScale,commands.sweep*spinScale);
-    }
+    airbornePush(pulses,1-pop,0,width,x,z,down,commands.forward*down,commands.side*spinScale*guideScale,drag);
     if (commands.scoop && catchScale>0) {
       for (const i of [1-pop,pop]) {
         const {x,z}=stancePoint(settings.landing[i],i,-1);
         const front=i!==pop;
         const across=front ? commands.frontPressure : commands.backPressure;
-        airbornePush(returns,i,null,37,x,z+across,(front ? commands.front : commands.back)*catchScale,
-          (front ? commands.frontX : commands.backX)*catchScale,(front ? commands.frontZ : commands.backZ)*catchScale);
-        returns.at(-1).brakeRadius=.175*settings.shoe;
+        const stroke=airbornePush(returns,i,null,front ? 37 : 20,x,z+across,(front ? commands.front : commands.back)*catchScale,
+          front ? commands.frontX*catchScale : 0,front ? commands.frontZ*catchScale : 0);
+        stroke.passive=!front;
+        stroke.brakeRadius=.175*settings.shoe;
       }
     } else if ((trick===2 || trick===3) && catchScale>0) {
       airbornePush(returns,pop,null,24,end*settings.landing[pop].x,commands.rearZ,
@@ -258,7 +251,7 @@ function flipEntry(result,rear,guide) {
 // The guide has already leveled the deck on the rise. Intercept the
 // incoming truck on the forefoot near the apex, leaving room to brake.
 function shoveEntry(result,guide,shoe) {
-  const span=.22*shoe, dt=guide.width/1000;
+  const span=.165*shoe, dt=guide.width/1000;
   const f=result.at(result.release);
   for (let t=result.release;t<result.land;t++) {
     result.at(t,f);
@@ -296,15 +289,15 @@ function intercept(run,result,config,settings) {
   if (f.gap<.035 || !meetShoe(first,f,time,strike,settings,shove)) return null;
   const pulses=[...config.pulses,first];
   run.integrate(pulses,run.duration);
-  // Rear contact on a shove needs both truck alignment under the shoe
-  // and at least a quarter of the front half-sine impulse (width/3).
+  // The rear foot can settle when the truck reaches the narrower pad
+  // under the ball. Do not schedule a second stroke off the front pulse.
   // On flips the second shoe waits for the low rail to rise.
   for (let t=time+1;t<land;t++) {
     run.at(t,f);
     if (f.gap<=0 || upright(f)<Math.cos(catchTilt)) break;
     if (shove) {
       if (Math.cos(f.yaw)>=0) break;
-      if (t-time<first.width/3 || Math.abs(Math.sin(f.yaw))*axleX>.12*settings.shoe) continue;
+      if (Math.abs(Math.sin(f.yaw))*axleX>.095*settings.shoe) continue;
     } else {
       if (f.lx*second.point[2]>=0) break;
       if (Math.sin(f.roll)*second.point[2]>.006) continue;

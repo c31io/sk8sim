@@ -298,7 +298,7 @@ export function planFlight(model,grips,seed,constrain,body,feet) {
         // On a shove, the truck sweeps into the sole, not vice versa.
         if (shove) grip.position.z=foot.position.z;
         foot.position.lerp(grip.position,align);
-        if (shove) foot.quaternion.slerp(grip.quaternion,align);
+        if (shove) foot.quaternion.slerp(grip.quaternion,smooth(1-left/25));
       } else {
         foot.position.copy(grip.position);
         foot.quaternion.copy(grip.quaternion);

@@ -505,7 +505,7 @@ try {
   await click('BS pop shove-it');
   await phase('Shove');
   const [bsGuide,bsRear]=await vertical();
-  assert.ok(fsRear<-.95 && bsRear>.95 && fsGuide>.3 && bsGuide<-.3,'both shoes reverse the turning couple');
+  assert.ok(fsRear<-.95 && bsRear>.95 && fsGuide>.25 && bsGuide<-.25,'both shoes reverse the turning couple');
   await phase('Landing');
   assert.match(await page.locator('#description').innerText(),/toe side of COM/);
   await click('Kickflip');

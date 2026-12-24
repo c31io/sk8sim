@@ -86,10 +86,22 @@ static void solve(Body *b,Axes a,Constraint *c,double target,double min,double m
 typedef struct {
     double start, duration; // ms; optionally relative to first wood strike
     V point, force;          // body point relative to COM, peak force in world N
-    double foot, onStrike, shape; // half-sine, flat or sampled
-    double slide, rise; // travel along the kick during contact, in deck axes
+    double foot, onStrike, shape;
+    double slide, rise, across; // pressure travel in deck axes
     double brakeRadius; // effective radius of a torsional grip patch, m
 } Pulse;
+enum { halfSine, flat, sampled, scoop, passive };
+
+static double envelope(Pulse p,double u) {
+    // A continuous scoop builds as the tail rises, then unloads once.
+    // Integral of u³(1-u) is 1/20; retain the half-sine's 2/pi area.
+    if (p.shape==scoop) return 40/pi*u*u*u*(1-u);
+    return p.shape==flat ? 1 : sin(pi*u);
+}
+static V pressurePoint(Pulse p,double u) {
+    double offset=(p.shape==scoop ? u*u*u : u)-.5;
+    return add(p.point,mul((V){p.slide,p.rise,p.across},offset));
+}
 typedef struct {
     V p,v,L; Q q;
     double rolling, restitution, gravity;
@@ -409,14 +421,10 @@ static double integrate(int count,int end,int resume,int trial) {
             double elapsed=ms+.25-p.start-(p.onStrike ? strike : 0);
             if (elapsed<0 || elapsed>=p.duration) continue;
             int side=p.foot==0 ? 0 : 1;
-            double factor=p.shape==2 ? curves[side][(int)(elapsed*2)] :
-                          p.shape==1 ? 1 : sin(pi*elapsed/p.duration);
+            double u=elapsed/p.duration;
+            double factor=p.shape==sampled ? curves[side][(int)(elapsed*2)] : envelope(p,u);
             V force=mul(p.force,factor);
-            if (p.slide) {
-                double u=elapsed/p.duration-.5;
-                p.point.x+=u*p.slide;
-                p.point.y+=u*p.rise;
-            }
+            if (p.slide || p.across) p.point=pressurePoint(p,u);
             // Hold the approach lean between smooth entry and release.
             // Leave the last 40% of the drive for the hangers to settle.
             double unwind=.6*initial.gripUntil;
@@ -427,6 +435,15 @@ static double integrate(int count,int end,int resume,int trial) {
             }
             if (sideways) force=(V){forward*force.x-sideways*force.z,force.y,sideways*force.x+forward*force.z};
             V r=rotate(a,p.point);
+            if (p.shape==passive) {
+                // The settling foot supplies pressure, not another shove.
+                // Regularized friction against the moving patch in the
+                // rider frame: zero at rest, dissipative in either direction.
+                V v=sub(add(b.v,cross(invI(a,b.L),r)),rider.v);
+                double drag=.74*force.y/sqrt(.08*.08+v.x*v.x+v.z*v.z);
+                force.x=drag*v.x;
+                force.z=drag*v.z;
+            }
             shoes[side].point=r;
             shoes[side].load-=force.y;
             push[side]=add(push[side],force);
@@ -452,6 +469,8 @@ static double integrate(int count,int end,int resume,int trial) {
                 Frame *f=frames+step/2;
                 f->position=position; f->q=b.q; f->momentum=b.L;
                 f->velocity=b.v; f->rider=rider;
+                f->leftX=push[0].x; f->leftZ=push[0].z;
+                f->rightX=push[1].x; f->rightZ=push[1].z;
                 f->leftTwist=twist[0]; f->rightTwist=twist[1];
             }
             rider.p=add(rider.p,mul(rider.v,dt));

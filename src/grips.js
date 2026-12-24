@@ -63,11 +63,9 @@ export function gripPlan(model) {
     const sliding = !foot.pop && guide && strike>slideStart;
     const shove = rear && strike>slideStart;
     const off = shove || sliding ? strike+guide.start+guide.width : foot.pop ? snap+model.popWidth : slideStart;
-    const push = foot.pop ? rear : guide;
-    const scoop = shove ? push.force[2]*push.width*2/(1000*Math.PI) : 0;
     const flick = sliding && flip ? (trick===2 ? -1 : 1)*hand*spinScale : 0;
     const kick=trick===2 && flick!==0;
-    const twist = shove ? .10*Math.sign(foot.x)*scoop : end*flick*(kick ? .15 : .30);
+    const twist = end*flick*(kick ? .15 : .30);
     const bearing=bone ? forefoot : outside;
     const edge = trick===2 ? toe : trick===3 ? heel : bearing;
     const tip = new Vector3(sign*edge.x*shoe,0,edge.z*shoe);
@@ -114,17 +112,18 @@ export function gripPlan(model) {
       // Roll the staggered setup onto the loaded toe before lifting
       // the heel. The scoop starts from the actual pressure point.
       const pad=shove && foot.pop ? smooth((time-snap+110)/80) : 0;
-      if (pad) z=mix(z,rear.point[2],pad);
+      if (pad) {
+        const u=Math.max(0,(time-strike)/rear.width)**3;
+        x+=rear.slide*u;
+        z=mix(z,rear.point[2]+rear.across*(u-.5),pad);
+      }
       if (sliding) {
         const u=(time-slideStart)/(strike-slideStart);
         stroke=Math.max(0,Math.min(1,(time-strike-guide.start+.25)/guide.width));
         x=mix(x,guide.point[0]-guide.slide/2,smooth(u))+stroke*guide.slide;
         z=mix(z,guide.point[2],smooth((u-.3)/.7));
-        if (!shove) angle+=twist*smooth((time-snap)/(off-snap));
+        angle+=twist*smooth((time-snap)/(off-snap));
       }
-      // Wind up as the pop unloads, keeping both contact dots on the
-      // wood through the coupled shove instead of lifting the rear early.
-      if (shove) angle+=twist*smooth((time-slideStart)/(off-slideStart));
       const setup=!sliding || shove || time<=snap;
       planted(out,frame,x,z,angle,setup);
       if (sliding && !shove && time>=strike) {
@@ -181,14 +180,13 @@ export function gripPlan(model) {
       clearRim(take,departure,false);
     }
     contact(from,release,off);
-    // The rear toe follows the wood from the rebound to the later
-    // pitch check. Only the guide is free after the first impulse.
-    const check=shove && foot.pop && spinScale && model.pulses.find(p=>p.strike && p.foot===i && p.start>0);
-    const free=check ? strike+check.start+check.width : off;
-    const unload=check ? at(free) : release;
+    // Once the guide lifts, the same toe contact rolls toward the bolts.
+    const scooping=shove && foot.pop;
+    const free=scooping ? strike+rear.width : off;
+    const unload=scooping ? at(free) : release;
     const startToe=anchor.z;
     let vx,vy,vz;
-    if (check) {
+    if (scooping) {
       first.quaternion.set(release.qx,release.qy,release.qz,release.qw).invert().multiply(from.quaternion);
       if (intercept) {
         const before=at(free-1);
@@ -205,13 +203,15 @@ export function gripPlan(model) {
       }
     }
     function scoopThrough(out,frame,time) {
-      const u=smooth((time-off)/(strike+check.start-off));
-      const x=mix(push.point[0],check.point[0],u), z=mix(push.point[2],check.point[2],u);
-      // Let the ankle unwind as the grip turns beneath the toe pad.
-      planted(out,frame,x,z,initial-.75*frame.yaw,true);
-      out.quaternion.multiply(rotation.setFromAxisAngle(lateral,.60));
+      const u=smooth((time-off)/(free-off)), offset=((time-strike)/rear.width)**3-.5;
+      const x=rear.point[0]+rear.slide*offset, z=rear.point[2]+rear.across*offset;
+      // Turn the tail under the ankle. The backside sweep rolls back
+      // onto the forefoot; frontside comes off the tip of the toe.
+      const backside=trick===5;
+      planted(out,frame,x,z,initial-frame.yaw,true);
+      out.quaternion.multiply(rotation.setFromAxisAngle(lateral,backside ? .18 : .60));
       if (u<1) out.quaternion.slerp(rotation.multiplyQuaternions(board,first.quaternion),1-u);
-      anchor.set(0,0,mix(startToe,.269*shoe,u));
+      anchor.set(0,0,mix(startToe,(backside ? .08 : .269)*shoe,u));
       out.position.sub(shift.copy(anchor).applyQuaternion(out.quaternion));
       clearRim(out,frame,false);
     }
@@ -224,7 +224,7 @@ export function gripPlan(model) {
     // position to the strike. Interpolating in the rotating deck frame
     // instead would add the board's angular velocity to the ankle's.
     function pushOff(out,frame,time) {
-      if (check && time>off) return scoopThrough(out,frame,time);
+      if (scooping && time>off) return scoopThrough(out,frame,time);
       if (!sliding || time<=snap || time>=strike) return contact(out,frame,time);
       const u=(time-snap)/(strike-snap);
       // Keep the guide flat until late in the handoff, then bank
@@ -376,21 +376,21 @@ export function gripPlan(model) {
     function freeAnkle(u) {
       anchor.copy(releaseAnchor).lerp(anklePivot,smooth(u/.2)).multiplyScalar(1-smooth((u-.5)/.35));
     }
-    const sweep=shove && foot.pop ? (trick===5 ? hand : -hand)*.115*spinScale : 0;
+    const sweep=scooping ? (trick===5 ? hand : -hand)*.115*spinScale : 0;
     const stages={free,meet,launch,seat:target ? seat : null,anchor,releaseAnchor,kick};
     if (shove && intercept) {
       // The guide clears the pocket first. The rear toe leaves the rising
       // tail later, sometimes already on the side it needs to clear.
       const x0=from.position.x+startX, z0=from.position.z+startZ;
-      const outside=check && sweep*z0>0;
-      const crest=check ? (outside ? .31 : .46) : .53;
-      const peak=to.position.y+(check ? .32 : .38)*shoe;
+      const outside=scooping && sweep*z0>0;
+      const crest=scooping ? (outside ? .31 : .46) : .53;
+      const peak=to.position.y+(scooping ? .32 : .38)*shoe;
       const track=meet-30, travel=track-free;
       // Intercept the future grip in the rider's travel frame. Following
       // the current truck sideways would take the feet past the catch.
-      const reachZ=glide(flight,.22*flight,z0,to.position.z+endZ,check ? vz : 0,0,.35);
+      const reachZ=glide(flight,.22*flight,z0,to.position.z+endZ,scooping ? vz : 0,0,.35);
       let reachX;
-      if (check && travel>0) {
+      if (scooping && travel>0) {
         // Match the moving grip over the last 30 ms. Sample its position
         // and tangent in the same rider-relative frame as the releasing toe.
         const sample={};
@@ -416,7 +416,7 @@ export function gripPlan(model) {
         board.set(frame.qx,frame.qy,frame.qz,frame.qw);
         shift.copy(grip.position).applyQuaternion(board);
         const follow=smooth((u-.10)/.74);
-        if (check) {
+        if (scooping) {
           if (time<track) {
             // Splay the knee for heel clearance, unwinding before tracking.
             out.position.x=frame.riderX-frame.x+reachX(dt)+end*.055*fold*(1-smooth(dt/travel));
@@ -426,14 +426,15 @@ export function gripPlan(model) {
           out.position.x=mix(frame.riderX-frame.x+x,shift.x,follow);
         }
         // Pick up the grip's lateral velocity only as the pad engages.
-        out.position.z=mix(frame.riderZ-frame.z+reachZ(dt),shift.z,smooth(1-(meet-time)/25));
+        const engage=smooth(1-(meet-time)/25);
+        out.position.z=mix(frame.riderZ-frame.z+reachZ(dt),shift.z,engage);
         // Carry the loaded toe's vertical speed into a single lift, with
         // zero vertical speed at the crest and no pause on the way down.
         if (fall>=0) out.position.y=mix(peak,to.position.y,fall*fall);
-        else if (check) out.position.y=mix(from.position.y,peak,fold)+vy*dt*(1-rise)**2;
+        else if (scooping) out.position.y=mix(from.position.y,peak,fold)+vy*dt*(1-rise)**2;
         else out.position.y=mix(peak,from.position.y,(1-rise)**2);
-        out.quaternion.slerpQuaternions(from.quaternion,airborne,smooth(u/(check ? .5 : .45))).slerp(to.quaternion,drift);
-        if (follow) out.quaternion.slerp(rotation.multiplyQuaternions(board,grip.quaternion),follow*follow);
+        out.quaternion.slerpQuaternions(from.quaternion,airborne,smooth(u/(scooping ? .5 : .45))).slerp(to.quaternion,drift);
+        if (engage) out.quaternion.slerp(rotation.multiplyQuaternions(board,grip.quaternion),engage);
       }};
     }
     const alignFrom=descending ? .5 : flip ? 1-48/flight : .60;
@@ -447,7 +448,7 @@ export function gripPlan(model) {
     // it back over the rising rail. Reach is relative to the rider.
     const sideReach = (kick ? .175 : .12)*flick+sweep;
     const alongReach = (kick ? -.22 : -.275)*end*Math.abs(flick);
-    const ankleFlick = (kick ? -.36 : -.24)*hand*flick+.025*scoop;
+    const ankleFlick = (kick ? -.36 : -.24)*hand*flick;
     const bankFlick = trick===3 ? -.45*end*flick : twist;
     return {...stages,prior(out,frame,time) {
         const u=Math.min(1,(time-free)/flight);

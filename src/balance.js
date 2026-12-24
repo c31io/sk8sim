@@ -43,7 +43,7 @@ export function balancePose(bind,legs) {
   const size=13, stride=size+1;
   const params=[], r=new Float64Array(size), A=new Float64Array(size*stride);
   let plan,pass,overhead;
-  let extension=0,bone=0,coordination=0,ollie=false,flip=false,pointToe=0,catchFold=0;
+  let extension=0,bone=0,coordination=0,ollie=false,flip=false,pointToe=0;
   let kick,shove,ready,flick,followThrough;
   function variable(low,high,weight) {
     const p={low,high,weight,value:0,step:0,blocked:false,axis:new Vector3(),jac:new Float64Array(size)};
@@ -365,10 +365,7 @@ export function balancePose(bind,legs) {
           l.tilt.low=-l.tilt.high;
         }
       }
-      if (!i) {
-        l.bend.high=Math.min(l.bend.high,(38-88*pointToe)*rad);
-        l.flex.high=Math.min(l.flex.high,(150-14*catchFold)*rad);
-      }
+      if (!i) l.bend.high=Math.min(l.bend.high,(38-88*pointToe)*rad);
       // Keep the scooping toe loaded after the guide lifts. During a
       // kickflip, blend out of the toe pivot without a cusp at handoff.
       const roll=l.rollRoom || 0;
@@ -382,7 +379,7 @@ export function balancePose(bind,legs) {
       if (seed) continue;
       l.toe.value=l.pitch.value=l.roll.value=0;
       foot.copy(soles[i].quaternion);
-      l.flex.value=Math.min(leg.flex,l.flex.high);
+      l.flex.value=clamp(leg.flex,l.flex.low,l.flex.high);
       l.bend.value=clamp(leg.bend,l.bend.low,l.bend.high); l.tilt.value=-leg.bank;
       q.copy(foot).multiply(spin.setFromAxisAngle(X,l.bend.value)).multiply(spin.setFromAxisAngle(Z,l.tilt.value)).invert();
       plane.crossVectors(delta.subVectors(leg.hip,leg.knee),along.subVectors(leg.knee,leg.ankle)).applyQuaternion(q);
@@ -533,6 +530,8 @@ export function balancePose(bind,legs) {
     flip=(model.trick===2 || model.trick===3) && model.strike>0;
     kick=flip && model.trick===2;
     shove=model.trick>=4;
+    const scoop=shove && model.pulses.find(p=>p.scoop);
+    const toeOff=scoop ? model.strike+scoop.width : -1;
     // Resolve the extension into the strike on the 5 ms half-step of
     // the inverse-dynamics stencil, including when the trucks are leaned.
     const dt=5, last=Math.ceil(model.finish/dt);
@@ -578,6 +577,9 @@ export function balancePose(bind,legs) {
     const maxFold=meet+(model.drag ? model.returns[0].width/2 : 0);
     const {landing}=model;
     function poseAt(t,body,soles,seed,out,deckY,start) {
+      // Popping down and sweeping the tail are one loaded action.
+      // Keep flexion in reserve throughout, not just after rebound.
+      links[1].flex.low=(t>=model.snap && t<=toeOff ? 40 : 5)*rad;
       // The loaded stance already sets the pelvis heading from both
       // feet. Don't counter-turn the waist (and tail) to accommodate
       // the open shoulders. Free that correction as the rider unloads.
@@ -612,7 +614,6 @@ export function balancePose(bind,legs) {
           pointToe=ease(1+(t-model.strike)/120)*ease(1+(through-t)/100);
         }
       }
-      if (model.trick>=4 && model.catchTime) catchFold=1-ease((Math.abs(t-meet)-10)/115);
       const watch=(model.trick ? .81 : .94)*ease((t-model.snap)/Math.max(1,focus-model.snap))*(1-rise);
       if ((watch || model.drag || kick) && deckY===undefined) deckY=model.at(t,frame).y;
       contacts.limits(t,body,soles,deckY,seed,plan || out);

@@ -20,7 +20,7 @@ export async function dynamics(bytes) {
   const raw = view(wasm.samples(),3201*fields.length);
   const curves=[0,1].map(i=>view(wasm.curve(i),3200));
   const initial = view(wasm.state(),31);
-  const stride=14;
+  const stride=15;
   const commands = view(wasm.inputs(),wasm.capacity()*stride);
   const optimizer=shooting(wasm,view);
   panels(view(wasm.airfoil(),64*7));
@@ -62,12 +62,13 @@ export async function dynamics(bytes) {
     }
   }
   function integrate(pulses,duration,resume=0,trial=false,linear=false) {
-    pulses.forEach(({start,width,point,force,foot=0,strike=false,flat=false,curve,slide=0,rise=0,brakeRadius=0},i) => {
+    pulses.forEach(({start,width,point,force,foot=0,strike=false,flat=false,curve,scoop,passive,slide=0,rise=0,across=0,brakeRadius=0},i) => {
       if (curve) {
         if (curve.length!==2*width) throw new RangeError('Expected two force samples per millisecond');
         curves[foot].set(curve);
       }
-      commands.set([start,width,...point,...force,foot,+strike,curve ? 2 : +flat,slide,rise,brakeRadius],i*stride);
+      const shape=passive ? 4 : scoop ? 3 : curve ? 2 : +flat;
+      commands.set([start,width,...point,...force,foot,+strike,shape,slide,rise,across,brakeRadius],i*stride);
     });
     if (trial) return wasm.flight(pulses.length,duration,linear);
     const strike = wasm.simulate(pulses.length,duration,resume);

@@ -9,7 +9,8 @@ const orientation=new Quaternion(), normal=new Vector3();
 // part of toe-off if it overlaps the scoop. Reserve a little grip between
 // samples, as for the ollie's slide. Return excess shear in N.
 function slip(p,u,f) {
-  const x=p.point[0]+p.slide*(u-.5), z=p.point[2], h=.0001;
+  const offset=(p.scoop ? u*u*u : u)-.5;
+  const x=p.point[0]+p.slide*offset, z=p.point[2]+p.across*offset, h=.0001;
   const nx=(profile(x-h,z)-profile(x+h,z))/(2*h);
   const nz=(profile(x,z-h)-profile(x,z+h))/(2*h);
   normal.set(nx,1,nz).normalize().applyQuaternion(orientation.set(f.qx,f.qy,f.qz,f.qw));
@@ -37,11 +38,13 @@ export function spinFlight(trick,seed,evaluate) {
   vary('front',.05,.1);
   if (shove) {
     vary('scoop',.025);
-    vary('check',.05,.1);
-    vary('push',.05);
-    vary('sweep',.05);
-    vary('back',.08,.1);
-    for (const key of ['frontX','backX','frontZ','backZ']) vary(key,.06);
+    vary('push',.04);
+    vary('back',.04,.1);
+    vary('frontX',.04);
+    vary('frontZ',.04);
+    for (const key of ['frontPressure','backPressure']) vary(key,.002,-.024,.024);
+    vary('edge',.002,-.06,.06);
+    vary('scoopZ',.002,-.04,.04);
   } else {
     vary('rearSide',.04);
     vary('frontSide',.04);
@@ -71,8 +74,9 @@ export function spinFlight(trick,seed,evaluate) {
     for (let i=0;i<x.length;i++) commands[controls[i].key]=x[i];
     commands.forward/=commands.guide;
     const m=evaluate(commands), {at,catchTime,land,returns}=m;
-    if (catchTime===null || returns.length!==2 || !m.wheels || m.obstacle.clearance===null ||
-        (shove && m.level===null) || returns[1].grip.plant+returns[1].width>=land) {
+    const stop=catchTime!==null && returns.length===2 ?
+      Math.max(returns[0].grip.plant+returns[0].width,returns[1].grip.plant+returns[1].width) : land;
+    if (!m.wheels || m.obstacle.clearance===null || (shove && m.level===null) || stop>=land) {
       // A missed contact has no valid articulated stencil. Keep the active
       // residual dimension for the line search and reject this step.
       r.length=rows;
@@ -88,31 +92,25 @@ export function spinFlight(trick,seed,evaluate) {
       (f.x-f.riderX)/.002,(f.z-f.riderZ-(shove ? settings.feet[1].z : 0))/.003,
       (f.vx-f.riderVx)/.16,(f.vz-f.riderVz)/(shove ? .025 : .045),(m.obstacle.clearance-.018)/.003);
     if (shove) {
-      // A hard two-foot check can drive the deck to the ground while
-      // the legs are still extending. Aim for the soft-knee riding height
-      // at truck contact, interpolating the last fraction of a millisecond.
+      // Leave enough bend to absorb the landing. Interpolate the last
+      // fraction of a millisecond before the wheels take load.
       const reach=f.riderY-.082-f.riderVy*(f.y-.082)/f.vy;
-      r.push((reach-.922)/.0015,(commands.front+commands.back)/5);
-      // Cross level while the tail is still under pressure. A late
-      // crossing on the descent is not a level turn on the way up.
-      const check=m.pulses.at(-1), start=m.strike+check.start;
-      at(start+check.width*2/3,f);
-      r.push(f.pitch/.016,f.roll/.04);
-      at(start+check.width*5/6,f);
-      r.push(Math.max(0,f.pitch+.003)/.003);
+      r.push((reach-.912)/.0015,(commands.front+commands.back)/5);
+      // Cross level by toe-off, not late on the way down.
+      at(m.strike+m.pulses[first].width,f);
+      r.push(f.pitch/.008,f.roll/.02,(f.pitch+.002)/.0008);
     }
     at(catchTime,f);
-    r.push(f.vy/(shove ? .012 : .32),f.pitch/.11);
+    r.push(f.vy/(shove ? .008 : .32),f.pitch/(shove ? .008 : .11));
     if (shove) {
-      r.push(Math.max(0,.01-f.pitch)/.004,f.roll/.04);
-      // Turn flat after clearing the rising truck. Keep yaw checked from
-      // the end of the braking stroke through the descent.
+      r.push(f.roll/.01);
+      // Keep the free turn and the front-foot catch in the same plane.
       for (let j=0;j<=5;j++) {
         at(m.level+(catchTime-m.level)*j/5,f);
         r.push(f.pitch/.08,f.roll/.08);
       }
-      at(returns[1].grip.plant+returns[1].width,f);
-      r.push(Math.sin(f.yaw)/.004,f.pitch/.13,f.roll/.065);
+      at(stop,f);
+      r.push(Math.sin(f.yaw)/.004,f.pitch/.016,f.roll/.016);
     }
     let knot=origin, index=0;
     for (let i=first;i<m.pulses.length+returns.length;i++) {

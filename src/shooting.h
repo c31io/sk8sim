@@ -76,8 +76,8 @@ EXPORT(demand) double *supportDemand(int i,double t,double u,int anchor) {
     Pulse p=pulses[i/3];
     Frame *f=frames+(int)t;
     double w=t-(int)t;
-    p.point.x+=p.slide*(u-.5);
-    p.point.y+=p.rise*(u-.5)-deck;
+    p.point=pressurePoint(p,u);
+    p.point.y-=deck;
     Axes a=axes(f->q);
     V before=add(sub(f->position,f->rider.p),rotate(a,p.point));
     V after=add(sub(f[1].position,f[1].rider.p),rotate(axes(f[1].q),p.point));
@@ -86,7 +86,13 @@ EXPORT(demand) double *supportDemand(int i,double t,double u,int anchor) {
     V d=sub(pad,reference[i]);
     #define predict(field) add(s->nominal.field,rotate((Axes){s->dx.field,s->dy.field,s->dz.field},d))
     V gap=predict(closure), angles=predict(angles);
-    V force=mul(p.force,sin(pi*u));
+    V force=mul(p.force,envelope(p,u));
+    if (p.shape==passive) {
+        // Shear is solved in the integrator, not a shooting control.
+        const Frame *next=f+1;
+        force.x=p.foot ? f->rightX+w*(next->rightX-f->rightX) : f->leftX+w*(next->leftX-f->leftX);
+        force.z=p.foot ? f->rightZ+w*(next->rightZ-f->rightZ) : f->leftZ+w*(next->leftZ-f->leftZ);
+    }
     double twist=p.foot ? f->rightTwist : f->leftTwist;
     double next=p.foot ? f[1].rightTwist : f[1].leftTwist;
     V couple=mul(a.y,twist+w*(next-twist));

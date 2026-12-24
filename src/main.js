@@ -293,7 +293,9 @@ function breakdown(m, seek) {
   const phases = [[0,'Jump',`${m.lead ? 'Right' : 'Left'} foot leads the shared push. Both feet drive the skater upward.`,m.driveTime]];
   if (pop) {
     phases.push([m.snap,'Transfer',`${guide.side} foot unloads as the ${pop.side} foot snaps. ${m.overlap} ms of overlap.`,m.snap+m.overlap/2]);
-    phases.push([m.snap+m.overlap,'Pop',`The ${pop.side} foot snaps the ${m.end>0?'nose':'tail'} down as the ${guide.side} foot lifts.`]);
+    const popAction=m.trick>=4 ? `Keep the ${pop.side} knee bent. Push the tail down before sweeping it sideways.` :
+      `The ${pop.side} foot snaps the ${m.end>0?'nose':'tail'} down as the ${guide.side} foot lifts.`;
+    phases.push([m.snap+m.overlap,'Pop',popAction]);
     if (m.strike >= 0) {
       const pulse = m.pulses.find(p=>p.strike && !m.feet[p.foot].pop);
       if (m.trick>=4) {
@@ -341,7 +343,7 @@ function breakdown(m, seek) {
         } else if (m.trick>=4) {
           const x=m.returns[0].point[0];
           const rear=m.returns[1]?.grip;
-          const follow=rear ? ` ${pop.side} foot joins ${rear.plant-t} ms later to check the turn.` : ` ${pop.side} foot misses the rail.`;
+          const follow=rear ? ` ${pop.side} foot settles ${rear.plant-t} ms later without another shove.` : ` ${pop.side} foot misses the rail.`;
           const inspect=t+Math.floor(rear ? (rear.plant-t)/2 : m.returns[0].width/2);
           phases.push([t,'Catch',`Front (${guide.side}) foot catches ${Math.round(Math.abs(x)*1000)} mm toward the ${x>0?'nose':'tail'}.${follow}`,inspect]);
         } else {

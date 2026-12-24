@@ -1,6 +1,19 @@
 // Takeoff and contact geometry for regular, nose-first riding on smooth ground.
 // Airborne impulses only initialize the coupled shooting solve. Snap in N,
 // offsets in m, forward/down ratio unitless, other loads in N·s.
+// Mirror only the starting guess. Each direction gets its own joint
+// loads, airborne fit and velocity-dependent rear contact.
+function shove(sign) {
+  return {
+    snapForce:992.286922725154, travel:-5.95, guide:.797264029090, forward:10.441049116949,
+    pocket:.338174946520, edge:sign*.024066045910, side:-sign*2.443890002472,
+    rear:4.019198157398, push:-.722072050092, scoop:sign*2.897876187375,
+    slide:.062631149187, scoopZ:-sign*.023963132936,
+    front:3.832095159422, back:4.145411444167, frontX:.684510442794, frontZ:sign*2.453021147187,
+    frontPressure:sign*.022723410004, backPressure:-sign*.024
+  };
+}
+
 const reference=[
   {travel:.2},
   {snapForce:1038,travel:-1.024},
@@ -14,20 +27,7 @@ const reference=[
     edge:.04642309730193, side:.313432259191, rear:1.964206573333, front:.812684020007,
     rearSide:-.277908000375, frontSide:.136728039223, balance:.009774564363635, rearZ:-.085, frontZ:-.085
   },
-  { // FS pop shove-it
-    snapForce:992.286922725154, travel:-5.343804720903, guide:1.307734916797, forward:5.343809535697,
-    edge:.025161185528997, side:-2.344689412623, scoop:.475892475096, rear:.565296855102,
-    check:2.979466877094, push:.180524095098, sweep:2.231824447295, checkZ:-.028458569093844,
-    front:5.40234328, back:6.643503453, frontX:-2.295898917, backX:2.147943258,
-    frontZ:2.40184623, backZ:-2.716409784, frontPressure:.019979550708, backPressure:-.021093362751
-  },
-  { // BS pop shove-it
-    snapForce:992.809728395516, travel:-5.316633745319, guide:1.311222363535, forward:5.34842444507,
-    edge:-.025105577084093, side:2.351152096206, scoop:-.470951071149, rear:.580761662478,
-    check:2.958808295832, push:.125908540826, sweep:-2.21904575353, checkZ:.027976997175311,
-    front:5.402383859, back:6.496133, frontX:-2.321757842, backX:2.110082662,
-    frontZ:-2.376770828, backZ:2.648197132, frontPressure:-.020203240364, backPressure:.021583028985
-  }
+  shove(1), shove(-1)
 ];
 
 export function inputs(trick) {

@@ -168,8 +168,8 @@ function checkShoveApproach(m,id) {
   const entry=m.at(m.catchTime);
   assert.ok(Math.abs(entry.yaw)*deg>160 && Math.abs(entry.yaw)<Math.PI &&
     Math.abs(entry.vy)<.04 && m.height-entry.y<.001,`${id}: catch the incoming truck at the apex`);
-  const second=m.returns[1];
-  const end=second.grip.plant+second.width;
+  const [first,second]=m.returns;
+  const end=Math.max(first.grip.plant+first.width,second.grip.plant+second.width);
   for (const [i,grip] of m.landing.feet.entries()) {
     const f=m.at(grip.plant);
     m.poseAt(joints,f,grip.plant);
@@ -184,17 +184,41 @@ function checkShoveApproach(m,id) {
     const f=m.at(t);
     assert.ok(Math.hypot(f.pitch,f.roll)*deg<6,`${id}: stay level through the free turn at ${t}`);
   }
-  assert.ok(entry.pitch*m.end<0 && Math.abs(entry.pitch)*deg<6 && Math.abs(entry.roll)*deg<4,
-    `${id}: reach over the slightly lowered truck at catch`);
-  const body=checkBody(m,m.catchTime+10);
   const rear=m.feet.findIndex(foot=>foot.pop);
-  const trail=body.legs[rear], guide=body.legs[1-rear];
-  assert.ok(trail.knee.y>trail.hip.y+.06 && trail.flex>guide.flex+.15 &&
-    (guide.hip.x-guide.ankle.x)*m.end>.17,`${id}: tuck the rear knee and reach over the lowered truck`);
+  // No second scoop. From rebound to free spin the rear shear builds
+  // to a single peak, then goes to zero without a re-application.
+  let previous=0, unloading=false;
+  const sweep=(m.trick===5 ? -1 : 1)*m.settings.hand;
+  for (let t=m.snap;t<m.catchTime;t++) {
+    const f=m.at(t), shear=sweep*f.rightForceZ;
+    if (t<=m.strike || shear>0) {
+      const knee=checkBody(m,t).legs[rear];
+      assert.ok(knee.flex*deg>=39.99,`${id}: straightened the scoop knee at ${t}`);
+    }
+    if (f.tailLoad+f.noseLoad>0) {
+      assert.ok(!shear && !f.leftForceZ,`${id}: swept the tail on loaded wheels at ${t}`);
+    }
+    if (shear<previous) unloading=true;
+    assert.ok(shear>=0 && (!unloading || shear<=previous),`${id}: reversed or repeated the scoop at ${t}`);
+    previous=shear;
+  }
+  assert.ok(unloading && !previous,`${id}: release the rear toe before the catch`);
+  const legs=checkBody(m,m.catchTime).legs;
+  assert.ok(Math.abs(legs[0].flex-legs[1].flex)*deg<10,`${id}: catch without forcing the guide leg straight`);
+  for (let t=m.catchTime;t<=end;t++) {
+    const f=m.at(t);
+    assert.ok(Math.hypot(f.pitch,f.roll)*deg<1,`${id}: catch tipped the deck at ${t}`);
+    if (t<second.grip.plant || t+1>=second.grip.plant+second.width) continue;
+    // Work against the moving pad, including its velocity from yaw.
+    const next=m.at(t+1);
+    const vx=f.vx-f.riderVx+1000*(next.rightPointX-f.rightPointX);
+    const vz=f.vz-f.riderVz+1000*(next.rightPointZ-f.rightPointZ);
+    assert.ok(vx*f.rightForceX+vz*f.rightForceZ<=0,`${id}: rear foot drives the turn at ${t}`);
+  }
   for (let t=end;t<m.land;t++) {
     const f=m.at(t);
-    assert.ok(Math.abs(f.ly)<.06*Math.abs(entry.ly) && Math.abs(f.yaw)*deg>179 && Math.abs(f.pitch)*deg<8,
-      `${id}: hold the half-turn after both shoes check spin at ${t}`);
+    assert.ok(Math.abs(f.ly)<.06*Math.abs(entry.ly) && Math.abs(f.yaw)*deg>179 && Math.abs(f.pitch)*deg<1,
+      `${id}: hold the flat half-turn at ${t}`);
   }
   const shoes=m.feet.map(()=>({position:new Vector3(),quaternion:new Quaternion()}));
   const q=new Quaternion(), point=new Vector3();
@@ -212,6 +236,7 @@ function checkShoveApproach(m,id) {
         // Measure the whole recovery, not just the 470–540 ms crossover.
         // Remove rolling and lateral drift but retain the actual lift.
         point.set(ball.x+f.x-f.riderX,ball.y,ball.z+f.z-f.riderZ);
+        assert.ok(Math.abs(point.z)<.16,`${id}: rear foot chased the tail at ${t} ms`);
         if (peak>-Infinity) assert.ok(point.distanceTo(lastBall)<.005,
           `${id}: rear shoe moving faster than 5 m/s at ${t} ms`);
         lastBall.copy(point);
@@ -494,7 +519,7 @@ function checkMotion(m,id) {
       assert.ok(pad.distanceTo(new Vector3(0,0,.26*m.settings.shoe))<.012,`${id}: scoop off the toe pad`);
       assert.ok(frame[rear]>0 && frame[side]>0 && frame.leftForceZ*frame.rightForceZ<0,`${id}: both feet turn the board`);
       assert.ok(m.catchTime>m.release && m.catchTime<m.land-24,`${id}: no airborne guide catch`);
-      seek(Math.round(m.catchTime+12));
+      seek(Math.floor((m.catchTime+m.returns[1].grip.plant)/2));
       assert.ok(frame[side]>0 && !frame[rear] && frame.gap>.035,`${id}: guide catches first`);
       const target=m.landing.feet[i];
       const grip=pressure();
@@ -1277,7 +1302,8 @@ for (const [trick,id] of tricks.entries()) {
   for (const p of m.pulses) {
     if (!p.strike || p.start>0) continue;
     for (let t=Math.floor(m.strike)+1;t<endDrive && t<m.strike+p.width;t++) {
-      impulse+=.001*p.force[1]*Math.sin(Math.PI*(t+.25-m.strike)/p.width);
+      const u=(t+.25-m.strike)/p.width;
+      impulse+=.001*p.force[1]*(p.scoop ? 40/Math.PI*u**3*(1-u) : Math.sin(Math.PI*u));
     }
   }
   near(impulse-.00025*weight,m.jumpImpulse,.01);
@@ -1427,7 +1453,9 @@ assert.ok(Math.abs(relocated.at(relocated.catchTime+25).lz-afterCatch.lz)>.005,'
 const shifted=relocated.at(relocated.landing.rolling);
 assert.ok(Math.hypot(shifted.x-rolling.x,shifted.z-rolling.z)>.001,'stance must affect the path out of absorption');
 const rebalanced=relocated.at(relocated.finish);
-assert.ok(rebalanced.right>settled.right+5,'shortening the moment arm should transfer weight to that foot');
+// Moving the rear grip inward keeps the moment about the front grip.
+const stanceSpan=m=>m.landing.feet[1].x-m.landing.feet[0].x;
+near(rebalanced.right,settled.right*stanceSpan(normal)/stanceSpan(relocated),.5);
 near(rebalanced.left+rebalanced.right,settled.left+settled.right);
 shove.landing[0].x=.195;
 const shorter=simulate(4,shove);
