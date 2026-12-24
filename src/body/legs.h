@@ -201,7 +201,7 @@ void initLegs() {
     using namespace legs;
     const Settings& settings=model.settings;
     ankleOffset.set(0,.075,-.35*settings.shoe);
-    toePad.set(0,0,.269*settings.shoe);
+    toePad.set(0,0,popToeFraction*settings.shoe);
     minCos=cos(150*rad); maxCos=cos(5*rad);
     shortest=reach(minCos); longest=reach(maxCos);
     // Outward shoe angles use their difference for the toe bisector.

@@ -28,7 +28,7 @@ double mobility[8];
 Q travel;
 bool planning,overhead,refining,ollie,flip,kick,shove;
 int pass;
-double extension,bone,coordination,pointToe,kickWidth,ready,braced,flick,followThrough;
+double extension,popBend,bone,coordination,pointToe,kickWidth,ready,braced,flick,followThrough;
 double lowArm,highArm,openingWeight,popLoad,lift;
 V loadAxis,pad,acrossPush;
 
@@ -562,7 +562,7 @@ void prepareLeg(Link& l,const Leg& leg,const Sole& sole,double ground,double ris
     if (ollie || flip) {
         l.flex.high=min(l.flex.high,(150-(i ? 145*extension : 112*bone))*rad);
         if (i) {
-            l.bend.high=min(l.bend.high,(38-88*(kick ? extension : sq(extension)))*rad);
+            l.bend.high=min(l.bend.high,popBend);
             l.tilt.low=max(l.tilt.low,(-30+15*bone)*rad);
         } else {
             // Point the whole boot along the shin. At full toe reach

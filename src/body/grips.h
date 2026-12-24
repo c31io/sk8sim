@@ -150,7 +150,7 @@ struct Plan {
             out.quaternion.multiply(Q().setFromAxisAngle(X,(shove ? .96 : .52)*rise));
             // Roll over the toe pad instead of driving it through the wood
             // as the heel rises. The scoop continues from that same pivot.
-            anchor.set(0,0,shove ? shoe*.26*pad : shoe*.269*rise);
+            anchor.set(0,0,shove ? shoe*.26*pad : shoe*popToeFraction*rise);
             out.position.sub(V(anchor).applyQuaternion(out.quaternion));
         } else if (shove && time>=strike) {
             // Press the rising pocket with the outside forefoot, not the
@@ -186,7 +186,7 @@ struct Plan {
         planted(out,f,x,z,scoopHeading-f.yaw,true);
         out.quaternion.multiply(Q().setFromAxisAngle(X,backside ? .18 : .60));
         if (u<1) out.quaternion.slerp(board(f).multiply(first.quaternion),1-u);
-        g.anchor.set(0,0,mix(startToe,(backside ? .08 : .269)*shoe,u));
+        g.anchor.set(0,0,mix(startToe,(backside ? .08 : popToeFraction)*shoe,u));
         out.position.sub(V(g.anchor).applyQuaternion(out.quaternion));
         clearRim(out,f,false);
     }

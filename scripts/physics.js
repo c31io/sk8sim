@@ -99,6 +99,15 @@ function execute(trick) {
       const misalignment=ankleAxis.angleTo(link.flex.axis)*deg;
       assert.ok(misalignment<18,`${id}: rear knee and ankle diverged ${misalignment}° at ${t} ms`);
     }
+    // After the heel leaves the nose the rear knee is already folding.
+    // Check the actual line to the toe, not just the joint angle at pop.
+    const stroke=run.pulses.find(p=>p.strike && p.foot!==pop);
+    const toeLine=new Vector3();
+    for (let t=Math.ceil(run.strike+stroke.start+stroke.width);t<=Math.ceil(run.strike+run.popWidth);t++) {
+      const body=checkBody(run,t), leg=body.legs[pop], link=body.articulation.links[pop];
+      toeLine.set(0,0,.269*p.shoe).applyQuaternion(link.foot).add(joints[pop].position).sub(leg.ankle);
+      assert.ok(link.shin.angleTo(toeLine)*deg<5,`${id}: rear ankle folded during follow-through at ${t} ms`);
+    }
     // As the rear leg tucks and opens for the catch, the knee should
     // sweep back once, not dart toward the nose and reverse. Measure
     // in the rider's frame so travel and board drift cancel out.
@@ -110,9 +119,8 @@ function execute(trick) {
       previous=x;
     }
     assert.ok(backtrack<.015,`${id}: rear knee reversed ${backtrack*1000} mm approaching the catch`);
-    const flick=run.pulses.find(p=>p.strike && p.foot!==pop);
     for (const fraction of [.125,.5,.875]) {
-      const t=Math.round(run.strike+flick.start+fraction*flick.width);
+      const t=Math.round(run.strike+stroke.start+fraction*stroke.width);
       const {articulation}=checkBody(run,t);
       for (const {flex,thigh} of articulation.links) {
         // The hinge, unlike a foot heading, measures where the knee

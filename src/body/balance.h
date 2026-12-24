@@ -14,7 +14,7 @@ namespace projection {
 constexpr int dt=5;
 static int last,n;
 static const Stroke* scoop;
-static double toeOff,focus,meet,maxFold,guideFlight,toeRelease;
+static double toeOff,focus,meet,maxFold,guideFlight,toeRelease,straightBend;
 static bool catchSupport,heelCatch;
 static Body fitBody;
 static Sole fitFeet[2];
@@ -87,6 +87,13 @@ static void initSchedule() {
     ollie=model.trick==1 && model.strike>0;
     flip=(model.trick==2 || model.trick==3) && model.strike>0;
     kick=flip && model.trick==2;
+    if (flip && !kick) {
+        // A straight foot puts the pop toe pad on the shin line. Its
+        // angle depends on shoe length, not the plantarflexion stop.
+        const Link& rear=links[1];
+        const V& ankle=rear.rig.offset;
+        straightBend=max(rear.bend.low,-atan2(popToeFraction*model.settings.shoe-ankle.z,ankle.y));
+    }
     kickWidth=abs(model.feet[0].x-model.feet[1].x)+.04;
     shove=model.trick>=4;
     scoop=nullptr;
@@ -167,6 +174,13 @@ static void poseAt(double t,Body& body,Sole* soles,const Frame& frame,const doub
         const double curvature=flip ? 180 : t<model.strike ? 175 : 290;
         const double d=max(0,distance-1);
         extension=max(0,1-d*(1+(flip ? d : distance)/curvature)/(flip ? 180 : 160));
+        popBend=(38-88*(kick ? extension : sq(extension)))*rad;
+        if (flip && !kick && t>=model.strike) {
+            // Let the knee lift independently. Carry the pointed toe
+            // through one pop pulse, then release it smoothly for the tuck.
+            const double recover=ease((t-model.strike-model.popWidth)/(2*model.popWidth));
+            popBend=min(popBend,mix(straightBend,38*rad,recover));
+        }
         bone=model.drag ? 1-ease((abs(t-maxFold)-5)/105) : 0;
     }
     if (flip) {

@@ -239,6 +239,14 @@ export function clothMotion(bones,locks,model,poseBody) {
             const rate=last.angleTo(delta)/dt;
             delta.lerp(last,1-1/Math.hypot(1,rate/cuffRate)).setLength(length);
           }
+          // Restoring length and damping can undo the floor projection.
+          // Lay the remaining link length along the floor, not through it.
+          if (a.y+delta.y<cuffFloor) {
+            const drop=a.y-cuffFloor;
+            delta.y=0;
+            if (!delta.lengthSq()) delta.subVectors(a,pelvis).sub(offset).setY(0);
+            delta.setLength(Math.sqrt(length*length-drop*drop)).setY(-drop);
+          }
           last.copy(delta);
         }
         p.copy(a).add(delta);
