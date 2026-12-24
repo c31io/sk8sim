@@ -138,7 +138,7 @@ export async function createView(canvas, selectCamera) {
   const drawPushes = pushOverlay(pushes);
   const rider=document.querySelector('#rider-overlay');
   const drawRider=riderOverlay(rider);
-  let azimuth, elevation, width, height, current, time;
+  let azimuth, elevation, width, height, current, time, onPresented;
   let skater,angle,showFeet=true;
   const pants=document.querySelector('#safety-pants');
   safetyPants.value=pants.checked;
@@ -223,6 +223,12 @@ export async function createView(canvas, selectCamera) {
     if (showRider) drawRider(camera,width,height,current,frame,time,body);
     drawPushes(camera,width,height,frame,current,time);
     canvas.dataset.backend = 'webgpu';
+    // A blended frame still shows the previous pose. Commit the selection
+    // on the first complete draw, including a seek that ends the blend.
+    if (onPresented && blend===1) {
+      onPresented(current.trick);
+      onPresented=null;
+    }
   }
   function setView(name) {
     azimuth = (current?.settings.hand === -1 ? 0 : Math.PI) + (name === '3D' ? .55 : 0);
@@ -253,8 +259,9 @@ export async function createView(canvas, selectCamera) {
   return {
     setView,
     get hasSkater() { return !!skater; },
-    setup(result) {
+    setup(result,ready) {
       stopBlend();
+      onPresented=ready;
       if (current && current.settings.hand !== result.settings.hand) azimuth += Math.PI;
       if (skater?.mesh.visible) {
         if (current.trick!==result.trick && !reducedMotion.matches) {

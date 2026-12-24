@@ -434,8 +434,8 @@ async function init() {
     present(recording,'#stance');
   })(0);
   const times=new Float64Array(tricks.length), setups=[];
-  const selectTrick=buttons('#tricks',tricks,changeTrick,pictogram);
-  selectTrick(trick);
+  const nav=$('#tricks'), loading=$('#loading');
+  const selectTrick=buttonGroup('#tricks',tricks,changeTrick,pictogram);
   const selectPose = buttons('#poses',['Takeoff','Landing'],i=>skip(i ? model.land : 0));
   buttons('#panes',['Energy','Foot setup','Inputs & air'],i=>{
     ['#energy','#placement','#drives'].forEach((id,j)=>$(id).hidden=i!==j);
@@ -624,9 +624,9 @@ async function init() {
     const id=++request;
     fit.disabled=true;
     fitStatus.textContent='';
-    const nav=$('#tricks');
-    selectTrick(target);
     nav.setAttribute('aria-busy','true');
+    loading.textContent=`${target===trick ? 'Updating' : 'Loading'} ${tricks[target]}…`;
+    loading.hidden=false;
     try {
       const bounded=await simulate(target,inputs);
       if (id!==request) return false;
@@ -640,13 +640,13 @@ async function init() {
       return true;
     } catch (error) {
       if (id===request) {
-        selectTrick(trick);
         displayStatus.textContent=`Could not simulate ${tricks[target]}: ${error.message}`;
       }
       return false;
     } finally {
       if (id===request) {
         fit.disabled=false;
+        loading.hidden=true;
         nav.removeAttribute('aria-busy');
       }
     }
@@ -675,7 +675,7 @@ async function init() {
     $('#poses').hidden=!canEditLanding;
     $('#duration').textContent = (model.finish/1000).toFixed(2);
     slider.max = model.finish;
-    view.setup(model);
+    view.setup(model,selectTrick);
     curve = drawEffort(model);
     momenta=null;
     if (!panel.hidden) prepareRider();
@@ -735,7 +735,7 @@ async function init() {
   controls();
   present(initial);
   $('#engine').textContent = 'WebGPU · WebAssembly';
-  $('#loading').hidden = true;
+  loading.hidden=true;
   $('main').inert = false;
 }
 $('main').inert = true;

@@ -27,11 +27,7 @@ header { background:white; border-bottom:1px solid var(--line); }
 #tricks { display:grid; grid-template-columns:repeat(6,1fr); gap:1px; margin:24px 0 20px; background:var(--line); border:1px solid var(--line); }
 #tricks button { min-height:62px; background:white; gap:12px; border-radius:0; font-weight:580; font-size:clamp(13px,1.1vw,16px); letter-spacing:-.25px; white-space:nowrap; }
 #tricks button:hover { background:var(--wash); }
-#tricks[aria-busy] [aria-pressed=true] { cursor:progress; }
-@media (prefers-reduced-motion:no-preference) {
-  #tricks[aria-busy] [aria-pressed=true] .pic { animation:solving .6s ease-in-out infinite alternate; }
-  @keyframes solving { to { opacity:.35; } }
-}
+#tricks[aria-busy] button { cursor:progress; }
 canvas[data-transition] ~ :is(#rider-overlay,#pushes) { visibility:hidden; }
 #tricks .pic { width:38px; flex:none; color:#838584; stroke-width:2.1; }
 #tricks :is(button:hover,[aria-pressed=true]) .pic { color:var(--ink); }
@@ -158,7 +154,13 @@ p, .drag, .time, footer, .estimate, .legend { color:var(--muted); font-size:13px
 #display [aria-pressed=true], #camera [aria-pressed=true] { background:var(--signal); color:var(--ink); }
 #camera .lucide { width:16px; }
 .drag { gap:7px; font-size:12px; }
-#loading { position:absolute; top:50%; left:50%; transform:translate(-50%,-50%); font-size:14px; text-align:center; }
+#loading { position:absolute; bottom:50%; left:50%; transform:translate(-50%,50%); display:flex; align-items:center; gap:10px; width:max-content; max-width:90%; padding:9px 14px; color:white; background:var(--ink); font-size:13px; font-weight:650; pointer-events:none; overflow-wrap:anywhere; }
+#loading::before { content:''; flex:none; width:20px; height:12px; background:repeating-linear-gradient(115deg,var(--signal) 0 4px,transparent 4px 7px); }
+canvas[data-backend] ~ #loading { bottom:20%; }
+@media (prefers-reduced-motion:no-preference) {
+  #loading::before { animation:solving .6s ease-in-out infinite alternate; }
+  @keyframes solving { to { opacity:.35; } }
+}
 .transport { padding:22px 25px; gap:15px; background:var(--ink); color:white; }
 .transport :focus-visible { outline-color:var(--signal); box-shadow:none; }
 #play { background:var(--signal); color:var(--ink); width:46px; height:46px; border-radius:50%; flex:none; }
