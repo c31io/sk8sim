@@ -279,16 +279,16 @@ export async function studio(width,height) {
     text('SKATEBOARD PHYSICS LAB',0,603,35,650,paper,5);
     text('WebAssembly   /   Three.js   /   WebGPU',0,705,mobile ? 38 : 31,510,'#cdcecd');
     text('Created by c31io',0,mobile ? 832 : 789,mobile ? 57 : 43,720,signal,-1);
-    const column=mobile ? 243 : 484;
     function reference(label,source,x,y) {
       text(label,x,y,mobile ? 28 : 22,620,'#cdcecd',2);
       text(source,x,y+(mobile ? 63 : 50),mobile ? 48 : 36,730,paper,-1);
     }
-    reference('FORCE REFERENCE','The Daily Push',-column,mobile ? 988 : 907);
-    reference('FLICK REFERENCE','WhyTheTrick',column,mobile ? 988 : 907);
-    reference('CHARACTER & UI DESIGN REFERENCE','Arknights: Endfield',0,mobile ? 1186 : 907);
-    text('3D model: 祀 by 茶叶味香皂',0,mobile ? 1348 : 1026,mobile ? 40 : 28,560,paper);
-    text('Aplaybox 53A0yW33VBny   /   Personal, noncommercial display',0,mobile ? 1410 : 1075,mobile ? 29 : 23,480,'#cdcecd');
+    reference('FORCE REFERENCE','The Daily Push',mobile ? -243 : -705,mobile ? 988 : 907);
+    reference('FLICK REFERENCE','WhyTheTrick',mobile ? 243 : -265,mobile ? 988 : 907);
+    reference('SHADING REFERENCE','Warfarin Studio',mobile ? 0 : 165,mobile ? 1160 : 907);
+    reference('CHARACTER & UI DESIGN REFERENCE','Arknights: Endfield',mobile ? 0 : 645,mobile ? 1332 : 907);
+    text('3D model: 祀 by 茶叶味香皂',0,mobile ? 1494 : 1026,mobile ? 40 : 28,560,paper);
+    text('Aplaybox 53A0yW33VBny   /   Personal, noncommercial display',0,mobile ? 1556 : 1075,mobile ? 29 : 23,480,'#cdcecd');
   }
   function card(u) {
     if (!shot.chapter) return credits(u);
