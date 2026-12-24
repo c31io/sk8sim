@@ -1,7 +1,7 @@
 import { Matrix4, Quaternion, Vector3 } from 'three/webgpu';
 import { halfPelvis, shin, thigh } from './anthropometry.js';
 import { profile } from './geometry.js';
-import { forefoot, rimClearance } from './sole.js';
+import { forefoot, outside, rimClearance } from './sole.js';
 
 const vec=()=>new Vector3();
 const X=new Vector3(1,0,0), Y=new Vector3(0,1,0), Z=new Vector3(0,0,1);
@@ -231,13 +231,14 @@ export function planFlight(model,grips,seed,constrain,body,feet) {
   // A second pressure interval cannot act through the middle of a
   // tipped-up shoe. Roll onto the local grip tangent, keeping the foot's
   // heading and knee plane. Support the flat pad on the concave's rim.
-  const pad=new Quaternion(), slope=vec(), toe=vec(), padPivot=vec().set(0,0,.264*shoe);
+  const pad=new Quaternion(), slope=vec(), toe=vec();
+  const toePad=vec().set(0,0,.264*shoe), outerPad=vec().set(outside.x*shoe,0,outside.z*shoe);
   const guide=model.pulses.find(p=>p.strike && p.foot===model.lead);
   const pads=pull ? [...model.pulses,...model.returns].filter(p=>p.strike && p!==pull && p!==guide) : [];
   function seatPad(l,foot,i,f,t,p) {
     const elapsed=t-strike-p.start+.25;
     const after=Math.max(1,Math.min(75,end-strike-p.start-p.width));
-    const before=Math.max(1,Math.min(85,strike+p.start-grips[i].free));
+    const before=Math.max(1,Math.min(p.rollIn ?? 85,strike+p.start-grips[i].free));
     const weight=smooth(1+Math.min(elapsed,p.width-elapsed)/(elapsed<0 ? before : after));
     if (!weight) return;
     const s=(ramp(elapsed)-ramp(elapsed-p.width))/p.width-.5;
@@ -246,7 +247,11 @@ export function planFlight(model,grips,seed,constrain,body,feet) {
     slope.set(-dx,1,0).normalize();
     pad.multiplyQuaternions(inverse,foot.quaternion);
     pad.premultiply(turn.setFromUnitVectors(toe.copy(Y).applyQuaternion(pad),slope));
-    pad.multiply(turn.setFromAxisAngle(X,.24)).premultiply(board);
+    // Bank the returning guide onto the same rim used to estimate
+    // recovery in the board solve. Leave earlier toe pushes alone.
+    const padPivot=p.rollIn ? outerPad : toePad;
+    if (p.rollIn) pad.multiply(turn.setFromAxisAngle(Z,-.18));
+    pad.multiply(turn.setFromAxisAngle(X,p.rollIn ? .06 : .24)).premultiply(board);
     target.set(px,.006+profile(px,pz),pz).applyQuaternion(board);
     target.y+=f.y;
     target.sub(toe.copy(padPivot).applyQuaternion(pad));

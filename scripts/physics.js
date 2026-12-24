@@ -944,6 +944,10 @@ function checkOllieSwing(m,pop,id) {
   const old=[new Vector3(),new Vector3()], velocity=[new Vector3(),new Vector3()];
   const q=new Quaternion(), relative=new Quaternion(), p=new Vector3(), step=new Vector3();
   const start=Math.floor(m.catchTime)-20, end=m.catchTime+m.returns[0].width+10;
+  // Include the whole return, not just the last 40 ms before wheel
+  // contact: a fast replant can finish before that window even begins.
+  const brake=m.returns.findLast(p=>p.foot!==pop);
+  const braking=m.strike+brake.start;
   for (let t=m.release;t<=m.land;t++) {
     m.at(t,f);
     m.poseAt(joints,f,t);
@@ -956,7 +960,10 @@ function checkOllieSwing(m,pop,id) {
       const gap=soleGap(p,relative.multiplyQuaternions(q,joints[i].quaternion),i,m.settings.shoe,8);
       assert.ok(gap>=0 && (!pulling || i===pop || gap<.004),`${id}: ${gap} m rim clearance at ${t} ms`);
       step.subVectors(p,old[i]);
-      if (t>m.release) assert.ok(step.length()<.0045,`${id}: ${m.feet[i].side} shoe raced across the grip at ${t} ms`);
+      const returning=i!==pop && t>=m.catchTime;
+      const speedLimit=returning ? (t>=braking ? 1.5 : 3.25) : 4.5;
+      if (t>m.release) assert.ok(step.length()*1000<speedLimit,
+        `${id}: ${m.feet[i].side} shoe raced across the grip at ${t} ms (${step.length()*1000} m/s)`);
       if (t>=m.release+2) assert.ok(step.distanceTo(velocity[i])<(pulling ? .0005 : .001),
         `${id}: ${m.feet[i].side} sole velocity jumped at ${t} ms`);
       velocity[i].copy(step);

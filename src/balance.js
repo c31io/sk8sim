@@ -555,7 +555,7 @@ export function balancePose(bind,legs) {
         for (const p of strokes) if (p.foot===l.i) {
           const start=model.strike+p.start-.25;
           if (start>=model.drag.plant) break;
-          if (start>off) l.swings.push({off,on:start});
+          if (start>off) l.swings.push({off,on:start,rollIn:p.rollIn});
           off=Math.max(off,start+p.width);
         }
         if (model.drag.plant>off) l.swings.push({off,on:model.drag.plant});
@@ -611,8 +611,11 @@ export function balancePose(bind,legs) {
           l.plane.weight=.06*flight;
           l.reach.weight=.08*flight;
           if (model.drag) {
+            // Keep the ankle free until the shoe starts rolling onto
+            // its pressure edge, then close the same window as seatPad.
             let slack=0;
-            for (const {off,on} of l.swings) slack=Math.max(slack,Math.min(t-off,on-t));
+            for (const {off,on,rollIn=95} of l.swings)
+              slack=Math.max(slack,Math.min(t-off,(on-t)*(95/rollIn)));
             l.active=t>=l.off-2*dt && t<=model.drag.plant+2*dt;
             l.freedom=ease(slack/95);
           }

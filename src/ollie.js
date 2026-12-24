@@ -1,5 +1,5 @@
 import { axleX, boltOffset, innerBolt, mount, outerBolt, profile, railWidth } from './geometry.js';
-import { leadingEdge } from './sole.js';
+import { leadingEdge, outside } from './sole.js';
 import { collocate } from './actuation.js';
 import { thigh, shin, halfPelvis } from './anthropometry.js';
 
@@ -58,6 +58,11 @@ export function ollieFlight(run,settings,articulate,{gridMs=50,minimumLoad=5}={}
   // fixed lever; refinement is free to move the patch along either end.
   const pads=landing.map(({x,angle},i)=>x+axleX-mount+shoe*leadingEdge(angle)+(i ? 0 : outerBolt-innerBolt));
   const handoff=initial.riderX+speed*apex/1000+reach*.21;
+  // The guide can finish braking on the outer ball without first
+  // planting the toe and then moving the entire shoe across the grip.
+  const front=landing[0], heading=front.angle*Math.PI/180;
+  const edgeX=shoe*(outside.x*Math.cos(heading)+outside.z*Math.sin(heading));
+  const edgeZ=shoe*(outside.z*Math.cos(heading)-outside.x*Math.sin(heading));
   const frame={}, other={};
   function sample(t) {
     const ms=t+strike, a=Math.floor(ms), u=ms-a;
@@ -93,6 +98,13 @@ export function ollieFlight(run,settings,articulate,{gridMs=50,minimumLoad=5}={}
         variable(slide,.015,-shoe*.35,shoe*.35));
       contacts.push({k,foot:i,start,width,center,point:[pocket,0,0],slide,force:[0,0,0],strike:true,brakeRadius:.29*shoe});
     }
+    // Only a separate return stroke can roll onto the landing edge.
+    // Do not impose a contact count or turn the initial drag into a brake.
+    const brake=grid ? null : contacts.findLast(p=>!p.foot);
+    if (brake && brake!==contacts.find(p=>!p.foot)) {
+      // One shoe width at the same 2 m/s grip speed used below.
+      brake.rollIn=1000*.39*shoe/2;
+    }
     const final=variables.length;
     variables.push(variable(T,15,T-50,T+50));
     if (warm) variables.forEach((v,i)=>v.value=warm[i]);
@@ -121,6 +133,9 @@ export function ollieFlight(run,settings,articulate,{gridMs=50,minimumLoad=5}={}
         theta+=Math.atan2(Math.sin(a-last),Math.cos(a-last)); last=a;
       }
       const f=frame;
+      // Estimate the time reserved for planting over the last deck
+      // width of descent. Playback uses the integrated wheel gap.
+      const settle=2*railWidth/Math.abs(f.vy);
       const hard=grid ? 1 : Math.min(30,(warm ? 8 : 1)+pass*3);
       const close=hard/.01;
       r.push(theta*close*.4,f.lz*close*.25,(f.y-.082)*close,
@@ -153,6 +168,14 @@ export function ollieFlight(run,settings,articulate,{gridMs=50,minimumLoad=5}={}
       for (const p of contacts) {
         const {k,point:[a,,c],down,along,start,width,center}=p;
         let flex,bend,bank;
+        if (p.rollIn) {
+          // Charge both the free recovery speed and the loaded slide
+          // speed. Otherwise the optimizer can simply move the snap
+          // into the pressure interval. Keep trial costs finite at impact.
+          const time=Math.max(.02,(end-start-width)/1000-settle);
+          const dx=a+p.slide/2-front.x-edgeX, dz=c-front.z-edgeZ;
+          r.push(dx/(.35*time),dz/(.35*time),p.slide*1000/width);
+        }
         const side=grid ? 0 : x[k+2];
         r.push(down/4,along/4);
         if (!grid) r.push(side/.4,c/.012,(start+width/2-center)/50,(width-variables[k+5].value)/25,

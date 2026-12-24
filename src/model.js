@@ -519,11 +519,11 @@ export async function loadModel(bytes,ollieSearch) {
     let pull=null;
     for (const p of contacts) if (p.foot===1 && p.force[0]<0 &&
         (!pull || p.force[0]*p.width<pull.force[0]*pull.width)) pull=p;
-    for (const {foot,start,width,point,slide,rise,force,brakeRadius} of contacts) {
+    for (const {foot,start,width,point,slide,rise,force,brakeRadius,rollIn} of contacts) {
       const recovery=pull && start>=pull.start;
       const scale=recovery ? catchScale : foot===config.lead ? guideScale : 1;
       if (recovery && !scale) continue;
-      const contact={foot,start,width,point:point.slice(),slide,rise,brakeRadius,strike:true,force:force.map(v=>v*scale)};
+      const contact={foot,start,width,point:point.slice(),slide,rise,brakeRadius,rollIn,strike:true,force:force.map(v=>v*scale)};
       (recovery ? config.returns : config.pulses).push(contact);
     }
   }
