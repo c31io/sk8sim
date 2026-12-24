@@ -33,7 +33,7 @@ const ink='#191919', signal='#fffa00', paper='#f7f7f6', muted='#525454', line='#
 // All distances are metres in the deck-tracking frame. Azimuth 0 is a
 // toe-side broadside. Positive azimuth looks back from ahead of the nose.
 function follow(model,t,f,crown) {
-  const {trick,land,strike,catchTime,landing,finish}=model;
+  const {trick,land,strike,catchTime,landing}=model;
   const p=ease(t/landing.rolling), mid=(crown+f.y)/2;
   const air=(start,peak,out,end)=>ease((t-start)/(peak-start))*ease((end-t)/(end-out));
   switch (trick) {
@@ -48,30 +48,16 @@ function follow(model,t,f,crown) {
       const crane=air(50,strike+80,strike+110,catchTime+30);
       return [44-78*p,11+24*crane,1.86-.64*turn,mid-.27*turn,.10-.20*p];
     }
-    case 5: { // Chase the turning tail. Follow part of the actual half-turn
-      // so the deck still rotates in frame. Yaw wraps at the catch.
-      const turn=-Math.acos(Math.cos(f.yaw))/rad;
-      const scoop=air(80,strike+110,catchTime-40,land+110);
-      return [54+.55*turn-23*p,16+18*scoop-10*p,1.94-.60*scoop,mid-.31*scoop,.10-.19*p,48+8*scoop];
-    }
-    case 3: { // Ride past the obstacle against travel, then pan back.
-      const heel=air(50,strike+50,catchTime-15,land+55);
-      const ride=ease((t-landing.rolling)/(finish-landing.rolling));
-      return [0,0,1.94-.65*heel+.50*ride,mid-.38*heel,.10-.24*p-.32*ride];
-    }
   }
 }
 
-// Camera dolly in world metres. The derivative of tanh is positive:
-// roll against travel throughout, accelerating into a low pass and
-// coasting away. Only the aim and framing track the skater.
-function oncoming(eye,model,t,f) {
-  const {obstacle,direction}=model;
-  const seconds=(t-obstacle.time)/1000;
-  const through=Math.tanh(seconds/.32);
-  const run=.85*seconds+.53*through;
-  eye.set(obstacle.x-direction*run-f.x,.52+.40*through**2,
-    obstacle.z-f.z+1.13+.54*through**2);
+// Cross the heel's line at the middle of the loaded flick, rather than
+// passing at the obstacle after the board has already finished flipping.
+function heelPass(model) {
+  const push=model.pulses.find(p=>p.strike && p.foot===model.lead);
+  const time=model.strike+push.start+push.width/2;
+  const hit=model.at(Math.round(time));
+  return {time,x:hit.x+hit.leftPointX,z:hit.z+hit.leftPointZ};
 }
 
 // Equidistant lens: distance from the optical axis is proportional to
@@ -135,7 +121,7 @@ export async function studio(width,height) {
   stripe.lineWidth=2;
   stripe.moveTo(-1,13); stripe.lineTo(13,-1); stripe.stroke();
   const hatch=ctx.createPattern(tile,'repeat');
-  let shot,model,frames,step,hud;
+  let shot,model,frames,step,hud,passage;
   function prepare(index,fps) {
     shot=edit[index];
     const {trick,speed,seconds,ride}=shot;
@@ -153,9 +139,44 @@ export async function studio(width,height) {
       const last=ride ? model.finish : model.landing.rolling-1;
       frames=1+Math.floor(last/step);
       hud=prepareHUD(ride ? model.finish : model.landing.rolling);
+      if (trick===3) passage=heelPass(model);
     }
     const name=seconds ? shot.chapter ?? 'SK8SIM credits' : `${tricks[trick]} · ${speed}×`;
     return {name,frames};
+  }
+  function tracking(t,f,crown) {
+    const bodyX=f.riderX-f.x, bodyZ=f.riderZ-f.z;
+    const mid=(crown+f.y)/2;
+    let x,y,z,span;
+    if (model.trick===3) {
+      // Both terms increase in world space: the dolly always travels
+      // against the skater. Dip below the heel and look up at the pocket.
+      const dt=(t-passage.time)/1000, through=Math.tanh(dt/.31);
+      const close=Math.exp(-((dt/.17)**2));
+      const run=.72*dt+.27*through;
+      eye.set(passage.x-model.direction*run-f.x,.35+.45*through**2,
+        passage.z+.81+.56*through**2-f.z);
+      x=bodyX*(1-close)+.10*close;
+      y=mid+(f.y+.19-mid)*close;
+      z=bodyZ*(1-close)+.10*close;
+      // Keep a little of the pull-away instead of zooming to cancel it.
+      span=2.78-1.04*close+.85*ease((t-model.land)/(model.finish-model.land));
+    } else {
+      // Ride behind the hips, not the tail: the board reverses ends.
+      // Stay low on the heel side to see the board under the coat.
+      // Rise and peel out past the stack as the wheels come down.
+      const chase=ease(t/model.landing.rolling);
+      const turn=ease((t-model.snap+110)/300)*(1-ease((t-model.catchTime)/240));
+      const cross=ease(t/model.obstacle.time);
+      eye.set(bodyX-model.direction*(1.49-.29*turn+.12*chase),.52+.21*turn+.66*chase,
+        bodyZ-1.04+.38*cross-.74*chase);
+      x=bodyX+.04;
+      y=mid+(f.y+.17-mid)*turn;
+      z=bodyZ*.5;
+      span=2.68-.67*turn;
+    }
+    const pan=Math.atan2(eye.x-x,eye.z-z);
+    stage.render(f,Math.PI+pan,true,lens(eye,mobile ? span : span*.72,x,y,z));
   }
   function render(t,u,portrait) {
     const f=model.at(t,sample);
@@ -173,6 +194,7 @@ export async function studio(width,height) {
       paired(t,u,f,body,crown);
       return;
     }
+    if (!portrait && (shot.trick===3 || shot.trick===5)) return tracking(t,f,crown);
     let view;
     if (!portrait) view=follow(model,t,f,crown);
     else switch (shot.trick) {
@@ -183,12 +205,11 @@ export async function studio(width,height) {
         break;
       case 5: view=[-20+44*u,72,1.02,f.y,0]; break;
     }
-    let [angle,tilt,span,y,x,wide]=view;
+    let [angle,tilt,span,y,x]=view;
     const yaw=angle*rad, elevation=tilt*rad, radius=3*Math.cos(elevation);
     if (mobile) {
       // Compose for the short axis instead of cropping the wide master.
-      // Keep a deck and both shoes across the close-ups. Pull back for
-      // outstretched arms and shorten the final pass across the lens.
+      // Keep a deck and both shoes across the close-ups.
       if (!portrait) {
         const detail=ease((1.8-span)/.8);
         x*=.35;
@@ -202,19 +223,6 @@ export async function studio(width,height) {
       // Keep the face centered as the camera passes the leading shoulder.
       const head=actor.mesh.skeleton.getBoneByName('頭').getWorldPosition(screenUp);
       x=head.x; z=head.z;
-    }
-    if (!portrait && shot.trick===3) {
-      oncoming(eye,model,t,f);
-      const pan=Math.atan2(eye.x-x,eye.z-z);
-      stage.render(f,Math.PI+pan,full,lens(eye,span,x,y,z));
-      return;
-    }
-    if (wide) {
-      const distance=span*Math.hypot(aspect,1)/(2*wide*rad);
-      eye.set(x+distance*Math.cos(elevation)*Math.sin(yaw),y+distance*Math.sin(elevation),
-        z+distance*Math.cos(elevation)*Math.cos(yaw));
-      stage.render(f,Math.PI+yaw,full,lens(eye,span,x,y,z));
-      return;
     }
     let shift=0;
     if (!portrait) {
