@@ -40,7 +40,7 @@ static void initTracks() {
     // pelvis carries the tail socket and the chest carries the gaze.
     tracks.clear();
     open.axis.copy(Y); swivel.axis.copy(Y);
-    track(pelvis,joints(tuck,open,hike),shove ? 2.4 : ollie ? .010 : flip ? .015 : .006,ollie ? 24 : 0);
+    track(pelvis,joints(tuck,open,hike),shove ? 2.4 : ollie ? .010 : kick ? .030 : flip ? .015 : .006,ollie ? 24 : 0);
     track(chest,joints(swivel,hinge,bank),shove ? .13 : ollie ? .012 : .006);
     for (Link& l:links) {
         l.flex.rate=.00094*dt*model.settings.kneeSpeed;
@@ -87,7 +87,7 @@ static void initSchedule() {
     ollie=model.trick==1 && model.strike>0;
     flip=(model.trick==2 || model.trick==3) && model.strike>0;
     kick=flip && model.trick==2;
-    if (flip && !kick) {
+    if (ollie || flip) {
         // A straight foot puts the pop toe pad on the shin line. Its
         // angle depends on shoe length, not the plantarflexion stop.
         const Link& rear=links[1];
@@ -160,7 +160,7 @@ static void poseAt(double t,Body& body,Sole* soles,const Frame& frame,const doub
         // Dampen the actual hinge direction through release, then ease
         // that cost away as the guide leg reaches its airborne heading.
         for (Link& l:links) {
-            const double heading=kick && !l.i ? .06+.68*(1-ease(3.8*sweep)) : ollie ? .40 : .06;
+            const double heading=kick && !l.i ? .06+.68*(1-ease(3.8*sweep)) : ollie ? .60 : .06;
             l.plane->weight=(refining && ollie ? .04*(1-flight) : 0)+flight*heading;
             // Carry the thigh smoothly through the heel-to-guide load
             // transfer when refining the much shorter contact intervals.
@@ -174,11 +174,16 @@ static void poseAt(double t,Body& body,Sole* soles,const Frame& frame,const doub
         const double curvature=flip ? 180 : t<model.strike ? 175 : 290;
         const double d=max(0,distance-1);
         extension=max(0,1-d*(1+(flip ? d : distance)/curvature)/(flip ? 180 : 160));
+        // The heelflip counterloads an already aligned rear leg. Otherwise
+        // let the shoe bank on the tail until the pop pressure unloads.
+        const bool heel=flip && !kick;
+        const double width=model.popWidth;
+        popAlignment=heel ? .95*extension : .40*extension*ease((t-model.snap-width)/width);
         popBend=(38-88*(kick ? extension : sq(extension)))*rad;
-        if (flip && !kick && t>=model.strike) {
-            // Let the knee lift independently. Carry the pointed toe
-            // through one pop pulse, then release it smoothly for the tuck.
-            const double recover=ease((t-model.strike-model.popWidth)/(2*model.popWidth));
+        if (t>=model.strike) {
+            // Keep the toe pointed as the knee lifts, then relax the
+            // ankle for the tuck. The heel stroke clears the nose earlier.
+            const double recover=ease((t-model.strike-(heel ? width : 1.25*width))/(2*width));
             popBend=min(popBend,mix(straightBend,38*rad,recover));
         }
         bone=model.drag ? 1-ease((abs(t-maxFold)-5)/105) : 0;

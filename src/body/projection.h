@@ -28,7 +28,7 @@ double mobility[8];
 Q travel;
 bool planning,overhead,refining,ollie,flip,kick,shove;
 int pass;
-double extension,popBend,bone,coordination,pointToe,kickWidth,ready,braced,flick,followThrough;
+double extension,popAlignment,popBend,bone,coordination,pointToe,kickWidth,ready,braced,flick,followThrough;
 double lowArm,highArm,openingWeight,popLoad,lift;
 V loadAxis,pad,acrossPush;
 
@@ -45,7 +45,7 @@ void angle(Param& p,double low,double high,double weight) {
 void init() {
     planning=overhead=refining=ollie=flip=kick=shove=false;
     pass=0;
-    extension=bone=coordination=pointToe=kickWidth=ready=braced=flick=followThrough=0;
+    extension=popAlignment=bone=coordination=pointToe=kickWidth=ready=braced=flick=followThrough=0;
     lowArm=highArm=openingWeight=popLoad=lift=0;
     travel.identity();
     loadAxis=pad=acrossPush=V();
@@ -67,7 +67,7 @@ void init() {
     }
     half=bind.hip[0].distanceTo(mid);
     setupPlane.set(cos(21*rad),0,-sin(21*rad));
-    flickPlane.set(cos(64*rad),0,-sin(64*rad));
+    flickPlane.set(cos(66*rad),0,-sin(66*rad));
 
     // Prefer opening the arms as planned. In particular, don't balance
     // a low tuck by folding both arms down through the knees.
@@ -485,19 +485,7 @@ int flickStyle(int row) {
     if (kick) {
         row=guideHeading(row,lead,setupPlane,1,.65*braced);
         row=guideHeading(row,lead,flickPlane,-1,.75*flick);
-        return direction(row,lead,lead.shin,X,-.48+.64*followThrough,.56*flick);
-    }
-    // The ankle and knee hinge axes differ by axial twist and bank,
-    // not plantarflexion. Resist both on the extending pop leg. The
-    // guide still needs to bank onto its outside edge for the heel.
-    if (extension) {
-        const double weight=.95*extension;
-        Param* axes[]={&rear.twist,&rear.tilt};
-        for (Param* p:axes) {
-            clearRow(row);
-            p->jac[row]=weight;
-            r[row++]=weight*p->value;
-        }
+        return direction(row,lead,lead.shin,X,-.48+.64*followThrough,.60*flick);
     }
     // Open both knees into the heel stroke, the guide leading. As
     // the foot passes the knee it is the shin that reaches forward.
@@ -719,6 +707,16 @@ void planRows(int start,int rows,double free,double ground) {
         along.crossVectors(delta,acrossPush);
         for (Param* p:rear.boot) p->jac[rows]=p->axis.dot(along);
         rows++;
+    }
+    // Bank and axial twist separate the ankle and knee hinge axes.
+    // Resist both on the pop leg without restricting the guide shoe.
+    if (popAlignment) {
+        Param* axes[]={&rear.twist,&rear.tilt};
+        for (Param* p:axes) {
+            clearRow(rows);
+            p->jac[rows]=popAlignment;
+            r[rows++]=popAlignment*p->value;
+        }
     }
     if (flip) rows=flickStyle(rows);
     rows=recoverStance(rows);
