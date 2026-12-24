@@ -41,22 +41,22 @@ export function preset(trick, shoe = .27) {
     trick ? {side:'right',pop:true,x:trick===1 || trick>=4 ? -.355 : -.34,z:rearOffset[trick],angle:trick===4 ? -10 : 5}
           : {side:'right',pop:false,x:-guideX,z:ballOffset[trick],angle:guideAngle}
   ];
-  const landing = feet.map(({side}) => ({side,x:.205,z:trick>=4 ? 0 : .025,angle:9}));
+  // For spins, missing coordinates are solved. An edited coordinate
+  // overrides just that component, not the other shoe or the impulse.
+  const landing = feet.map(({side}) => trick>=2 ? {side} : {side,x:.205,z:.025,angle:9});
   return {...capacities,feet,landing,hand:1,shoe,share:null,popScale:1,travelScale:1,spinScale:1,guideScale:1,
     catchScale:1,air:true,wind:0,crosswind:0,stiffness:stockStiffness,carve:0};
 }
 
-// Reach is specified from the hips. Project the horizontal rider/board
-// separation into deck axes. A half-turn swaps both axes of the stance.
+// A half-turn swaps both axes of the stance.
 function stancePoint(foot,i,hand) {
   return {...foot,x:foot.x*hand*(i ? -1 : 1),z:foot.z*hand};
 }
 
 function gripPoint(settings,i,hand,f,shove) {
+  // Project rider drift only for the initial shooting estimate or a
+  // touchdown without a catch. A solved grip is already deck-relative.
   const foot=stancePoint(settings.landing[i],i,hand);
-  // At grip share the displacement equally, as for the ollie's brake.
-  // Keep the shove's shoe on its landing line. The catch can shift
-  // pressure under that sole without repositioning the foot.
   const dx=f.riderX-f.x, dz=f.riderZ-f.z;
   const c=Math.cos(f.yaw), b=Math.sin(f.yaw);
   foot.x+=.5*(c*dx-b*dz);
@@ -158,18 +158,18 @@ function experiment(solve,trick,settings,commands=inputs(trick)) {
     airbornePush(pulses,1-pop,0,width,x,z,down,commands.forward*down,commands.side*spinScale*guideScale,drag);
     if (commands.scoop && catchScale>0) {
       for (const i of [1-pop,pop]) {
-        const {x,z}=stancePoint(settings.landing[i],i,-1);
+        const z=-settings.landing[i].z;
         const front=i!==pop;
         const across=front ? commands.frontPressure : commands.backPressure;
-        const stroke=airbornePush(returns,i,null,front ? 37 : 20,x,z+across,(front ? commands.front : commands.back)*catchScale,
+        const stroke=airbornePush(returns,i,null,front ? 37 : 20,0,z+across,(front ? commands.front : commands.back)*catchScale,
           front ? commands.frontX*catchScale : 0,front ? commands.frontZ*catchScale : 0);
         stroke.passive=!front;
         stroke.brakeRadius=padRadius;
       }
     } else if ((trick===2 || trick===3) && catchScale>0) {
-      airbornePush(returns,pop,null,24,end*settings.landing[pop].x,commands.rearZ,
+      airbornePush(returns,pop,null,24,0,commands.rearZ,
         commands.rear*catchScale,0,commands.rearSide*catchScale);
-      airbornePush(returns,1-pop,null,20,-end*settings.landing[1-pop].x,commands.frontZ,
+      airbornePush(returns,1-pop,null,20,0,commands.frontZ,
         commands.front*catchScale,0,commands.frontSide*catchScale);
     }
     // Two nonnegative loads per pad give both total pressure and roll
@@ -249,7 +249,7 @@ function reachable(p,[a,b,c]) {
 function meetShoe(push,p,time,strike,settings,shove) {
   const {point,foot}=push;
   const hand=shove ? -settings.hand : settings.hand;
-  const grip=gripPoint(settings,foot,hand,p,shove);
+  const grip=push.estimate ? gripPoint(settings,foot,hand,p,shove) : stancePoint(settings.landing[foot],foot,hand);
   if (Math.abs(grip.z)>=halfWidth(grip.x)) return false;
   point[0]=grip.x;
   if (!shove) {
@@ -624,8 +624,14 @@ export async function loadModel(bytes,ollieSearch) {
     if (!spinPlans.has(trick)) {
       const baseline=preset(trick);
       baseline.share=referenceDrive(trick);
+      // Start near the mounts. Only the first, unarticulated pass uses
+      // the drift estimate. All subsequent trials supply both stations.
+      baseline.landing=baseline.feet.map(({side})=>({side,x:.205,z:trick>=4 ? 0 : .025,angle:9}));
       const fit=spinFlight(trick,inputs(trick),(commands,articulate=false)=>{
-        const model=assemble(experiment(solve,trick,baseline,commands),baseline,articulate);
+        if (commands.landing) baseline.landing=commands.landing;
+        const config=experiment(solve,trick,baseline,commands);
+        if (!commands.landing) for (const stroke of config.returns) stroke.estimate=true;
+        const model=assemble(config,baseline,articulate);
         if (articulate) model.joints=jointDemand(model);
         model.obstacle=obstacleClearance(model);
         return model;
@@ -658,7 +664,12 @@ export async function loadModel(bytes,ollieSearch) {
   }
   return (trick,settings=preset(trick),record) => {
     if (settings.share===null) settings={...settings,share:referenceDrive(trick)};
-    const config=experiment(solve,trick,settings,trick>=2 ? spinning(trick) : inputs(trick));
+    const commands=trick>=2 ? spinning(trick) : inputs(trick);
+    if (commands.landing) {
+      const landing=commands.landing.map((grip,i)=>({...grip,...settings.landing[i]}));
+      settings={...settings,landing};
+    }
+    const config=experiment(solve,trick,settings,commands);
     if (trick===1) planOllie(config,settings);
     const model=assemble(config,settings,true,record,true);
     model.joints=jointDemand(model,record);

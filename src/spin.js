@@ -57,6 +57,21 @@ export function spinFlight(trick,seed,evaluate) {
   // supports use the same pulse indices as the integrator, including the
   // initial drive and travel pulses that do not participate in shooting.
   const initial=evaluate(seed), {optimizer}=initial;
+  // One station per shoe, shared by braking, descent and roll-away.
+  // Reflect both deck axes after a half-turn. Pressure is a distinct
+  // control: shifting it within the shoe must not move the ankle.
+  const hand=shove ? -1 : 1;
+  commands.landing=[];
+  for (const {foot,grip} of initial.returns) {
+    const station={side:grip.side,x:Math.abs(grip.x),z:hand*grip.z,angle:grip.angle};
+    commands.landing[foot]=station;
+    function coordinate(key,scale,lo,hi) {
+      controls.push({station,key,value:station[key],scale,lo,hi});
+    }
+    coordinate('x',.010,.11,.24);
+    coordinate('z',.010,-.055,.055);
+    coordinate('angle',4,-20,65);
+  }
   const freeTilt=trick>=3;
   if (freeTilt) {
     // Use the interior of the descent, leaving the last fifth free of
@@ -86,10 +101,29 @@ export function spinFlight(trick,seed,evaluate) {
     effort.push(weight*Math.hypot(1,state.kneeSpeed/settings.kneeSpeed)/settings.kneeTorque,
       weight*Math.hypot(1,state.ankleSpeed/settings.ankleSpeed)/settings.ankleTorque);
   }
+  // Sample the solved knees in deck coordinates across the transfer.
+  // Minimize transverse shin levers, not distance from a preset stance.
+  const supports=[], shoes=[0,1].map(()=>({position:new Vector3(),quaternion:new Quaternion()}));
+  for (const t of [body.returns[1].grip.plant,body.land,body.landing.rolling]) {
+    body.at(t,f);
+    const {legs}=body.poseAt(shoes,f,t);
+    orientation.set(f.qx,f.qy,f.qz,f.qw).invert();
+    for (const [i,leg] of legs.entries()) {
+      normal.copy(leg.knee);
+      normal.y-=f.y;
+      normal.applyQuaternion(orientation);
+      supports.push({i,x:normal.x*hand*(i?-1:1),z:normal.z*hand});
+    }
+  }
+  const rad=Math.PI/180;
+  const neutral=commands.landing.map(g=>({...g}));
   let rows;
 
   function residual(x,r,trial,pass) {
-    for (let i=0;i<x.length;i++) commands[controls[i].key]=x[i];
+    for (let i=0;i<x.length;i++) {
+      const {station,key}=controls[i];
+      (station??commands)[key]=x[i];
+    }
     commands.forward/=commands.guide;
     const m=evaluate(commands), {at,catchTime,land,returns}=m;
     const stop=catchTime!==null && returns[1]?.grip ?
@@ -105,7 +139,7 @@ export function spinFlight(trick,seed,evaluate) {
     // Momentum and slip immediately before impact, never the rebounding
     // truck's impulse. Integrated angles disambiguate a missed revolution.
     at(land-1,f);
-    r.push((m.roll-(shove ? 0 : sign*2*Math.PI))/.018,m.pitch/.015,
+    r.push((m.roll-(shove ? 0 : sign*2*Math.PI))/.018,m.pitch/.009,
       (m.yaw-(shove ? sign*Math.PI : 0))/(shove ? .002 : .004),f.lx/.009,f.ly/(shove ? .009 : .09),f.lz/.16,
       (f.x-f.riderX)/.002,(f.z-f.riderZ-landingOffset)/.003,
       (f.vx-f.riderVx)/.16,(f.vz-f.riderVz)/(shove ? .025 : .045),(m.obstacle.clearance-.018)/.003);
@@ -127,16 +161,26 @@ export function spinFlight(trick,seed,evaluate) {
       at(stop,f);
       r.push(Math.sin(f.yaw)/.004);
     }
+    for (const {i,x,z} of supports) {
+      const g=commands.landing[i], yaw=g.angle*rad;
+      r.push(((x-g.x)*Math.cos(yaw)-(z-g.z)*Math.sin(yaw))/.08);
+    }
     let knot=origin, index=0;
     for (let i=first;i<m.pulses.length+returns.length;i++) {
       const p=i<m.pulses.length ? m.pulses[i] : returns[i-m.pulses.length];
-      // Moving pressure within a planted sole changes the moment arm,
-      // not the shoe station. The unloaded reference is at the ball.
-      const dz=p.hold ? p.point[2]-p.grip.z : 0;
+      // Rotation about the ball also moves the ankle. Split displacement
+      // of the pressure lever from displacement of the leg in the stencil.
+      let dx=0,dz=0;
+      if (p.grip) {
+        const before=neutral[p.foot], ref=strokes[i-first];
+        const a=before.angle*rad, b=p.grip.angle*rad, length=.35*settings.shoe*hand;
+        dx=(p.foot ? -length : length)*(Math.sin(b)-Math.sin(a));
+        dz=p.point[2]-p.grip.z-(ref.point[2]-ref.grip.z)+length*(Math.cos(b)-Math.cos(a));
+      }
       let flex,bend,bank;
       for (const u of phases) {
         const t=m.strike+p.start+u*p.width;
-        const [gap,limit,knee,ankle,q,b,h]=optimizer.leg(knot++,t,u,!trial && !pass,dz);
+        const [gap,limit,knee,ankle,q,b,h]=optimizer.leg(knot++,t,u,!trial && !pass,dx,dz);
         r.push(gap/.001,limit/.015,knee*effort[index++],ankle*effort[index++],
           Math.max(0,Math.abs(knee)-settings.kneeTorque)/10,Math.max(0,ankle-settings.ankleTorque)/5,
           slip(p,u,at(t-.25,f))/2);

@@ -476,6 +476,7 @@ async function init() {
       showPositions(model,landed && model.landing);
       selectPose(landed ? 1 : 0);
       $('#placement p').textContent=landed ?
+        trick>=2 ? 'The solver chooses each catch position and angle. Edit a slider to override it, or reset to restore the solved stance.' :
         'Set the intended stance. The dots show where the feet actually plant as the board comes back under the skater.' :
         'Dots mark the balls of the feet. Measure from deck center, then toward toes (+) or heels (−).';
       if (switched) controls(true);
@@ -516,10 +517,11 @@ async function init() {
   }
   function controls(positionsOnly=false) {
     $('#positions').replaceChildren();
-    function slider(group,name,object,key,unit,scale,min,max,step=1) {
+    function slider(group,name,object,key,unit,scale,min,max,step=1,solved=object) {
       const label = document.createElement('label');
       label.className='setting';
-      label.innerHTML=`<span>${name}</span><input type="range" aria-label="${name}" min="${min}" max="${max}" step="${step}" value="${object[key]*scale}"><output></output>`;
+      const value=object[key]??solved[key];
+      label.innerHTML=`<span>${name}</span><input type="range" aria-label="${name}" min="${min}" max="${max}" step="${step}" value="${value*scale}"><output></output>`;
       const input = label.querySelector('input');
       const show = () => {
         label.querySelector('output').value=`${input.value}${unit}`;
@@ -552,9 +554,10 @@ async function init() {
       const lengthScale = landed ? 1000 : sign*1000;
       const acrossScale = landed ? 1000 : settings.hand*1000;
       const acrossLimit = landed ? 55 : foot.pop ? 60 : 85;
-      slider('#positions',`${name} · ${sign>0?'nose':'tail'}`,foot,'x',' mm',lengthScale,landed?110:foot.pop?220:50,landed?240:foot.pop?(sign>0?380:355):220,landed || foot.pop ? 5 : 1);
-      slider('#positions',`${name} · across`,foot,'z',' mm',acrossScale,-acrossLimit,acrossLimit,5);
-      slider('#positions',`${name} · angle`,foot,'angle','°',1,-20,65);
+      const solved=landed ? model.settings.landing[i] : foot;
+      slider('#positions',`${name} · ${sign>0?'nose':'tail'}`,foot,'x',' mm',lengthScale,landed?110:foot.pop?220:50,landed?240:foot.pop?(sign>0?380:355):220,landed || foot.pop ? 5 : 1,solved);
+      slider('#positions',`${name} · across`,foot,'z',' mm',acrossScale,-acrossLimit,acrossLimit,5,solved);
+      slider('#positions',`${name} · angle`,foot,'angle','°',1,-20,65,1,solved);
     }
     // Scrubbing across touchdown must not replace a slider being dragged.
     if (positionsOnly) return;

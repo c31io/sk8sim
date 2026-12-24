@@ -7,8 +7,8 @@ export function shooting(wasm,view) {
   const bounds=view(wasm.bounds(),columns*2), supports=view(wasm.supports(),wasm.capacity()*3*supportSize);
   const cost=a=>{let s=0;for (const y of a) s+=y*y;return s;};
   let step,demand;
-  function leg(i,t,u,anchor,padOffset=0) {
-    const address=wasm.demand(i,t,u,anchor,padOffset);
+  function leg(i,t,u,anchor,dx=0,dz=0) {
+    const address=wasm.demand(i,t,u,anchor,dx,dz);
     return demand??=view(address,7);
   }
   function shoot(controls,evaluate,passes) {

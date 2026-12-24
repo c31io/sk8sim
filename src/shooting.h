@@ -71,7 +71,7 @@ static V reference[3*maxPulses];
 static double demand[7];
 EXPORT(supports) Support *supportData(void) { return supports; }
 EXPORT(supportSize) int supportSize(void) { return sizeof(Support)/sizeof(double); }
-EXPORT(demand) double *supportDemand(int i,double t,double u,int anchor,double padOffset) {
+EXPORT(demand) double *supportDemand(int i,double t,double u,int anchor,double dx,double dz) {
     const Support *s=supports+i;
     Pulse p=pulses[i/3];
     Frame *f=frames+(int)t;
@@ -84,7 +84,7 @@ EXPORT(demand) double *supportDemand(int i,double t,double u,int anchor,double p
     V pad=add(before,mul(sub(after,before),w));
     // Subtract the pressure shift within the shoe before projecting
     // joint motion. Restore it only for the contact moments below.
-    V offset=mul(a.z,padOffset);
+    V offset=add(mul(a.x,dx),mul(a.z,dz));
     pad=sub(pad,offset);
     if (anchor) reference[i]=pad;
     V d=sub(pad,reference[i]);

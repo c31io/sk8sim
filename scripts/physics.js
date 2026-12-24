@@ -1650,14 +1650,13 @@ for (const trick of [2,3]) {
   const regular=simulate(trick,options);
   const entry=regular.at(regular.catchTime-1);
   const caught=regular.at(regular.catchTime+24);
-  options.landing[1].x-=.02;
+  options.landing[1].x=Math.abs(regular.landing.feet[1].x)-.02;
   const moved=simulate(trick,options);
   assert.deepEqual(moved.at(moved.catchTime-1),entry);
   assert.ok(Math.abs(moved.at(moved.catchTime+24).lz-caught.lz)>.02,'rear grip must affect the catch torque');
   near(moved.landing.feet[1].x-regular.landing.feet[1].x,.02);
-  const grip=moved.at(moved.catchTime);
-  const along=(grip.riderX-grip.x)*Math.cos(grip.yaw)-(grip.riderZ-grip.z)*Math.sin(grip.yaw);
-  near(moved.landing.feet[1].x+options.landing[1].x,along/2);
+  near(moved.landing.feet[1].x,-options.landing[1].x);
+  near(moved.landing.feet[1].angle,regular.landing.feet[1].angle);
 }
 for (const trick of [1,2,3]) {
   const unbraked=preset(trick);
@@ -1701,7 +1700,7 @@ const afterCatch=normal.at(normal.catchTime+25);
 const beforeRear=normal.at(normal.returns[1].grip.plant-1);
 const rolling=normal.at(normal.landing.rolling);
 const settled=normal.at(normal.finish);
-shove.landing[1].x=.195;
+shove.landing[1].x=normal.landing.feet[1].x-.010;
 const relocated=simulate(4,shove);
 assert.deepEqual(relocated.at(relocated.returns[1].grip.plant-1),beforeRear,'rear reach cannot change flight before rear grip');
 assert.ok(Math.abs(relocated.at(relocated.catchTime+25).lz-afterCatch.lz)>.005,'second catch changes pitch momentum');
@@ -1719,10 +1718,10 @@ for (const f of [settled,rebalanced]) {
   near(pitch,0,.5);
 }
 near(rebalanced.left+rebalanced.right,settled.left+settled.right);
-shove.landing[0].x=.195;
+shove.landing[0].x=-normal.landing.feet[0].x-.010;
 const shorter=simulate(4,shove);
 near(shorter.returns[0].point[0],shorter.landing.feet[0].x);
-shove.landing[0].z=.010;
+shove.landing[0].z=.010-normal.landing.feet[0].z;
 shove.landing[0].angle=22;
 const edited=simulate(4,shove);
 assert.deepEqual(edited.at(edited.catchTime-1),beforeCatch,'catch placement must not steer the approach');
@@ -1730,7 +1729,8 @@ const caught=edited.at(edited.catchTime+25);
 assert.ok(Math.hypot(caught.lx-afterCatch.lx,caught.lz-afterCatch.lz)>.02,'moving the catching shoe must change airborne momentum');
 near(edited.returns[0].point[0]-normal.returns[0].point[0],.01);
 near(edited.returns[0].point[0],edited.returns[0].grip.x);
-near(edited.returns[0].point[2]-normal.returns[0].point[2],-shove.landing[0].z);
+near(edited.returns[0].point[2]-normal.returns[0].point[2],-.010);
+near(edited.landing?.feet[0].angle??edited.returns[0].grip.angle,22);
 assert.ok(Math.abs(edited.roll)>20/deg && !edited.landing,
   'offsetting the loaded shoe can tip the board too far for a ride-out');
 const reach=preset(1);
