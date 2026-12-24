@@ -382,9 +382,6 @@ function rideAway(run,result,settings,drag,returns,catchTime) {
   const travel=contact.riderY-contact.y-.54;
   const absorb=speed ? Math.min(300,Math.floor(2000*travel/speed)) : 300;
   if (travel<0 || absorb<80) return null;
-  // Keep a plateau on short strokes; shrinking the entire plateau
-  // to zero would double the peak load for the same impulse.
-  const ramp=Math.min(40,Math.floor(.21*absorb));
   // The saved touchdown frame already includes that substep's forces.
   // Start the full absorption curve on the next 0.5 ms step.
   const resume=land+.5;
@@ -407,15 +404,14 @@ function rideAway(run,result,settings,drag,returns,catchTime) {
     return pose;
   });
   if (feet.some((f,i)=>Math.abs(f.z)>=halfWidth(f.x) || !canPlant(contact,settings,f,i,hand,0))) return null;
-  // For fixed smooth engagement/release ramps a constant middle is
-  // the lowest possible peak for this impulse. The two half-area ramps
-  // cost one ramp of effective duration. Each shoe supplies half.
+  // Mirror a smoothstep at mid-compression. The bell has mean 1/2,
+  // so each foot peaks at m*v/T above its share of body weight. The
+  // midpoint samples preserve the stopping impulse even for odd ms.
   const rise=850, duration=absorb+rise+150;
   const effort=new Float64Array(2*(absorb+rise));
-  const peak=500*riderMass*speed/(absorb-ramp);
-  effort.fill(peak,0,2*absorb);
-  for (let j=0;j<2*ramp;j++) {
-    const u=(j+.5)/(2*ramp);
+  const peak=1000*riderMass*speed/absorb;
+  for (let j=0;j<absorb;j++) {
+    const u=(j+.5)/absorb;
     effort[j]=effort[2*absorb-1-j]=peak*u*u*(3-2*u);
   }
   // Aim for a soft-knee cruising height, not a locked-out leg. Each

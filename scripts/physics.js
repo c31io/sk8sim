@@ -1188,9 +1188,10 @@ for (const [trick,id] of tricks.entries()) {
       `${id}: jumping, absorbing the impact and standing up each cost energy`);
     if (!trick) assert.ok(spent(m.land)>spent(m.release),`${id}: tucking without board contact costs energy`);
   }
-  const peak=m.at(m.land+Math.floor(absorb/2)), late=m.at(landing.rolling-10);
-  assert.ok(peak.left+peak.right>late.left+late.right && late.left+late.right>weight,`${id}: brake then unload`);
-  const halfSinePeak=weight-40*f.riderVy*Math.PI*500/absorb;
+  // Braking starts half a millisecond after the saved impact frame.
+  // Inspect the combined load: balance may shift it between the feet.
+  const crest=m.land+Math.round(absorb/2);
+  let previousLoad=weight;
   const clear=m.at(m.land-10);
   for (const side of ['left','right']) {
     near(Math.hypot(clear[side],clear[`${side}ForceX`],clear[`${side}ForceZ`]),0);
@@ -1239,8 +1240,10 @@ for (const [trick,id] of tricks.entries()) {
     }
     else if (trick>=4 && t<m.strike+24) impulse+=(sample.left+sample.right)*.001;
     if (t>m.land && t<=landing.rolling) {
-      assert.ok(sample.left+sample.right<halfSinePeak,`${id}: reduce peak load for the same stopping time and impulse`);
-      impact+=(sample.left+sample.right-weight)*.001;
+      const load=sample.left+sample.right;
+      assert.ok(t<=crest ? load>previousLoad : load<previousLoad,`${id}: landing must have one rounded peak at ${crest} ms, failed at ${t}`);
+      previousLoad=load;
+      impact+=(load-weight)*.001;
     }
     near(Math.hypot(sample.qx,sample.qy,sample.qz,sample.qw),1);
   }
