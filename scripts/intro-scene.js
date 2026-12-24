@@ -16,13 +16,13 @@ const edit=[
   {trick:1,speed:.25,detail:'Feet'},
   {trick:2,seconds:3.3,chapter:'03   /   CO-OPTIMIZATION',title:['Two bodies.','One solve.'],
     lines:['The solver fits the skater’s motion and','foot pressure together to clear the decks.']},
-  {trick:2,speed:.5},
+  {trick:2,speed:.5,flickSpeed:.25},
   {trick:4,seconds:3,chapter:'04   /   GRAPHICS',title:['Light and','fabric.'],
     lines:['WebGPU renders the moving rig. Hair','and cloth react to motion and airflow.']},
   {trick:4,speed:.5},
   {trick:5,seconds:2,chapter:'05   /   NEXT UP',title:['More tricks','to come.']},
   {trick:5,speed:1},
-  {trick:3,speed:1,ride:true},
+  {trick:3,speed:1,flickSpeed:.5,ride:true},
   {seconds:6}
 ];
 const clamp=x=>Math.max(0,Math.min(1,x));
@@ -51,13 +51,31 @@ function follow(model,t,f,crown) {
   }
 }
 
-// Cross the heel's line at the middle of the loaded flick, rather than
-// passing at the obstacle after the board has already finished flipping.
-function heelPass(model) {
+// Map film time to the solved motion. Hold the slower rate from the
+// guide's slide through the first fifth of its free swing off the edge.
+function flickClock(model,speed,slow) {
   const push=model.pulses.find(p=>p.strike && p.foot===model.lead);
-  const time=model.strike+push.start+push.width/2;
-  const hit=model.at(Math.round(time));
-  return {time,x:hit.x+hit.leftPointX,z:hit.z+hit.leftPointZ};
+  const release=model.strike+push.start+push.width;
+  const start=model.snap+model.overlap/2;
+  const end=release+.2*(model.catchTime-release);
+  const ramp=4*push.width/speed, travel=ramp*(speed+slow)/2;
+  const enter=(start-travel)/speed, leave=enter+ramp+(end-start)/slow;
+  // Integral of smoothstep: both velocity and acceleration join cleanly.
+  const integral=u=>u*u*u*(1-.5*u);
+  const extra=leave+ramp-(end+travel)/speed;
+  return {
+    contact:release-push.width/2,extra,
+    time(ms) {
+      if (ms<enter) return ms*speed;
+      if (ms<enter+ramp) return ms*speed+(slow-speed)*ramp*integral((ms-enter)/ramp);
+      if (ms<leave) return end+(ms-leave)*slow;
+      if (ms<leave+ramp) return end+(ms-leave)*slow+(speed-slow)*ramp*integral((ms-leave)/ramp);
+      return (ms-extra)*speed;
+    },
+    rate(ms) {
+      return speed+(slow-speed)*ease(Math.min(ms-enter,leave+ramp-ms)/ramp);
+    }
+  };
 }
 
 // Equidistant lens: distance from the optical axis is proportional to
@@ -121,10 +139,10 @@ export async function studio(width,height) {
   stripe.lineWidth=2;
   stripe.moveTo(-1,13); stripe.lineTo(13,-1); stripe.stroke();
   const hatch=ctx.createPattern(tile,'repeat');
-  let shot,model,frames,step,hud,passage;
+  let shot,model,frames,frameMs,hud,clock,passage;
   function prepare(index,fps) {
     shot=edit[index];
-    const {trick,speed,seconds,ride}=shot;
+    const {trick,speed,flickSpeed,seconds,ride}=shot;
     if (trick!==undefined && model?.trick!==trick) {
       model=simulate(trick);
       if (!model.landing || model.joints.first || model.trucks.bite!==null || model.balanceLost!==undefined)
@@ -134,12 +152,16 @@ export async function studio(width,height) {
     }
     if (seconds) frames=Math.round(seconds*fps);
     else {
-      step=1000*speed/fps;
+      frameMs=1000/fps;
+      clock=flickSpeed ? flickClock(model,speed,flickSpeed) : null;
       // Include compression, cut before the first roll-away sample.
       const last=ride ? model.finish : model.landing.rolling-1;
-      frames=1+Math.floor(last/step);
+      frames=1+Math.floor((last/speed+(clock?.extra ?? 0))/frameMs);
       hud=prepareHUD(ride ? model.finish : model.landing.rolling);
-      if (trick===3) passage=heelPass(model);
+      if (trick===3) {
+        const hit=model.at(Math.round(clock.contact));
+        passage={x:hit.x+hit.leftPointX,z:hit.z+hit.leftPointZ};
+      }
     }
     const name=seconds ? shot.chapter ?? 'SK8SIM credits' : `${tricks[trick]} · ${speed}×`;
     return {name,frames};
@@ -151,7 +173,7 @@ export async function studio(width,height) {
     if (model.trick===3) {
       // Both terms increase in world space: the dolly always travels
       // against the skater. Dip below the heel and look up at the pocket.
-      const dt=(t-passage.time)/1000, through=Math.tanh(dt/.31);
+      const dt=(t-clock.contact)/1000, through=Math.tanh(dt/.31);
       const close=Math.exp(-((dt/.17)**2));
       const run=.72*dt+.27*through;
       eye.set(passage.x-model.direction*run-f.x,.35+.45*through**2,
@@ -508,7 +530,8 @@ export async function studio(width,height) {
   }
   function action(index,u) {
     rect(0,0,W,H,wash);
-    const t=Math.round(index*step);
+    const ms=index*frameMs;
+    const t=Math.round(clock ? clock.time(ms) : ms*shot.speed);
     render(t,u,false);
     if (!shot.detail) ctx.drawImage(source,0,(actionHeight-H)/2,W,H);
     const top=mobile ? 108 : 112;
@@ -517,7 +540,7 @@ export async function studio(width,height) {
     const speedX=165+ctx.measureText(tricks[shot.trick]).width;
     const speedY=top-size-14;
     type(size,720,-1);
-    const speed=`${shot.speed}×`;
+    const speed=`${clock ? Math.round(clock.rate(ms)*100)/100 : shot.speed}×`;
     rect(speedX,speedY,ctx.measureText(speed).width+42,size+24,ink);
     text(speed,speedX+21,speedY+10+size*.87,size,720,signal,-1);
     ctx.drawImage(mark,W-142,top-52,62,62);
