@@ -127,10 +127,17 @@ export async function studio(width,height) {
   stripe.lineWidth=2;
   stripe.moveTo(-1,13); stripe.lineTo(13,-1); stripe.stroke();
   const hatch=ctx.createPattern(tile,'repeat');
-  let shot,model,frames,frameMs,hud,clock,passage;
+  // Preserve the finished shot before switching rigs. The transition
+  // needs only its final composite, not another solve or a longer ride.
+  const outgoing=document.createElement('canvas');
+  outgoing.width=width; outgoing.height=height;
+  const snapshot=outgoing.getContext('2d',{alpha:false});
+  let shot,model,frames,frameMs,hud,clock,passage,transition;
   function prepare(index,fps) {
     shot=edit[index];
     const {trick,speed,flickSpeed,seconds,ride}=shot;
+    transition=seconds && index ? Math.round(.65*fps) : 0;
+    if (transition) snapshot.drawImage(canvas,0,0);
     if (trick!==undefined && model?.trick!==trick) {
       model=simulate(trick);
       if (!model.landing || model.joints.first || model.trucks.bite!==null || model.balanceLost!==undefined)
@@ -138,7 +145,7 @@ export async function studio(width,height) {
       actor.setup(model,0);
       for (const sole of soles) sole.scale.setScalar(model.settings.shoe);
     }
-    if (seconds) frames=Math.round(seconds*fps);
+    if (seconds) frames=Math.round(seconds*fps)+transition;
     else {
       frameMs=1000/fps;
       clock=flickSpeed ? flickClock(model,speed,flickSpeed) : null;
@@ -538,10 +545,25 @@ export async function studio(width,height) {
     rect(0,H-12,W*u,12,signal);
     hud(t);
   }
+  function reveal(index,u) {
+    // Carry the full yellow playback bar up the screen. The two layers
+    // travel less than the seam so the viewer can keep following the type.
+    const p=ease((index+1)/transition);
+    const edge=(H-12)*(1-p);
+    ctx.save();
+    ctx.translate(0,.10*edge);
+    card(u);
+    ctx.restore();
+    if (!edge) return;
+    const scale=height/H;
+    ctx.drawImage(outgoing,0,.08*height*p,width,edge*scale,0,0,W,edge);
+    rect(0,edge-1,W,12*(1-p)+2,signal);
+  }
   function frame(index) {
     const u=index/(frames-1);
     ctx.save();
-    if (shot.seconds) card(u);
+    if (index<transition) reveal(index,u);
+    else if (shot.seconds) card(u);
     else action(index,u);
     ctx.restore();
     return canvas.toDataURL('image/jpeg',.97).split(',')[1];
