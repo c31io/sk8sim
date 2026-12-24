@@ -93,7 +93,7 @@ try {
   await click('Energy');
   await page.getByRole('button',{name:'Hippie jump',exact:true}).click();
   assert.ok(await loading.isVisible());
-  assert.match(await loading.innerText(),/Loading Hippie jump/);
+  assert.equal(await loading.innerText(),'Solving Hippie jump…');
   assert.equal(await selectedTrick.innerText(),'Kickflip','leave the displayed trick selected during the solve');
   await page.locator('.wrap:has(#tricks)').screenshot({path:'.playwright/loading-trick.png'});
   await settled();

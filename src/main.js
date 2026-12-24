@@ -455,6 +455,11 @@ async function init() {
   $('#proof').textContent=`The default (${stockStiffness} N·m/rad) is the softest 5 N·m/rad step leaving at least 1 mm in an estimated single-wheel load test. It puts one truck’s entire share of a 160 ms landing on one wheel (about ${Math.round(proofLoad)} N), assuming equal load between trucks and descent at takeoff speed.`;
   $('#stock').textContent=`Default: ${stockStiffness} N·m/rad`;
   const simulate=simulations();
+  function showSolve(target) {
+    loading.textContent=`Solving ${tricks[target]}…`;
+    loading.hidden=false;
+  }
+  showSolve(trick);
   const [initial,view]=await Promise.all([
     simulate(trick,settings),
     createView($('canvas'), name => selectCamera(views.indexOf(name))),
@@ -636,8 +641,7 @@ async function init() {
     fit.disabled=true;
     fitStatus.textContent='';
     nav.setAttribute('aria-busy','true');
-    loading.textContent=`${target===trick ? 'Updating' : 'Loading'} ${tricks[target]}…`;
-    loading.hidden=false;
+    showSolve(target);
     try {
       const bounded=await simulate(target,inputs);
       if (id!==request) return false;
