@@ -885,7 +885,9 @@ export function balancePose(bind,legs) {
         for (const l of links) {
           const heading=kick && !l.i ? .06+.68*(1-ease(3.8*sweep)) : ollie ? .40 : .06;
           l.plane.weight=(refining && ollie ? .04*(1-flight) : 0)+flight*heading;
-          l.reach.weight=(ollie ? .145 : .08)*flight;
+          // Carry the thigh smoothly through the heel-to-guide load
+          // transfer when refining the much shorter contact intervals.
+          l.reach.weight=(ollie ? .145 : refining && heelCatch ? .16 : .08)*flight;
         }
         coordination=flip ? 0 : .16*ease((t-model.release)/160)*ease((model.land-t)/100);
         const distance=Math.abs(t-model.strike);

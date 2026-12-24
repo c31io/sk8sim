@@ -22,8 +22,8 @@ function slip(p,u,f) {
 }
 
 // Solve in impulse coordinates, not force ratios: changing guide pressure
-// need not also change horizontal momentum. Takeoff and the pressure paths
-// stay fixed. The two return times come from interception on every trial.
+// need not also change horizontal momentum. Takeoff stays fixed. Both
+// interception times and the subsequent pad loads vary on every trial.
 export function spinFlight(trick,seed,evaluate) {
   const shove=trick>=4, sign=trick===2 || trick===5 ? -1 : 1;
   // The board lands heel-side on FS, toe-side on BS. Its target is
@@ -56,8 +56,20 @@ export function spinFlight(trick,seed,evaluate) {
   // Condense the full articulated motion about the loaded strokes. Native
   // supports use the same pulse indices as the integrator, including the
   // initial drive and travel pulses that do not participate in shooting.
-  const {optimizer}=evaluate(seed);
-  const body=evaluate(seed,true), {settings}=body;
+  const initial=evaluate(seed), {optimizer}=initial;
+  const freeTilt=trick>=3;
+  if (freeTilt) {
+    // Use the interior of the descent, leaving the last fifth free of
+    // commanded pressure before the wheels supply their own reaction.
+    const [a,b]=initial.returns;
+    const stop=Math.max(a.grip.plant+a.width,b.grip.plant+b.width);
+    commands.holdWidth=.8*(initial.land-stop);
+    for (const key of ['frontToe','frontHeel','rearToe','rearHeel']) {
+      controls.push({key,value:0,scale:.02,lo:0,hi:2});
+      commands[key]=0;
+    }
+  }
+  const body=evaluate(commands,true), {settings}=body;
   const first=body.pulses.findIndex(p=>p.strike);
   const strokes=body.pulses.slice(first).concat(body.returns);
   const origin=phases.length*first;
@@ -68,8 +80,11 @@ export function spinFlight(trick,seed,evaluate) {
   const f={}, state={}, effort=[];
   for (const p of strokes) for (const u of phases) {
     body.joints.read(body.strike+p.start+p.width*u-.25,p.foot,state);
-    effort.push(Math.hypot(1,state.kneeSpeed/settings.kneeSpeed)/settings.kneeTorque,
-      Math.hypot(1,state.ankleSpeed/settings.ankleSpeed)/settings.ankleTorque);
+    // A long hold shouldn't cost as little as a brief pressure peak at
+    // the same torque. Integrate the squared effort over its duration.
+    const weight=freeTilt ? Math.sqrt(p.width/24) : 1;
+    effort.push(weight*Math.hypot(1,state.kneeSpeed/settings.kneeSpeed)/settings.kneeTorque,
+      weight*Math.hypot(1,state.ankleSpeed/settings.ankleSpeed)/settings.ankleTorque);
   }
   let rows;
 
@@ -77,9 +92,9 @@ export function spinFlight(trick,seed,evaluate) {
     for (let i=0;i<x.length;i++) commands[controls[i].key]=x[i];
     commands.forward/=commands.guide;
     const m=evaluate(commands), {at,catchTime,land,returns}=m;
-    const stop=catchTime!==null && returns.length===2 ?
+    const stop=catchTime!==null && returns[1]?.grip ?
       Math.max(returns[0].grip.plant+returns[0].width,returns[1].grip.plant+returns[1].width) : land;
-    if (!m.wheels || m.obstacle.clearance===null || (shove && m.level===null) || stop>=land) {
+    if (!m.wheels || m.obstacle.clearance===null || (shove && m.level===null) || stop+(commands.holdWidth??0)>=land) {
       // A missed contact has no valid articulated stencil. Keep the active
       // residual dimension for the line search and reject this step.
       r.length=rows;
@@ -104,24 +119,24 @@ export function spinFlight(trick,seed,evaluate) {
       r.push(f.pitch/.008,f.roll/.02,(f.pitch+.002)/.0008);
     }
     at(catchTime,f);
-    r.push(f.vy/(shove ? .008 : .32),f.pitch/(shove ? .002 : .11));
+    r.push(f.vy/(shove ? .008 : .32));
+    if (!freeTilt) r.push(f.pitch/.11);
     if (shove) {
-      r.push(f.roll/.01);
-      // Keep the free turn and the front-foot catch in the same plane.
-      for (let j=0;j<=5;j++) {
-        at(m.level+(catchTime-m.level)*j/5,f);
-        r.push(f.pitch/.08,f.roll/.08);
-      }
+      // Stop the half-turn, not the other two axes. Keep the early
+      // leveling stroke and the landing boundary conditions.
       at(stop,f);
-      r.push(Math.sin(f.yaw)/.004,f.pitch/.002,f.roll/.003);
+      r.push(Math.sin(f.yaw)/.004);
     }
     let knot=origin, index=0;
     for (let i=first;i<m.pulses.length+returns.length;i++) {
       const p=i<m.pulses.length ? m.pulses[i] : returns[i-m.pulses.length];
+      // Moving pressure within a planted sole changes the moment arm,
+      // not the shoe station. The unloaded reference is at the ball.
+      const dz=p.hold ? p.point[2]-p.grip.z : 0;
       let flex,bend,bank;
       for (const u of phases) {
         const t=m.strike+p.start+u*p.width;
-        const [gap,limit,knee,ankle,q,b,h]=optimizer.leg(knot++,t,u,!trial && !pass);
+        const [gap,limit,knee,ankle,q,b,h]=optimizer.leg(knot++,t,u,!trial && !pass,dz);
         r.push(gap/.001,limit/.015,knee*effort[index++],ankle*effort[index++],
           Math.max(0,Math.abs(knee)-settings.kneeTorque)/10,Math.max(0,ankle-settings.ankleTorque)/5,
           slip(p,u,at(t-.25,f))/2);
@@ -136,6 +151,6 @@ export function spinFlight(trick,seed,evaluate) {
     }
     rows=r.length;
   }
-  optimizer.shoot(controls,residual,shove ? 16 : 3);
+  optimizer.shoot(controls,residual,freeTilt ? 16 : 3);
   return commands;
 }

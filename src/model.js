@@ -137,6 +137,7 @@ function experiment(solve,trick,settings,commands=inputs(trick)) {
   }
   if (pop>=0 && trick!==1) {
     const guide=feet[1-pop];
+    const padRadius=.175*settings.shoe;
     const width=24;
     if (commands.scoop) {
       // One uninterrupted scoop from rebound to toe-off. Let pressure
@@ -163,13 +164,27 @@ function experiment(solve,trick,settings,commands=inputs(trick)) {
         const stroke=airbornePush(returns,i,null,front ? 37 : 20,x,z+across,(front ? commands.front : commands.back)*catchScale,
           front ? commands.frontX*catchScale : 0,front ? commands.frontZ*catchScale : 0);
         stroke.passive=!front;
-        stroke.brakeRadius=.175*settings.shoe;
+        stroke.brakeRadius=padRadius;
       }
     } else if ((trick===2 || trick===3) && catchScale>0) {
       airbornePush(returns,pop,null,24,end*settings.landing[pop].x,commands.rearZ,
         commands.rear*catchScale,0,commands.rearSide*catchScale);
       airbornePush(returns,1-pop,null,20,-end*settings.landing[1-pop].x,commands.frontZ,
         commands.front*catchScale,0,commands.frontSide*catchScale);
+    }
+    // Two nonnegative loads per pad give both total pressure and roll
+    // authority even at zero preload. Combine them into one resultant
+    // per shoe so the recorded moment arm matches the applied impulse.
+    if (returns.length && commands.holdWidth) {
+      for (let i=0;i<2;i++) {
+        const {foot}=returns[i];
+        const toe=foot ? commands.rearToe : commands.frontToe;
+        const heel=foot ? commands.rearHeel : commands.frontHeel;
+        const load=toe+heel;
+        const offset=load ? (commands.scoop ? -1 : 1)*padRadius*(toe-heel)/load : 0;
+        const hold=airbornePush(returns,foot,null,commands.holdWidth,0,offset,load*catchScale,0,0);
+        hold.hold=true;
+      }
     }
   }
   return {trick,pulses,returns,direction:1,end,lead,jumpImpulse,travel,snap,overlap,share,popWidth:pop<0 ? overlap : popWidth,duration:snap+1110,
@@ -334,12 +349,27 @@ function intercept(run,result,config,settings) {
     }
     if (meetShoe(second,f,t,strike,settings,shove)) {
       pulses.push(second);
+      // No overlapping pressure points on one sole. The remaining
+      // angular momentum and both normal loads determine deck tilt.
+      const start=Math.max(first.start+first.width,second.start+second.width);
+      for (let i=2;i<config.returns.length;i++) {
+        const p=config.returns[i], grip=config.returns[i-2].grip;
+        p.start=start;
+        p.grip=grip;
+        p.point[0]=grip.x;
+        const limit=halfWidth(grip.x);
+        p.point[2]=Math.max(-limit,Math.min(limit,grip.z+p.point[2]));
+        // The planted sole bridges the concave. Its resultant lies on
+        // the chord between rail supports, not down in the hollow.
+        p.point[1]=.024+profile(grip.x,limit);
+        pulses.push(p);
+      }
       run.integrate(pulses,run.duration);
       return time;
     }
     break;
   }
-  config.returns.pop();
+  config.returns.length=1;
   return time;
 }
 

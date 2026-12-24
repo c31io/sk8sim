@@ -79,7 +79,10 @@ function execute(trick) {
     } else near(innerBolt-leading,.030,.0001);
   }
   if (trick>=2) checkCatch(run,id);
-  if (trick>=3) checkKneeTracking(run,id);
+  if (trick>=3) {
+    checkKneeTracking(run,id);
+    checkDescent(run,id);
+  }
   if (trick===2) checkKick(run,id);
   if (trick===3) {
     const pop=p.feet.findIndex(foot=>foot.pop);
@@ -158,8 +161,29 @@ function checkKick(m,id) {
   near(exit.legYaw+exit.upperYaw,through.legYaw+through.upperYaw,.25);
 }
 
-// A legal flexion rate alone doesn't prevent folding into a split and
-// pinching back in. Check both directions on the final articulated legs.
+// After braking, the two soles can exert opposing moments, but neither
+// may pull on the deck or apply pressure outside its planted pad.
+function checkDescent(m,id) {
+  const [a,b]=m.returns;
+  const start=Math.max(a.grip.plant+a.width,b.grip.plant+b.width);
+  const f={}, q=new Quaternion(), point=new Vector3();
+  for (let t=Math.ceil(start);t<m.land;t++) {
+    m.at(t,f);
+    m.poseAt(joints,f,t);
+    for (const [i,{side}] of m.feet.entries()) {
+      assert.ok(f[side]>=0,`${id}: tensile pressure at ${t}`);
+      if (!f[side]) continue;
+      const shoe=joints[i];
+      point.set(f[side+'PointX'],f.y+f[side+'PointY'],f[side+'PointZ'])
+        .sub(shoe.position).applyQuaternion(q.copy(shoe.quaternion).invert());
+      assert.ok(Math.abs(point.y)<.01 && Math.abs(point.x)<.10*m.settings.shoe &&
+          Math.abs(point.z)<.20*m.settings.shoe,
+        `${id}: ${side} pressure outside the planted pad at ${t}`);
+    }
+  }
+}
+
+// A legal flexion rate alone doesn't prevent folding into a split.
 function checkKneeTracking(m,id) {
   const frame={};
   // Include the approach and compression. Planted shoes alone don't
@@ -277,7 +301,7 @@ function checkShoveApproach(m,id) {
   assert.ok(Math.abs(legs[0].flex-legs[1].flex)*deg<10,`${id}: catch without forcing the guide leg straight`);
   for (let t=m.catchTime;t<=end;t++) {
     const f=m.at(t);
-    assert.ok(Math.hypot(f.pitch,f.roll)*deg<1,`${id}: catch tipped the deck at ${t}`);
+    assert.ok(f.gap>0 && f.left>=0 && f.right>=0,`${id}: invalid airborne support at ${t}`);
     if (t<second.grip.plant || t+1>=second.grip.plant+second.width) continue;
     // Work against the moving pad, including its velocity from yaw.
     const next=m.at(t+1);
@@ -287,9 +311,12 @@ function checkShoveApproach(m,id) {
   }
   for (let t=end;t<m.land;t++) {
     const f=m.at(t);
-    assert.ok(Math.abs(f.ly)<.06*Math.abs(entry.ly) && Math.abs(f.yaw)*deg>179 && Math.abs(f.pitch)*deg<1,
-      `${id}: hold the flat half-turn at ${t}`);
+    assert.ok(Math.abs(f.ly)<.06*Math.abs(entry.ly) && Math.abs(f.yaw)*deg>179,
+      `${id}: hold the half-turn at ${t}`);
   }
+  const approach=m.at(m.land-1);
+  assert.ok(Math.hypot(approach.pitch,approach.roll)*deg<1,
+    `${id}: bring both trucks down together`);
   const shoes=m.feet.map(()=>({position:new Vector3(),quaternion:new Quaternion()}));
   const q=new Quaternion(), point=new Vector3();
   for (const [i,grip] of m.landing.feet.entries()) {

@@ -71,7 +71,7 @@ static V reference[3*maxPulses];
 static double demand[7];
 EXPORT(supports) Support *supportData(void) { return supports; }
 EXPORT(supportSize) int supportSize(void) { return sizeof(Support)/sizeof(double); }
-EXPORT(demand) double *supportDemand(int i,double t,double u,int anchor) {
+EXPORT(demand) double *supportDemand(int i,double t,double u,int anchor,double padOffset) {
     const Support *s=supports+i;
     Pulse p=pulses[i/3];
     Frame *f=frames+(int)t;
@@ -82,6 +82,10 @@ EXPORT(demand) double *supportDemand(int i,double t,double u,int anchor) {
     V before=add(sub(f->position,f->rider.p),rotate(a,p.point));
     V after=add(sub(f[1].position,f[1].rider.p),rotate(axes(f[1].q),p.point));
     V pad=add(before,mul(sub(after,before),w));
+    // Subtract the pressure shift within the shoe before projecting
+    // joint motion. Restore it only for the contact moments below.
+    V offset=mul(a.z,padOffset);
+    pad=sub(pad,offset);
     if (anchor) reference[i]=pad;
     V d=sub(pad,reference[i]);
     #define predict(field) add(s->nominal.field,rotate((Axes){s->dx.field,s->dy.field,s->dz.field},d))
@@ -96,8 +100,8 @@ EXPORT(demand) double *supportDemand(int i,double t,double u,int anchor) {
     double twist=p.foot ? f->rightTwist : f->leftTwist;
     double next=p.foot ? f[1].rightTwist : f[1].leftTwist;
     V couple=mul(a.y,twist+w*(next-twist));
-    V ankleMoment=add(add(s->ankleInertia,couple),cross(predict(ankle),force));
-    V kneeMoment=add(add(s->kneeInertia,couple),cross(predict(knee),force));
+    V ankleMoment=add(add(s->ankleInertia,couple),cross(add(predict(ankle),offset),force));
+    V kneeMoment=add(add(s->kneeInertia,couple),cross(add(predict(knee),offset),force));
     V axis=unit(predict(axis));
     #undef predict
     V limits={clamp(angles.x,s->low.x,s->high.x),clamp(angles.y,s->low.y,s->high.y),clamp(angles.z,s->low.z,s->high.z)};
