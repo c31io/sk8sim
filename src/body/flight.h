@@ -60,7 +60,10 @@ static void solveSwing(Knot* path,int count,const bool* constraints) {
 }
 
 static void planInterval(Interval& interval,Body& body,Sole* feet) {
-    const auto [start,end,dt,count,path]=interval;
+    // Clang 15 on Amazon Linux cannot capture structured bindings in lambdas.
+    const double start=interval.start, dt=interval.dt;
+    const int count=interval.count;
+    Knot* const path=interval.path;
     auto knot=[&](double time) { return round((time-start)/dt); };
     bool constraints[maxKnots]{};
     auto mark=[&](int j) { if (j>=0 && j<=count) constraints[j]=true; };

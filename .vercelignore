@@ -1,0 +1,6 @@
+.skater/
+.playwright/
+videos/
+public/physics.wasm
+dist/
+node_modules/
