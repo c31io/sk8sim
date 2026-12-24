@@ -8,7 +8,7 @@ import { leadingEdge } from './sole.js';
 import { createView } from './view.js';
 import { momentumPlots } from './rider.js';
 import { effortProfile } from './effort.js';
-import { impacts } from './impacts.js';
+import { boardTrack } from './impacts.js';
 import { channels } from './actuation.js';
 import { proofLoad, stockStiffness, steering } from './trucks.js';
 
@@ -21,9 +21,31 @@ const descriptions = ['Jump clear while the board keeps rolling', 'Pop and level
   'Rear foot heel-side · 180° frontside', 'Rear foot toe-side · 180° backside'];
 
 function boardSounds(button) {
-  let context,enabled=false;
+  let context,enabled=false,wheels;
   const buffers={}, active=new Set();
+  function rolling(on) {
+    if (on===!!wheels) return;
+    const now=context.currentTime;
+    if (on) {
+      const source=context.createBufferSource(), volume=context.createGain();
+      source.buffer=buffers.roll;
+      source.loop=true;
+      volume.gain.setValueAtTime(0,now);
+      volume.gain.linearRampToValueAtTime(1,now+.012);
+      source.connect(volume).connect(context.destination);
+      source.start();
+      wheels={source,volume};
+    } else {
+      const {source,volume}=wheels;
+      volume.gain.cancelScheduledValues(now);
+      volume.gain.setValueAtTime(volume.gain.value,now);
+      volume.gain.linearRampToValueAtTime(0,now+.012);
+      source.stop(now+.012);
+      wheels=null;
+    }
+  }
   function stop() {
+    rolling(false);
     for (const source of active) source.stop();
     active.clear();
   }
@@ -33,7 +55,7 @@ function boardSounds(button) {
       try {
         context??=new AudioContext();
         await context.resume();
-        await Promise.all(['pop','land'].map(async sound=>{
+        await Promise.all(['pop','land','roll'].map(async sound=>{
           if (buffers[sound]) return;
           const response=await fetch(`${import.meta.env.BASE_URL}${sound}.wav`);
           if (!response.ok) throw new Error(`Could not load ${sound}.wav`);
@@ -54,9 +76,10 @@ function boardSounds(button) {
   };
   return {
     stop,
-    advance(events,from,to) {
-      if (!enabled) return;
-      for (const {time,sound} of events) {
+    get enabled() { return enabled; },
+    advance({hits,rolls},from,to) {
+      rolling(rolls.some(span=>span.start<=to && to<span.end));
+      for (const {time,sound} of hits) {
         if (from>=time || time>to) continue;
         const source=context.createBufferSource();
         source.buffer=buffers[sound];
@@ -437,7 +460,7 @@ async function init() {
   let model, curve, phase, momenta, frame = 0, ms = 0, previous, landed=false, canEditLanding=false;
   const slider = $('#time');
   const sounds=boardSounds($('#sound'));
-  let events;
+  let track;
   const sample={};
   function seek(value,refresh=false) {
     ms = Math.min(value, model.finish);
@@ -464,7 +487,7 @@ async function init() {
   function tick(now) {
     const from=ms;
     seek(ms + Math.max(0,now-previous)*Number($('#speed').value));
-    sounds.advance(events,from,ms);
+    if (sounds.enabled) sounds.advance(track??=boardTrack(model),from,ms);
     previous = now;
     if (ms >= model.finish) playing(false);
     else frame = requestAnimationFrame(tick);
@@ -636,7 +659,7 @@ async function init() {
     recording=result;
     const bounded=goofy ? result.goofy : result;
     model=preview.checked && bounded.requested ? bounded.requested : bounded;
-    events=impacts(model);
+    track=null;
     if (switching) controls();
     else if (group==='#stance') controls(true);
     const limit=model.joints.first;

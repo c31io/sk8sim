@@ -3,7 +3,7 @@ import { PerspectiveCamera, Quaternion, RenderPipeline, Vector3 } from 'three/we
 import { pass, screenUV, uniform, vec2 } from 'three/tsl';
 import { createStage } from '../src/view.js';
 import { loadModel, preset, tricks } from '../src/model.js';
-import { impacts } from '../src/impacts.js';
+import { boardTrack } from '../src/impacts.js';
 import { effortProfile } from '../src/effort.js';
 
 // Cards and action share a single solved take. Card portraits are still
@@ -58,6 +58,11 @@ function flickClock({strike,catchTime},speed,slow) {
   const enter=strike/speed, leave=enter+(catchTime-strike)/slow;
   return {
     extra:leave-catchTime/speed,
+    film(t) {
+      if (t<strike) return t/speed;
+      if (t<catchTime) return enter+(t-strike)/slow;
+      return leave+(t-catchTime)/speed;
+    },
     time(ms) {
       if (ms<enter) return ms*speed;
       if (ms<leave) return strike+(ms-enter)*slow;
@@ -152,6 +157,7 @@ export async function studio(width,height) {
       actor.setup(model,0);
       for (const sole of soles) sole.scale.setScalar(model.settings.shoe);
     }
+    const cues=[];
     if (seconds) frames=Math.round(seconds*fps)+transition;
     else {
       frameMs=1000/fps;
@@ -161,6 +167,19 @@ export async function studio(width,height) {
       frames=1+Math.floor(((cut-(ride ? 0 : 1))/speed+(clock?.extra ?? 0))/frameMs);
       const overlap=edit[index+1]?.seconds ? wipeFrames : 0;
       hud=prepareHUD(Math.min(model.finish,cut+Math.ceil(overlap*frameMs*speed)));
+      const {hits,rolls}=boardTrack(model);
+      const film=t=>clock ? clock.film(t) : t/speed;
+      for (const {sound,time} of hits) cues.push({sound,ms:film(time)});
+      // Keep the recorded texture at its natural pitch. Fade the rolling
+      // sound with the outgoing picture, not at the start of the wipe.
+      const end=(frames+overlap)*frameMs;
+      for (const span of rolls) {
+        const ms=film(span.start);
+        const stop=span.end>model.finish ? end : Math.min(end,film(span.end));
+        if (stop<=ms) continue;
+        const fade=stop===end && overlap ? overlap*frameMs : 12;
+        cues.push({sound:'roll',ms,duration:stop-ms,fade:Math.min(fade,(stop-ms)/2)});
+      }
       if (trick===3) {
         const push=model.pulses.find(p=>p.strike && p.foot===model.lead);
         const time=model.strike+push.start+push.width/2;
@@ -169,10 +188,6 @@ export async function studio(width,height) {
       }
     }
     const name=seconds ? shot.chapter ?? 'SK8SIM credits' : `${tricks[trick]} · ${speed}×`;
-    // Pop is at the start of the slow interval; landing follows the catch.
-    const cues=seconds ? [] : impacts(model).map(({sound,time})=>({
-      sound,ms:time/speed+(sound==='land' && clock ? clock.extra : 0)
-    }));
     return {name,frames,cues};
   }
   function tracking(t,f,crown) {

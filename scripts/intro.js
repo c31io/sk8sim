@@ -45,7 +45,7 @@ try {
     for (let i=0;i<count;i++) {
       const shot=await page.evaluate(([i,fps])=>film.prepare(i,fps),[i,fps]);
       console.log(`${(frames/fps).toFixed(2)} s  ${shot.name}  ·  ${shot.frames} frames`);
-      for (const {sound,ms} of shot.cues) cues.push({sound,at:Math.round(frames*1000/fps+ms)});
+      for (const cue of shot.cues) cues.push({...cue,at:Math.round(frames*1000/fps+cue.ms)});
       for (let j=0;j<shot.frames;j++) {
         const jpeg=await page.evaluate(j=>film.frame(j),j);
         yield Buffer.from(jpeg,'base64');
@@ -65,14 +65,23 @@ try {
   });
   await Promise.all([pipeline(render(),ffmpeg.stdin),encoded]);
   // The cue sheet is complete only after rendering. Copy the picture
-  // unchanged and mix the same recorded impacts as the web player.
+  // unchanged and mix the same recordings as the web player.
   const mixed=join(temp,'mixed.mp4');
-  const delays=cues.map(({at},i)=>`[${i+1}:a]adelay=${at}[a${i}]`);
+  const inputs=[];
+  const delays=cues.map(({sound,at,duration,fade},i)=>{
+    let envelope='';
+    if (sound==='roll') {
+      inputs.push('-stream_loop','-1','-t',String(duration/1000));
+      envelope=`afade=t=in:d=0.012,afade=t=out:st=${(duration-fade)/1000}:d=${fade/1000},`;
+    }
+    inputs.push('-i',`public/${sound}.wav`);
+    return `[${i+1}:a]${envelope}adelay=${at}[a${i}]`;
+  });
   const tracks=cues.map((_,i)=>`[a${i}]`).join('');
   // Derive timestamps from sample count through the silent credits as
   // well: the last impact input has no timestamps beyond its own end.
   const mix=`${tracks}amix=inputs=${cues.length}:normalize=0,apad=whole_dur=${frames/fps},asetpts=N/SR/TB[audio]`;
-  execFileSync('ffmpeg',['-v','error','-i',movie,...cues.flatMap(({sound})=>['-i',`public/${sound}.wav`]),
+  execFileSync('ffmpeg',['-v','error','-i',movie,...inputs,
     '-filter_complex',[...delays,mix].join(';'),'-map','0:v','-map','[audio]','-c:v','copy',
     '-c:a','aac','-b:a','80k','-movflags','+faststart',mixed],{stdio:'inherit'});
   renameSync(mixed,output);

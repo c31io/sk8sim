@@ -1,9 +1,21 @@
-// Mid channel, trimmed and leveled from mbezzola's Skateboard_Pop_Shove-It.wav
-// (CC0, https://freesound.org/people/mbezzola/sounds/105077/).
-export function impacts(model) {
-  const events=[];
-  if (model.end && model.strike>=0) events.push({sound:'pop',time:model.strike});
-  // The sound is wheel impact, not the rider's feet returning to the deck.
-  if (model.airborne && model.landing) events.push({sound:'land',time:model.land});
-  return events;
+// CC0 recordings, EQ and short room reverb baked into the shared WAVs:
+// mbezzola (impacts, mid channel) https://freesound.org/s/105077/
+// Lanterr (rolling, crossfaded loop) https://freesound.org/s/688733/
+export function boardTrack(model) {
+  const hits=[],rolls=[],frame={};
+  if (model.end && model.strike>=0) hits.push({sound:'pop',time:model.strike});
+  if (model.airborne && model.landing) hits.push({sound:'land',time:model.land});
+
+  // A tail strike isn't wheel contact. Follow the truck loads instead of
+  // the rider's flight, bridging brief wheel rebounds at touchdown.
+  let span;
+  for (let t=0;t<=model.finish;t++) {
+    model.at(t,frame);
+    if (!(frame.noseLoad>0 || frame.tailLoad>0)) continue;
+    if (!span || t-span.end>12) {
+      span={start:t,end:t+1};
+      rolls.push(span);
+    } else span.end=t+1;
+  }
+  return {hits,rolls};
 }
