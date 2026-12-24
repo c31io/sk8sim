@@ -160,7 +160,10 @@ export function contactPaths(model,links,variable,dt,feet,frame) {
   // clearance at the nearest rim point about the current shoe pivot.
   function clearRail(l,row,r,params) {
     if (!flip || !l.freedom || Math.abs(frame.roll)>Math.PI/2) return row;
-    const gap=rimClearance(l.ball,l.foot,inverse,frame.y,l.i?-1:1,shoe,lever,true)-.008*l.freedom;
+    // The rising rail needs full sole clearance well before the leg
+    // finishes releasing its contact constraint.
+    const clearance=.008*Math.min(1,4*l.freedom);
+    const gap=rimClearance(l.ball,l.foot,inverse,frame.y,l.i?-1:1,shoe,lever,true)-clearance;
     if (gap>=0) return row;
     lever.applyQuaternion(deck);
     if (l.rollRoom) lever.sub(local.copy(l.pad).applyQuaternion(l.foot));

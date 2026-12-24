@@ -92,10 +92,14 @@ function experiment(solve,trick,settings,commands=inputs(trick)) {
     pulses.push({foot,start:0,width:1,point:[x,.024+profile(x,center),center],force:[0,0,0],flat:true});
   }
   const front=pulses[0].point, rear=pulses[1].point;
-  const cx=(feet[0].x+feet[1].x)/2+(trick===1 ? .040 : 0);
   const span=front[0]-rear[0];
+  // Start over the guide leg, then roll the stance under the extending
+  // body. This is a reach relative to the pressure span, not a load split.
+  const driveX=(feet[0].x+feet[1].x)/2+(trick===1 ? .040 : 0);
+  const cx=end ? front[0]-.26*span : driveX;
+  const transfer=cx-driveX;
   const riderOffset=[cx,.018+crouch[trick],0];
-  const setup={riderMass,riderOffset,gripUntil:snap,velocity:[3.6,0,0],stiffness:settings.stiffness,
+  const setup={riderMass,riderOffset,transfer,gripUntil:snap,velocity:[3.6,0,0],stiffness:settings.stiffness,
     carve:settings.carve,wind:[wind,0,crosswind],density:air ? 1.225 : 0};
   // A standing rider supports weight at the pressure points, not at
   // the ball markers. Include the torque from rolling traction: a
@@ -544,7 +548,7 @@ export async function loadModel(bytes,ollieSearch) {
         budget=approach*integrated+(flight+(1-approach)*stop)*f.riderLz;
         leverage*=stop+flight-approach*snap*4/7;
       }
-      p.share=Math.min(.70,Math.max(.30,p.share-budget/leverage));
+      p.share=Math.min(.90,Math.max(.10,p.share-budget/leverage));
     }
     drive.set(trick,p.share);
     return p.share;
@@ -612,9 +616,7 @@ export async function loadModel(bytes,ollieSearch) {
     if (articulate) {
       Object.assign(model,takeoffPeaks(model));
       model.poseAt=bodyMotion({...model,refine});
-      // A scoop reserves transverse traction for after wheel release;
-      // its bent leg does not impose the straight thrust constraint.
-      if (refine && model.end && trick<4) {
+      if (refine && model.end) {
         run.distribute(model);
         Object.assign(model,takeoffPeaks(model));
       }

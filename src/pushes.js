@@ -17,6 +17,7 @@ export function steadyGrip(model,ms,frame) {
 // rotated moment arms. Only translate the application point, not the force.
 export function pushOverlay(svg) {
   const point = new Vector3(), direction = new Vector3();
+  const badges = [];
   const arrows = ['L','R'].map(letter => {
     const g = document.createElementNS(svg.namespaceURI,'g');
     g.innerHTML = `<path class="shaft"/>
@@ -28,12 +29,17 @@ export function pushOverlay(svg) {
     const axial = g.querySelector('.axial');
     const label = g.querySelector('.load');
     const text = g.querySelector('text');
+    const badge = {label};
+    badges.push(badge);
     return function draw(camera,width,height,center,px,py,pz,fx,fy,fz,gripping) {
       const force = Math.hypot(fx,fy,fz);
-      g.style.display = force < .5 ? 'none' : '';
-      if (force < .5) return;
+      badge.visible = force >= .5;
+      g.style.display = badge.visible ? '' : 'none';
+      if (!badge.visible) return;
       point.set(px,center+py,pz).project(camera);
-      direction.set(fx,fy,fz).transformDirection(camera.matrixWorldInverse);
+      // The recorded push acts on the deck. Its opposite acts on the
+      // skater at exactly the same point, even during the lateral flick.
+      direction.set(-fx,-fy,-fz).transformDirection(camera.matrixWorldInverse);
       const x = (1+point.x)*width/2, y = (1-point.y)*height/2;
       const planar = Math.hypot(direction.x,direction.y);
       const scale = Math.min(1,width/560+.1);
@@ -48,7 +54,7 @@ export function pushOverlay(svg) {
       shaft.style.opacity = visible;
       if (visible) {
         shaft.setAttribute('transform',`rotate(${Math.atan2(dy,dx)*180/Math.PI})`);
-        shaft.setAttribute('d',`M-6 0 -22 -10 -22 -4 H${-length} V4 H-22 V10 Z`);
+        shaft.setAttribute('d',`M${length} 0 l-16 -10 v6 H6 V4 H${length-16} v6 Z`);
       }
       axial.style.display = visible===1 ? 'none' : '';
       axial.style.opacity = 1-visible;
@@ -57,14 +63,16 @@ export function pushOverlay(svg) {
         axial.lastElementChild.style.display = direction.z<0 ? 'none' : '';
       }
       const spacing = length+16+28*Math.abs(dx);
-      const labelX=x-visible*dx*spacing;
-      const labelY=y-33*(1-visible)-visible*dy*spacing;
+      const labelX=x+visible*dx*spacing;
+      const labelY=y-33*(1-visible)+visible*dy*spacing;
       // At the high end of a phone-size deck, put the badge beside the
       // shaft rather than underneath the trick title.
       const beside = width<540 ? Math.min(1,Math.max(0,(108-labelY)/24)) : 0;
       const lx = Math.min(width-44,Math.max(44,labelX+beside*(x+(x<width/2 ? 51 : -51)-labelX)));
       const ly = Math.min(height-15,Math.max(15,labelY+beside*(Math.max(96,y-18)-labelY)));
-      label.setAttribute('transform',`translate(${lx-x} ${ly-y}) scale(${Math.max(.84,scale)})`);
+      badge.x=x; badge.y=y;
+      badge.lx=lx; badge.ly=ly;
+      badge.scale=Math.max(.84,scale);
       text.textContent = `${letter} ${Math.round(-fy)} N`;
     };
   });
@@ -73,5 +81,18 @@ export function pushOverlay(svg) {
     const gripping=steadyGrip(model,ms,f);
     arrows[0](camera,width,height,f.y,f.leftPointX,f.leftPointY,f.leftPointZ,f.leftForceX,-f.left,f.leftForceZ,gripping);
     arrows[1](camera,width,height,f.y,f.rightPointX,f.rightPointY,f.rightPointZ,f.rightForceX,-f.right,f.rightForceZ,gripping);
+    // The two reactions converge. Separate the labels, never the pins
+    // or shafts. Keep their order tied to the feet rather than the tips.
+    const [a,b]=badges;
+    if (a.visible && b.visible && Math.abs(a.ly-b.ly)<30) {
+      const left=a.x<b.x ? a : b, right=left===a ? b : a;
+      const gap=90*a.scale;
+      if (right.lx-left.lx<gap) {
+        left.lx=Math.max(44,Math.min(width-44-gap,(left.lx+right.lx-gap)/2));
+        right.lx=left.lx+gap;
+      }
+    }
+    for (const b of badges) if (b.visible)
+      b.label.setAttribute('transform',`translate(${b.lx-b.x} ${b.ly-b.y}) scale(${b.scale})`);
   };
 }

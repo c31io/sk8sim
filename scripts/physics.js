@@ -59,7 +59,7 @@ function execute(trick) {
   }
   near(setup.left+setup.right,weight,.01);
   near(pitch,0,.01);
-  if (trick===1) assert.ok(setup.left>.60*weight && setup.right>.30*weight,'support the forward COM');
+  if (trick) assert.ok(setup.right>0 && setup.right<100,'light rear contact under the forward COM');
   run.poseAt(joints,setup,0);
   for (const [i,foot] of p.feet.entries()) {
     if (foot.pop) continue;
@@ -936,6 +936,12 @@ function checkBody(m,t) {
 }
 
 function checkArms(m) {
+  const wristHeights=t=>{
+    const p=m.poseAt(joints,m.at(t),t).articulation;
+    return p.arms.map(a=>a.upper.y*p.humerus+a.fore.y*p.forearm);
+  };
+  const down=wristHeights(0), raised=wristHeights(m.snap+130);
+  assert.ok(down.every((y,i)=>y<-.2 && raised[i]>y+.03),`${tricks[m.trick]}: open both arms from below the shoulders`);
   const flip=m.trick===2 || m.trick===3;
   if (flip || m.trick===1) {
     const previous=[new Vector3(),new Vector3()], reach=new Vector3();
@@ -1133,8 +1139,9 @@ function checkThrust(m,id) {
   const r=new Vector3(), force=new Vector3(), arm=new Vector3(), torque=new Vector3();
   const df=new Vector3(), dm=new Vector3();
   let before=0, after=0;
-  for (let t=m.snap;t<m.snap+m.overlap;t++) {
+  for (let t=0;t<m.snap+m.overlap;t++) {
     const f=m.at(t), base=original.at(t), {legs}=m.poseAt(joints,f,t);
+    assert.ok(f.left>0 && f.right>0,`${id}: lost a loaded contact before transfer at ${t}`);
     df.set(0,0,0); dm.set(0,0,0);
     for (const [i,side] of ['left','right'].entries()) {
       r.set(f[side+'PointX'],f[side+'PointY']+f.y,f[side+'PointZ']);
@@ -1309,7 +1316,7 @@ const failures=[];
 for (const [trick,id] of tricks.entries()) {
   const m=execute(trick);
   checkReactions(m,id);
-  if (trick>0 && trick<4) checkThrust(m,id);
+  if (trick) checkThrust(m,id);
   checkMomentum(m,id);
   checkObstacle(m,id);
   const f=m.at(m.land);
@@ -1697,7 +1704,20 @@ for (const m of [coarser,moderate,firm]) {
   assert.ok(!m.joints.first && m.landing && m.obstacle.clearance>.01,'feasible re-fit after changing contact search');
   assert.ok(Math.abs(m.landing.noseTouch-m.landing.tailTouch)<=1,'re-fit both truck contacts');
 }
-assert.deepEqual(contactRuns(coarser),contacts,'coarser time grid changes the loaded foot sequence');
+// A coarser search may split the work across an extra light touch.
+// Compare the actual board response and total normal impulse instead
+// of requiring the active set to be identical.
+function airborneImpulse(m) {
+  let sum=0;
+  for (let t=Math.floor(m.strike)+1;t<m.land;t++) {
+    const f=m.at(t);
+    sum+=f.left+f.right;
+  }
+  return sum*.001;
+}
+near(coarser.height,standard.height,.005);
+near(coarser.catchTime,standard.catchTime,10);
+near(airborneImpulse(coarser)/airborneImpulse(standard),1,.05);
 assert.ok(contactRuns(firm).length<contacts.length,'light touches must be removable without prescribing the sequence');
 const adjusted=preset(1);
 const baseline=simulate(1,adjusted);

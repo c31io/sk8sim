@@ -61,7 +61,7 @@ export async function dynamics(bytes) {
   const view = (address,length) => new Float64Array(wasm.memory.buffer,address,length);
   const raw = view(wasm.samples(),3201*fields.length);
   const curves=[0,1].map(i=>view(wasm.curve(i),3200));
-  const initial = view(wasm.state(),31);
+  const initial = view(wasm.state(),32);
   const stride=15;
   const commands = view(wasm.inputs(),wasm.capacity()*stride);
   const optimizer=shooting(wasm,view);
@@ -75,7 +75,7 @@ export async function dynamics(bytes) {
   function distribute(model) {
     const f={}, feet=[0,1].map(()=>({position:new Vector3(),quaternion:new Quaternion()}));
     const span=new Vector3(), arm=new Vector3(), force=new Vector3(), slope=new Vector3();
-    for (let t=model.snap;t<model.snap+model.overlap && t<=model.finish;t++) {
+    for (let t=0;t<model.snap+model.overlap && t<=model.finish;t++) {
       at(t,f);
       if (!f.left || !f.right) continue;
       const {legs}=model.poseAt(feet,f,t);
@@ -99,7 +99,9 @@ export async function dynamics(bytes) {
       }
       if (room<=0 || !stiffness) continue;
       const cap=room/(Math.hypot(span.x,span.z)+.8*Math.abs(span.y));
-      const u=Math.min(1,(t-model.snap)/8);
+      // Let the scoop take over without creating a second, opposing
+      // cross-deck shove while the wheels are still loaded.
+      const u=model.trick>=4 ? Math.max(0,Math.min(1,(model.snap-t)/80)) : 1;
       span.multiplyScalar(u*u*(3-2*u)*Math.max(-cap,Math.min(cap,moment/stiffness)));
       const j=t*fields.length;
       raw[j+loads]-=span.y; raw[j+loads+1]+=span.y;
@@ -123,10 +125,10 @@ export async function dynamics(bytes) {
   }
   return function run({position=[0,.064,0], velocity=[3.6,0,0], momentum=[0,0,0], orientation=[0,0,0,1],
     rolling=.014, restitution=.46, gravity=9.81, wind=[0,0,0], density=1.225, pulses=[], duration=1100,
-    riderMass=0,gripUntil=0,riderOffset=[0,.568,0],stiffness=stockStiffness,carve=0}) {
+    riderMass=0,gripUntil=0,riderOffset=[0,.568,0],stiffness=stockStiffness,carve=0,transfer=0}) {
     const damping=2*dampingRatio*Math.sqrt(stiffness*axleInertia);
     initial.set([...position,...velocity,...momentum,...orientation,rolling,restitution,gravity,...wind,density,riderMass,gripUntil,...riderOffset,
-      stiffness,progression,axleInertia,damping,steering,carve]);
+      stiffness,progression,axleInertia,damping,steering,carve,transfer]);
     return {strike:integrate(pulses,duration),at,raw,duration,integrate,gripDirection,optimizer,distribute,
       snapshot:finish=>raw.slice(0,(finish+1)*fields.length),
       flight:(contacts,end,linear)=>integrate(contacts,end,0,true,linear)};

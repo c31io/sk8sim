@@ -59,7 +59,7 @@ try {
   assert.equal(await liveWork(),0);
   const support=await liveForce();
   assert.ok(Math.abs(support[2]-40*9.81)<1,'support body weight before driving');
-  assert.ok(support[0]>support[1],'kickflip accounts for the offset tail pressure and rolling grip');
+  assert.ok(support[1]>0 && support[1]<100,'kickflip starts with light tail pressure');
   assert.deepEqual(await page.locator('#pushes text:visible').allTextContents(),[`L ${support[0]} N`,`R ${support[1]} N`]);
   assert.equal(await capacity.innerText(),'Within joint limits');
   assert.equal(await page.locator('#sequence').getByText('Roll away').count(),1);
@@ -184,13 +184,17 @@ try {
     return await cursor()-left;
   }
   const vertical=()=>arrows.evaluateAll(paths=>paths.map(path=>path.getScreenCTM().b));
-  const down=await vertical();
-  assert.ok(down.length===2 && down.every(y=>y>.95),'3D preload should push down at both feet');
-  await click('Foot push directions');
+  const up=await vertical();
+  assert.ok(up.length===2 && up.every(y=>y<-.45),'both reactions should rise from the grip');
+  await click('Board reaction directions');
   assert.equal(await arrows.count(),0);
-  await click('Foot push directions');
+  await click('Board reaction directions');
+  const checkTopReactions=async ()=>{
+    assert.equal(await page.locator('#pushes .axial path:visible').count(),0,'no downward reactions');
+    assert.equal(await page.locator('#pushes > g:has(.shaft:visible, .axial circle:last-child:visible)').count(),2);
+  };
   await click('Top');
-  assert.equal(await page.locator('#pushes .axial path:visible').count(),2,'top view must show pressure into the deck');
+  await checkTopReactions();
   const ready=await pixels();
   await phase('Pop');
   const popTime=Number(await page.inputValue('#time'));
@@ -423,7 +427,7 @@ try {
   await click('Ollie');
   await page.fill('#time','0');
   const [frontLoad,rearLoad,totalLoad]=await liveForce();
-  assert.ok(frontLoad>.60*totalLoad && rearLoad>.30*totalLoad,'ollie starts loaded toward the guide');
+  assert.ok(frontLoad>.70*totalLoad && rearLoad>0 && rearLoad<100,'ollie starts loaded toward the guide');
   await stage.screenshot({path:'.playwright/ollie-support.png'});
   await phase('Strike');
   await stage.screenshot({path:'.playwright/ollie-drag.png'});
@@ -507,7 +511,7 @@ try {
   await click('Top');
   await click('FS pop shove-it');
   await phase('Pop');
-  // Top is 0.001 rad off vertical. The downward load can contribute
+  // Top is 0.001 rad off vertical. The upward reaction can contribute
   // up to .001/.025 of the shortest visible arrow's projected length.
   assert.ok((await vertical()).every(y=>Math.abs(y)<.04),'no sideways push during the loaded pop');
   await phase('Shove');
@@ -547,7 +551,7 @@ try {
   await click('BS pop shove-it');
   await phase('Shove');
   const [bsGuide,bsRear]=await vertical();
-  assert.ok(fsRear<-.95 && bsRear>.95 && fsGuide>.25 && bsGuide<-.25,'both shoes reverse the turning couple');
+  assert.ok(fsRear>.95 && bsRear<-.95 && fsGuide<-.25 && bsGuide>.25,'both reactions reverse the turning couple');
   await phase('Landing');
   assert.match(await page.locator('#description').innerText(),/toe side of COM/);
   await click('Kickflip');
@@ -649,8 +653,7 @@ try {
   await click('Top');
   for (const t of [0,80,140,200,260,140]) {
     await page.fill('#time',String(t));
-    assert.equal(await arrows.count(),0,'near-vertical preload should not flicker into a sideways arrow');
-    assert.equal(await page.locator('#pushes .axial path:visible').count(),2);
+    await checkTopReactions();
   }
   await click('Side'); await click('3D');
   await click('Restart');

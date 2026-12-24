@@ -1,7 +1,7 @@
 import '@fontsource-variable/inter';
 import './style.css';
 import { createIcons, UserRound, Info, Footprints, Maximize, Orbit, Play, Pause, RotateCcw,
-  ArrowDownToLine, ChevronDown, SlidersHorizontal, Activity, ListOrdered, X, Box } from 'lucide';
+  ArrowUpFromLine, ChevronDown, SlidersHorizontal, Activity, ListOrdered, X, Box } from 'lucide';
 import { preset, tricks } from './model.js';
 import { simulations } from './simulations.js';
 import { leadingEdge } from './sole.js';
@@ -12,7 +12,7 @@ import { proofLoad, stockStiffness, steering } from './trucks.js';
 
 const $ = selector => document.querySelector(selector);
 const icons = {UserRound, Info, Footprints, Maximize, Orbit, Play, Pause, RotateCcw,
-  ArrowDownToLine, ChevronDown, SlidersHorizontal, Activity, ListOrdered, X, Box};
+  ArrowUpFromLine, ChevronDown, SlidersHorizontal, Activity, ListOrdered, X, Box};
 const colors = ['#6b4af3','#e76823','#242637'];
 const descriptions = ['Jump clear while the board keeps rolling', 'Pop and level the board in the air',
   'Toe flick forward and down · heel-side roll', 'Heel flick forward and down · toe-side roll',
@@ -554,7 +554,7 @@ async function init() {
     $('#stock').onclick=()=>{stiffness.value=stockStiffness;stiffness.oninput();};
     defaultShares[trick]??=(model??initial).share;
     settings.share??=defaultShares[trick];
-    slider('#push-inputs','Left drive share',settings,'share','%',100,30,70,.1);
+    slider('#push-inputs','Left drive share',settings,'share','%',100,10,90,.1);
     slider('#push-inputs','Along-track push',settings,'travelScale','%',100,0,140);
     if (trick) {
       slider('#push-inputs','Pop scale',settings,'popScale','%',100,0,140);

@@ -40,7 +40,7 @@ export function takeoff(weight,impulse,share,lead,peak,trick,support) {
   // Unload the standing bias as active extension builds. Account for
   // its exact midpoint-sampled area in the impulse split below.
   const preload=weight*((lead ? 1-support : support)-.5);
-  const engage=80;
+  const engage=trick ? snap : 80;
   for (let i=0;i<2*transfer;i++) {
     const t=i*.5+.25, blend=t<snap ? 0 : ease((t-snap)/overlap);
     const a=guide(t), b=rear(t);

@@ -109,7 +109,7 @@ typedef struct {
     double density;
     double riderMass, gripUntil;
     V riderOffset;
-    double stiffness,progression,inertia,damping,steering,carve;
+    double stiffness,progression,inertia,damping,steering,carve,transfer;
 } Initial;
 // Whole-body state, independent of how the rider distributes mass between
 // limbs. L is about the rider's moving COM, expressed in world axes.
@@ -503,7 +503,17 @@ static double integrate(int count,int end,int resume,int trial) {
             grip.yaw=rider.L.y*grip.invYaw;
             for (int i=0;i<2;i++) shoes[i].lever=add(sub(b.p,rider.p),shoes[i].point);
         }
+        // The stance moves relative to the COM as the legs extend. Drive
+        // the planted shoes, not the rider position: the wheel and grip
+        // constraints resolve real impulses, including any friction limit.
+        double stride=0;
+        if (grip.limit>0 && initial.transfer) {
+            double u=ms/initial.gripUntil;
+            stride=30000*initial.transfer*u*u*(1-u)*(1-u)/initial.gripUntil;
+            grip.vx+=stride;
+        }
         double normal=contacts(&b,a,&gap,&index,&grip,resume ? shoes : 0,&trucks);
+        grip.vx-=stride;
         if (resume) {
             // Components are height below COM times horizontal force
             // on the rider. Filter impacts before shifting pressure on

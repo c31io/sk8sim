@@ -42,7 +42,7 @@ export function balancePose(bind,legs) {
   // Two ankle positions, two arm/leg and two arm/head gaps, two hip
   // and two shoulder envelopes, two pop lever components, knee separation,
   // two rail clearances and up to three style rows.
-  const size=22, stride=size+1;
+  const size=24, stride=size+1;
   const params=[], r=new Float64Array(size), A=new Float64Array(size*stride);
   let plan,pass,overhead,refining=false;
   let extension=0,bone=0,coordination=0,ollie=false,flip=false,pointToe=0;
@@ -285,6 +285,28 @@ export function balancePose(bind,legs) {
     }
     return r[row]<-.0001;
   }
+  // Bound wrist height relative to each shoulder, not hand positions in
+  // space. The elbows and the direction of opening remain free to balance
+  // the angular impulse. Use the same moving frame as the arm speed cost.
+  let lowArm, highArm, openingWeight;
+  function liftArms(row) {
+    for (let i=0;i<2;i++) {
+      const arm=armPose[i];
+      hit.copy(arm.upper).multiplyScalar(humerus).addScaledVector(arm.fore,forearm);
+      const gap=hit.y-clamp(hit.y,lowArm,highArm);
+      if (!gap) continue;
+      for (const p of params) p.jac[row]=0;
+      along.crossVectors(hit,Y);
+      swing.jac[row]=arm.swing.axis.dot(along);
+      reach.jac[row]=arm.reach.axis.dot(along);
+      for (const p of steer[i]) p.jac[row]=p.axis.dot(along);
+      r[row]=gap;
+      scaleRows(row,row+1,openingWeight);
+      row++;
+    }
+    return row;
+  }
+
   // Work relative to the waist: translating the rider cannot resolve a
   // self-collision. The PMX head pivots below the skull centre and shares
   // its turn equally with the neck (head = neck * inverse(chest) * neck).
@@ -373,7 +395,7 @@ export function balancePose(bind,legs) {
     // the vertical separation demanded by full extension at impact.
     const spread=kick && d>kickWidth;
     if (!loaded && d>=clearance && !spread) return row;
-    const weight=spread ? .37*(1-extension) : shove ? 6 : flip ? 4 : 1;
+    const weight=spread ? .60*(1-extension) : shove ? 6 : flip ? 4 : 1;
     if (loaded && !spread) normal.copy(X);
     else normal.copy(delta).normalize();
     normal.multiplyScalar(weight);
@@ -412,7 +434,7 @@ export function balancePose(bind,legs) {
     // the foot passes the knee it is the shin that reaches forward.
     row=direction(row,lead,lead.shin,X,.26,.9*flick*followThrough);
     row=direction(row,lead,lead.thigh,X,.125,.8*flick);
-    return direction(row,rear,rear.thigh,X,.075,.48*flick);
+    return direction(row,rear,rear.thigh,X,.075,.40*flick);
   }
   // Penalize the perpendicular lever of the applied force at the rear
   // hip. Use the actual pressure point, not the illustrated boot center.
@@ -666,6 +688,7 @@ export function balancePose(bind,legs) {
         if (weight!==1) scaleRows(0,6,weight);
         for (let i=0;i<2;i++) rows=shoulderLimit(i,rows);
         rows=avoidHead(rows);
+        if (openingWeight) rows=liftArms(rows);
         // Prefer unfolding knee and ankle together. This soft row couples
         // the joints without assigning either of them an angular trajectory.
         if (coordination) for (const l of links) {
@@ -784,7 +807,7 @@ export function balancePose(bind,legs) {
         // Dampen the actual hinge direction through release, then ease
         // that cost away as the guide leg reaches its airborne heading.
         for (const l of links) {
-          const heading=kick && !l.i ? .06+.68*(1-ease(3.8*sweep)) : ollie ? .18 : .06;
+          const heading=kick && !l.i ? .06+.68*(1-ease(3.8*sweep)) : ollie ? .40 : .06;
           l.plane.weight=(refining && ollie ? .04*(1-flight) : 0)+flight*heading;
           l.reach.weight=(ollie ? .145 : .08)*flight;
         }
@@ -814,7 +837,14 @@ export function balancePose(bind,legs) {
       const watch=(model.trick ? .81 : .94)*ease((t-model.snap)/Math.max(1,focus-model.snap))*(1-rise);
       if ((watch || model.drag || kick) && deckY===undefined) deckY=model.at(t,frame).y;
       popLoad=0;
-      lift=ollie ? .55*ease((t-model.snap+180)/140)*ease((model.strike+105-t)/115) : 0;
+      lift=ollie ? .70*ease((t-model.snap+180)/140)*ease((model.strike+105-t)/115) : 0;
+      // Open out of the drive. A scoop needs asymmetric reach to oppose
+      // yaw, so release the height preference as the deck starts turning.
+      const armRise=ease((t-model.snap+175)/270);
+      lowArm=flip ? -.35+.31*armRise : -.37+.28*armRise;
+      highArm=flip ? -.31+.43*armRise : -.28+(shove ? .60 : .41)*armRise;
+      const hold=shove ? ease((model.snap+160-t)/180) : ease((model.land-t)/150);
+      openingWeight=model.end ? hold*(refining ? 1 : shove ? .3 : flip ? .2 : .13) : 0;
       if (plan && model.end && t<model.snap+model.popWidth && t<model.strike && frame.right>0) {
         pad.set(frame.rightPointX,frame.y+frame.rightPointY,frame.rightPointZ);
         loadAxis.set(-frame.rightForceX/frame.right,1,-frame.rightForceZ/frame.right);
@@ -925,7 +955,7 @@ export function balancePose(bind,legs) {
     }
     plan=fine;
     refining=true;
-    const iterations=shove ? 16 : kick ? 10 : ollie ? 8 : 5;
+    const iterations=shove ? 24 : kick ? 14 : ollie ? 12 : 5;
     for (let j=0;j<iterations;j++) {
       for (let t=0;t<=model.finish;t++) {
         const body=model.poseAt(feet,model.at(t,frame),t);

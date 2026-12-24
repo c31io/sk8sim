@@ -19,7 +19,7 @@
       <section class="player panel" aria-label="Board simulation">
         <div class="stage">
           <canvas aria-label="3D skateboard. Drag to orbit."></canvas>
-          <svg id="pushes" role="img" aria-label="Foot push directions and downward force in newtons"></svg>
+          <svg id="pushes" role="img" aria-label="Board reactions on the feet and vertical force in newtons"></svg>
           <svg id="rider-overlay" role="img" aria-label="Skater and board centers of mass, velocity and angular momentum vectors" hidden>
             <clipPath id="trail-area"><rect y="75" width="100%" height="100%"/></clipPath>
             <polyline class="trajectory" clip-path="url(#trail-area)"/>
@@ -33,7 +33,7 @@
           <div class="title"><h1></h1><p id="description"></p></div>
           <div class="tools">
             <div id="display" class="group" role="group" aria-label="Rider view"></div>
-            <button id="vectors" title="Show or hide push directions and downward forces (N)" aria-label="Foot push directions" aria-pressed="true"><i data-lucide="arrow-down-to-line"></i></button>
+            <button id="vectors" title="Show or hide board reactions on the feet (N)" aria-label="Board reaction directions" aria-pressed="true"><i data-lucide="arrow-up-from-line"></i></button>
             <button id="feet" title="Show or hide foot motion" aria-label="Foot placement" aria-pressed="true"><i data-lucide="footprints"></i></button>
             <button id="expand" title="Fullscreen" aria-label="Fullscreen"><i data-lucide="maximize"></i></button>
             <div id="display-status" role="status"></div>
@@ -172,7 +172,7 @@
     <p>The shoes aim for the catch instead of following the spinning deck. The model allows up to 20° of sole tilt from horizontal at interception and budgets 10 radians per second for flattening the shoe afterward. These are motion assumptions, not measured ankle limits. The pressure can move under a planted foot without the whole shoe sliding.</p>
     <h3>Foot force and skater energy</h3>
     <p>The graph and shoe labels show how hard each foot pushes down on the board in newtons. Total is the sum of the downward components. Gray bands compress time only on the plots. Playback and the scrubber stay linear.</p>
-    <p>Arrows show each push’s full direction, including sideways and forward components. A cross in a circle points away from you, a dot toward you. During the shared drive and after landing, grip direction is averaged over up to 90 ms on either side. The graph, loads and energy calculation are not smoothed this way.</p>
+    <p>Arrows point from the pressure points along the board’s reactions on the skater, opposite the pushes on the deck. With both shoes planted the model distributes grip to reduce hip torque while preserving the total force and moment. Friction and balance can keep the reactions from pointing exactly at the hips. A cross points away from you, a dot toward you. During the shared drive and after landing, direction is averaged over up to 90 ms on either side. The graph, loads and energy calculation are not smoothed this way.</p>
     <p>Skater energy estimates active metabolic expenditure in joules, not energy delivered to the board. Each side includes the shoulder, hip, knee and ankle. Holding a crouch costs energy even at zero speed; braking costs energy rather than refunding the jump. The rider can also spend energy tucking and reaching in free flight.</p>
     <p>The estimate combines joint moments and relative motion with maintenance and movement heat, adapted from <a href="https://pmc.ncbi.nlm.nih.gov/articles/PMC6750598/">Kim and Roberts (equations 6–8)</a>. For a consistent comparison across tricks it uses fixed <a href="https://pmc.ncbi.nlm.nih.gov/articles/PMC5260637/">sport speed scales (Tables 2–3)</a> instead of fitting each trial’s peaks. It uses the simulated limbs, not the optional costume. It excludes resting metabolism, separate spinal and head effort, co-contraction and tendon energy storage. It is not calibrated against skateboarding measurements.</p>
     <p>The badge counts energy spent up to the cursor. Rows cover the whole run or the portion reached before a stop. Indented phases split takeoff without counting it twice. Flight includes the tuck and approach to the catch. Landing covers compression; roll-away includes standing back up.</p>
