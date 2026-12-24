@@ -11,6 +11,14 @@ Start with the relevant **Model notes** in `index.html` for assumptions, control
 - `npm run dev`, `npm run build` and `npm run intro` compile WASM first. Vite does **not** rebuild native edits during development: run `npm run wasm` and reload to replace the live worker. Browser tests use `dist/`, not the dev server.
 - Keep `.skater/`, `videos/`, `.playwright/`, `public/physics.wasm`, `dist/` and `node_modules/` local. Preserve existing user recordings and exports. Do not assume ignored files exist on another machine.
 
+## Production deployment
+
+- [sk8sim.c31.io](https://sk8sim.c31.io/) runs on Vercel from `c31io/sk8sim` on GitHub. Treat pushes to `main` as production releases. Namecheap manages DNS for `c31.io`. The `sk8sim` CNAME points to `6947c06e603dc1c5.vercel-dns-017.com`. If reconnecting, confirm the target in Vercel under **Settings → Domains**.
+- Use the repository root and the Vite preset. Leave dashboard overrides off. `vercel.json` installs `clang` and `lld` with `dnf`, runs `npm ci`, then `npm run build` to compile WASM and publish `dist/`.
+- **Skater** loads on demand through `api/skater.js`. The existing private Vercel Blob store must be connected to Production. The endpoint serves the processed rig publicly without sign-in. Keep the original PMX, packed rig and `.env.local` out of Git and deployment uploads. Keep Blob credentials server-side.
+- Browsers can cache the rig for one year. For a replacement, bump `rigVersion` in `src/rig-version.js`, then run `npm run skater:upload` and verify success **before** deploying. Keep the prior Blob for rollback. See `SKATER.md` for setup and tests.
+- After deployment, open the production URL in a WebGPU browser, switch from **Feet** to **Skater** and check the versioned `/api/skater` request and rendered rider. Local preview uses the PMX directly and cannot verify the production Blob connection.
+
 ## Where changes belong
 
 | Concern | Start here |
