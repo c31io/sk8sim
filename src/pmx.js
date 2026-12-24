@@ -2,7 +2,6 @@ import * as T from 'three/webgpu';
 import { attribute, bool, cameraProjectionMatrix, lightTargetDirection, luminance, mix, modelViewMatrix,
   modelViewProjection, normalLocal, normalViewGeometry, positionLocal, screenDPR, screenSize,
   smoothstep, texture, vec3, vec4 } from 'three/tsl';
-import { MMDParser } from '@noname0310/mmd-parser';
 import { height } from './anthropometry.js';
 import { studioShading } from './shading.js';
 
@@ -10,13 +9,12 @@ const root='/.skater/';
 // Sole to crown in the bind pose, excluding hair and head ornaments.
 const unit=height/20.04432;
 
-async function dressMesh({materials,textures},{mesh,bones},safetyPants,key) {
+export async function dressMesh({materials,textures},{mesh,bones},safetyPants,key,readImage) {
   // Packed masks store independent RGB data even where A is zero.
   // Decode straight from the PNG without a premultiplied image round trip.
-  const loader=new T.ImageBitmapLoader().setPath(root);
   const maps=new Map();
   function load(path,color=false) {
-    if (!maps.has(path)) maps.set(path,loader.loadAsync(path).then(image=>{
+    if (!maps.has(path)) maps.set(path,readImage(path).then(image=>{
       const map=new T.Texture(image);
       if (color) {
         map.colorSpace=T.SRGBColorSpace;
@@ -236,17 +234,35 @@ function outline(mesh,materials,key,faceInk,clothInk,hairGroup) {
 }
 
 export async function loadSkin(safetyPants,key) {
-  const response=await fetch(root+'祀.pmx');
+  // Only the local dev and preview servers mount the original author files.
+  const local=['127.0.0.1','localhost','[::1]'].includes(location.hostname);
+  const response=await fetch(local ? root+'祀.pmx' : '/api/skater',{cache:'no-store'});
   if (response.status===404 || response.headers.get('content-type')?.includes('text/html')) {
+    if (!local) throw new Error('The Skater runtime is unavailable on this deployment.');
     throw Object.assign(new Error('Missing local model'),{code:'MODEL_MISSING'});
   }
-  if (!response.ok) throw new Error(`PMX request failed (${response.status})`);
-  const pmx=MMDParser.parsePmx(await response.arrayBuffer(),true);
-  const mesh=new T.SkinnedMesh(skin(pmx),[]);
+  if (!response.ok) throw new Error(`Skater request failed (${response.status})`);
+  const data=await response.arrayBuffer();
+  let pmx,geometry,readImage;
+  if (local) {
+    const {MMDParser}=await import('@noname0310/mmd-parser');
+    pmx=MMDParser.parsePmx(data,true);
+    geometry=skin(pmx);
+    const loader=new T.ImageBitmapLoader().setPath(root);
+    readImage=path=>loader.loadAsync(path);
+  } else {
+    const {unpackRig}=await import('./runtime-rig.js');
+    ({pmx,geometry,readImage}=unpackRig(data));
+  }
+  const mesh=new T.SkinnedMesh(geometry,[]);
   const rig=bindSkeleton(pmx,mesh);
-  await dressMesh(pmx,rig,safetyPants,key);
+  await dressMesh(pmx,rig,safetyPants,key,readImage);
   mesh.castShadow=true;
   return rig;
+}
+
+export function hairJoint(name) {
+  return /^(?:[LMR]_hairE_jnt\d+|(?:[LMR]_hair[A-D]|strand[AB])_\d+_jnt)$/.test(name);
 }
 
 export function bindSkeleton(pmx,mesh) {
@@ -269,7 +285,7 @@ export function bindSkeleton(pmx,mesh) {
   // the final weighted joints with no child. Ignore PMX helper weights.
   const locks=[], hair=new Map();
   for (const {name,boneIndex,position} of pmx.rigidBodies) {
-    if (!/^(?:[LMR]_hairE_jnt\d+|(?:[LMR]_hair[A-D]|strand[AB])_\d+_jnt)$/.test(name)) continue;
+    if (!hairJoint(name)) continue;
     const bone=joints[boneIndex];
     const end=new T.Vector3().fromArray(position).multiplyScalar(unit).sub(bind.get(name)).multiplyScalar(2);
     hair.set(bone,{bone,end});

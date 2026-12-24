@@ -5,6 +5,8 @@
   "type": "module",
   "scripts": {
     "skater": "node scripts/skater.js",
+    "skater:pack": "node scripts/pack-skater.js",
+    "skater:upload": "node --env-file-if-exists=.env.local scripts/pack-skater.js --upload",
     "intro": "npm run wasm && node scripts/intro.js",
     "wasm": "node scripts/compile.js",
     "dev": "npm run wasm && vite",
@@ -14,11 +16,12 @@
   "dependencies": {
     "@fontsource-variable/inter": "^5.2.5",
     "@noname0310/mmd-parser": "^0.1.6",
+    "@vercel/blob": "^3.0.1",
+    "fflate": "^0.8.4",
     "lucide": "^0.577.0",
     "three": "0.188.0"
   },
   "devDependencies": {
-    "fflate": "^0.8.4",
     "playwright": "1.66.1",
     "sirv": "^3.0.2",
     "vite": "8.4.5"

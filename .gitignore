@@ -4,3 +4,7 @@ public/physics.wasm
 .playwright/
 .skater/
 /videos/
+.env*
+.vercel/
+*.pmx
+*.sk8rig

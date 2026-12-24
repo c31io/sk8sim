@@ -4,3 +4,6 @@ videos/
 public/physics.wasm
 dist/
 node_modules/
+.env*
+*.pmx
+*.sk8rig
