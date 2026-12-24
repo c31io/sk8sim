@@ -100,8 +100,9 @@ export function contactPaths(model,links,variable,dt,feet,frame) {
         h.axis.copy(normal);
       } else {
         // Free stations use the translating COM, never the spinning deck.
-        // Match the horizontal grip before absorbing the vertical approach.
-        const align=trick>=4 ? 30 : trick ? 0 : 40;
+        // On a shove, settle onto the lateral line of travel first.
+        // Keep longitudinal reach free until the incoming grip arrives.
+        const align=shove ? 30 : trick ? 0 : 40;
         // Trust region around the joint-space seed. The heel has a
         // longer lever than the toe, and less room beside the rising rail.
         const reach=heel ? (l.i ? .115 : .030) : trick ? .065 : .015;
@@ -111,7 +112,8 @@ export function contactPaths(model,links,variable,dt,feet,frame) {
         // shoe can descend into the catch without a second pickup.
         const down=flip ? ease((g.meet-t-90)/85) : trick>=4 ? .84 : trick ? 1 :
           1-ease((t-g.free)/120)*ease((g.meet-t)/120);
-        x.low=local.x-width; x.high=local.x+width;
+        const along=shove ? reach*ease(slack/55) : width;
+        x.low=local.x-along; x.high=local.x+along;
         z.low=local.z-width; z.high=local.z+width;
         h.low=local.y-lift*down; h.high=local.y+lift;
         // During replay retain the solved departure tangent, rather than

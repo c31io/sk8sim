@@ -392,29 +392,10 @@ export function gripPlan(model) {
       const outside=scooping && sweep*z0>0;
       const crest=scooping ? (outside ? .31 : .46) : .53;
       const peak=to.position.y+(scooping ? .32 : .38)*shoe;
-      const track=meet-30, travel=track-free;
-      // Intercept the future grip in the rider's travel frame. Following
-      // the current truck sideways would take the feet past the catch.
+      // Aim at the incoming grip in the rider frame. The rotating truck
+      // is not a support before interception, even directly below the shoe.
       const reachZ=glide(flight,.22*flight,z0,to.position.z+endZ,scooping ? vz : 0,0,.35);
-      let reachX;
-      if (scooping && travel>0) {
-        // Match the moving grip over the last 30 ms. Sample its position
-        // and tangent in the same rider-relative frame as the releasing toe.
-        const sample={};
-        function incoming(time) {
-          at(time,sample);
-          board.set(sample.qx,sample.qy,sample.qz,sample.qw);
-          shift.copy(grip.position).applyQuaternion(board);
-          shift.x+=sample.x-sample.riderX;
-        }
-        incoming(track);
-        const x1=shift.x;
-        incoming(track-1);
-        // A toe-side release already outside the rider has room for a
-        // longer turn. Otherwise leave most of the flight for the crossing.
-        const turn=travel*(outside && trick===5 ? .375 : .10);
-        reachX=glide(travel,turn,x0,x1,vx,x1-shift.x);
-      }
+      const reachX=glide(flight,flight*(outside ? .375 : .10),x0,to.position.x+endX,scooping ? vx : 0,0);
       return {...stages,prior(out,frame,time) {
         const dt=time-free, u=dt/flight, drift=smooth(u);
         const rise=u/crest, fall=(u-crest)/(1-crest);
@@ -422,16 +403,7 @@ export function gripPlan(model) {
         freeAnkle(u);
         board.set(frame.qx,frame.qy,frame.qz,frame.qw);
         shift.copy(grip.position).applyQuaternion(board);
-        const follow=smooth((u-.10)/.74);
-        if (scooping) {
-          if (time<track) {
-            // Splay the knee for heel clearance, unwinding before tracking.
-            out.position.x=frame.riderX-frame.x+reachX(dt)+end*.055*fold*(1-smooth(dt/travel));
-          } else out.position.x=shift.x;
-        } else {
-          const x=mix(x0,to.position.x+endX,drift);
-          out.position.x=mix(frame.riderX-frame.x+x,shift.x,follow);
-        }
+        out.position.x=frame.riderX-frame.x+reachX(dt);
         // Pick up the grip's lateral velocity only as the pad engages.
         const engage=smooth(1-(meet-time)/25);
         out.position.z=mix(frame.riderZ-frame.z+reachZ(dt),shift.z,engage);

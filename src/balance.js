@@ -41,8 +41,10 @@ export function balancePose(bind,legs) {
 
   // Two ankle positions, two arm/leg and two arm/head gaps, two hip
   // and two shoulder envelopes, two pop lever components, knee separation,
-  // two rail clearances and up to three style rows.
-  const size=24, stride=size+1;
+  // two rail clearances, two knee tracking rows, four free-sole tilt
+  // components and up to four style rows. The pop and recovery rows
+  // cannot be active together.
+  const size=30, stride=size+1;
   const params=[], r=new Float64Array(size), A=new Float64Array(size*stride);
   let plan,pass,overhead,refining=false;
   let extension=0,bone=0,coordination=0,ollie=false,flip=false,pointToe=0;
@@ -379,6 +381,29 @@ export function balancePose(bind,legs) {
     r[row]=weight*(link.dot(axis)-target);
     return row+1;
   }
+  // Once the drive releases, carry each knee over its own ankle in
+  // the direction of the intended shoe. This is a soft transverse
+  // moment arm, not a target stance width or a knee flexion angle.
+  const horizontal=[X,Z];
+  function recoverStance(row) {
+    for (const l of links) if (l.tracking)
+      row=direction(row,l,l.shin,l.across,0,l.tracking);
+    // Don't make the free ankle chase the bank of an inverted deck.
+    // Charge tilt, not toe heading. At contact the loaded pad alone
+    // determines the sole orientation, independently for each shoe.
+    if (flip) for (const l of links) {
+      if (!l.tracking || !l.freedom) continue;
+      const weight=.15*l.tracking*l.freedom;
+      delta.copy(Y).applyQuaternion(l.foot);
+      for (const axis of horizontal) {
+        along.crossVectors(delta,axis);
+        for (const p of params) p.jac[row]=0;
+        for (const p of l.boot) p.jac[row]=weight*p.axis.dot(along);
+        r[row++]=weight*delta.dot(axis);
+      }
+    }
+    return row;
+  }
   // Knee centres share a moving pelvis. Translation cancels; its yaw
   // and hike turn both sockets, and the two thigh chains act oppositely.
   // Give the two ~55 mm knee radii room even when one lifts past the other.
@@ -434,7 +459,19 @@ export function balancePose(bind,legs) {
     // the foot passes the knee it is the shin that reaches forward.
     row=direction(row,lead,lead.shin,X,.26,.9*flick*followThrough);
     row=direction(row,lead,lead.thigh,X,.125,.8*flick);
-    return direction(row,rear,rear.thigh,X,.075,.40*flick);
+    row=direction(row,rear,rear.thigh,X,.075,.40*flick);
+    // Near extension, the rear thigh barely moves when the knee
+    // swivels. Couple the two hinge axes through the outgoing flick,
+    // leaving their common turn free.
+    if (!flick) return row;
+    const weight=.05*flick;
+    for (const p of params) p.jac[row]=0;
+    for (const l of links) {
+      along.crossVectors(l.flex.axis,Z).multiplyScalar(l.i ? -weight : weight);
+      for (const p of l.chain) p.jac[row]=along.dot(p.axis);
+    }
+    r[row++]=weight*(lead.flex.axis.z-rear.flex.axis.z);
+    return row;
   }
   // Penalize the perpendicular lever of the applied force at the rear
   // hip. Use the actual pressure point, not the illustrated boot center.
@@ -518,7 +555,9 @@ export function balancePose(bind,legs) {
       // Leave room for knee flexion until the COM has actually risen.
       // Straightening too soon forces the knees together or unseats a shoe.
       l.flex.high=Math.min(150-28*ground,150-116*rise*rise)*rad;
-      l.bend.high=(plan ? 35 : 38)*rad;
+      // Reserve three degrees for closing the drive contacts. Release
+      // that reserve during recovery rather than turning the knee out.
+      l.bend.high=(plan && !l.tracking ? 35 : 38)*rad;
       l.tilt.high=(plan ? 27 : 30)*rad;
       l.tilt.low=-l.tilt.high;
       // Intersect the normal joint box with the reach envelope at the
@@ -724,6 +763,7 @@ export function balancePose(bind,legs) {
           rows++;
         }
         if (flip) rows=flickStyle(rows);
+        rows=recoverStance(rows);
         rows=kneeSpacing(rows,ground);
         for (const l of links) rows=contacts.clearRail(l,rows,r,params);
         plan.linearize(start,rows,r);
@@ -783,7 +823,7 @@ export function balancePose(bind,legs) {
       // Charge both links in world space. Otherwise the elbows can whip
       // through a flick or the arms can counter-swing with zero net spin.
       const speed=shove ? 10 : flip ? 12 : 0;
-      const weight=shove ? .4 : ollie ? .04 : flip ? .06 : .004;
+      const weight=shove ? .45 : ollie ? .04 : flip ? .06 : .004;
       tracks.push({direction:arm.upper,joints,weight,speed,brace:shove});
       if (flip || shove || ollie) tracks.push({direction:arm.fore,joints,weight:shove ? .25 : flip ? .016 : .004,speed,brace:shove});
     }
@@ -803,6 +843,14 @@ export function balancePose(bind,legs) {
     const {landing}=model;
     const guide=model.grips[0];
     const guideFlight=guide.meet-guide.free;
+    const catchSupport=(shove || (flip && !kick)) && model.catchTime!==null && landing;
+    const heelCatch=catchSupport && flip;
+    const toeRelease=Math.max(guide.free,model.grips[1].free);
+    if (catchSupport) for (const l of links) {
+      // Reach is specified from the hips, even on a reversed deck.
+      const yaw=(l.i ? -1 : 1)*landing.feet[l.i].angle*rad;
+      l.across=new Vector3(Math.cos(yaw),0,-Math.sin(yaw));
+    }
     function poseAt(t,body,soles,seed,out,deckY,start) {
       // Popping down and sweeping the tail are one loaded action.
       // Keep flexion in reserve throughout, not just after rebound.
@@ -813,6 +861,14 @@ export function balancePose(bind,legs) {
       open.high=26*rad*ease((t-model.snap+100)/100);
       open.low=-open.high;
       const rise=landing ? ease((t-landing.rolling)/landing.rise) : 0;
+      if (catchSupport) for (const l of links) {
+        const g=model.grips[l.i];
+        // The heel is still driving out during the first half of its
+        // flight. A scoop is already returning as the rear toe lets go.
+        const phase=(t-toeRelease)/(g.meet-toeRelease);
+        const recovery=ease(heelCatch ? 2*phase-1 : phase);
+        l.tracking=(heelCatch ? 1.4 : .42)*recovery*recovery*(1-rise);
+      }
       if (shove) for (const p of armControls) {
         const room=1-.90*rise;
         p.high=(p===swing ? 58 : p===reach ? 40 : 35)*rad*room;
@@ -857,9 +913,8 @@ export function balancePose(bind,legs) {
       const watch=(model.trick ? .81 : .94)*ease((t-model.snap)/Math.max(1,focus-model.snap))*(1-rise);
       if ((watch || model.drag || kick || shove) && deckY===undefined) deckY=model.at(t,frame).y;
       // Use the shear itself, not a unit vector that persists at toe-off.
-      // A typical 50 N scoop carries a weight of .3 in the pose fit.
       if (plan && scoop) acrossPush.set(frame.rightForceZ,0,-frame.rightForceX)
-        .multiplyScalar(t>=model.strike && t<toeOff ? .3/50 : 0);
+        .multiplyScalar(t>=model.strike && t<toeOff ? .35/50 : 0);
       popLoad=0;
       lift=ollie ? .70*ease((t-model.snap+180)/140)*ease((model.strike+105-t)/115) : 0;
       // Keep both hands open through the catch. A scoop can still
@@ -962,6 +1017,10 @@ export function balancePose(bind,legs) {
       // Preserve the link accelerations through the transfer even
       // when the pressure handoff falls between planning knots.
       if (ollie && track.orientation) track.weight*=2;
+      // A short heel-to-guide transfer mustn't move the correction
+      // into a jerk at the spine or the shoulder sockets.
+      if (heelCatch && track.orientation && (track.orientation===chest ||
+          armPose.some(a=>a.clavicle===track.orientation))) track.weight=.06;
       if ((ollie || flip) && armPose.some(a=>a.upper===track.direction || a.fore===track.direction)) {
         track.weight=.02;
         track.speed=flip ? 14 : 24;
@@ -979,12 +1038,13 @@ export function balancePose(bind,legs) {
     }
     plan=fine;
     refining=true;
-    const iterations=shove ? 24 : kick ? 14 : ollie ? 12 : 5;
+    const iterations=shove ? 24 : kick ? 14 : ollie || heelCatch ? 12 : 5;
+    const momentumWeight=shove ? .06 : heelCatch ? .02 : .005;
     for (let j=0;j<iterations;j++) {
       for (let t=0;t<=model.finish;t++) {
         const body=model.poseAt(feet,model.at(t,frame),t);
         poseAt(t,body,feet,dense[t],dense[t],frame.y,t*n);
-        centroid(plan,t*n,frame,body.center,t,shove ? .06 : .005);
+        centroid(plan,t*n,frame,body.center,t,momentumWeight);
       }
       plan.advance(.003,.01);
     }

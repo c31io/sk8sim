@@ -79,6 +79,7 @@ function execute(trick) {
     } else near(innerBolt-leading,.030,.0001);
   }
   if (trick>=2) checkCatch(run,id);
+  if (trick>=3) checkKneeTracking(run,id);
   if (trick===2) checkKick(run,id);
   if (trick===3) {
     const pop=p.feet.findIndex(foot=>foot.pop);
@@ -155,6 +156,20 @@ function checkKick(m,id) {
     through.side>90 && through.side<110,`${id}: knee must lead the toe, then let it pass`);
   assert.ok(Math.abs(exit.legYaw-through.legYaw)>.1,`${id}: leg sweep must exchange angular momentum`);
   near(exit.legYaw+exit.upperYaw,through.legYaw+through.upperYaw,.25);
+}
+
+// A legal flexion rate alone doesn't prevent folding into a split and
+// pinching back in. Check both directions on the final articulated legs.
+function checkKneeTracking(m,id) {
+  const frame={};
+  // Include the approach and compression. Planted shoes alone don't
+  // catch a transient split or collapse of the two knee planes.
+  for (let t=m.catchTime-60;t<=m.landing.rolling;t++) {
+    const {legs}=m.poseAt(joints,m.at(t,frame),t);
+    const knees=legs[0].knee.x-legs[1].knee.x;
+    const ankles=legs[0].ankle.x-legs[1].ankle.x;
+    assert.ok(Math.abs(knees-ankles)<.15,`${id}: knees ${knees} vs ankles ${ankles} at ${t} ms`);
+  }
 }
 
 function checkCatch(m,id) {

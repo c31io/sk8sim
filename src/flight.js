@@ -146,7 +146,6 @@ function joinSwing(before,after,grips) {
 export function planFlight(model,grips,seed,constrain,body,feet) {
   const {strike,catchTime,settings:{shoe},trick}=model;
   const pull=model.drag && model.returns[0];
-  const shove=trick>=4;
   const start=Math.floor(Math.min(grips[0].free,grips[1].free));
   const end=Math.max(grips[0].meet,grips[1].meet);
   if (end<=start) return null;
@@ -287,7 +286,7 @@ export function planFlight(model,grips,seed,constrain,body,feet) {
     }
     if (!g.seat || pull) return;
     const left=g.meet-t;
-    const align=left<=0 ? 1 : shove ? smooth((55-left)/25) : !trick ? smooth((90-left)/50) : 0;
+    const align=left<=0 ? 1 : !trick ? smooth((90-left)/50) : 0;
     if (align) {
       g.seat(grip,f,Math.max(t,g.meet));
       if (left>0) {
@@ -295,10 +294,7 @@ export function planFlight(model,grips,seed,constrain,body,feet) {
         // would creep across the grip on a leaning or pitching deck.
         const height=delta.subVectors(foot.position,grip.position).dot(normal);
         grip.position.addScaledVector(normal,height);
-        // On a shove, the truck sweeps into the sole, not vice versa.
-        if (shove) grip.position.z=foot.position.z;
         foot.position.lerp(grip.position,align);
-        if (shove) foot.quaternion.slerp(grip.quaternion,smooth(1-left/25));
       } else {
         foot.position.copy(grip.position);
         foot.quaternion.copy(grip.quaternion);
@@ -317,7 +313,7 @@ export function planFlight(model,grips,seed,constrain,body,feet) {
       const k=j*stride+i;
       state[i]=w0*path[k]+w1*path[k+stride]+w2*path[k+2*stride]+w3*path[k+3*stride];
     }
-    if (pull || shove || !trick) {
+    if (pull || !trick) {
       board.set(f.qx,f.qy,f.qz,f.qw);
       normal.copy(Y).applyQuaternion(board);
       if (pull) inverse.copy(board).invert();

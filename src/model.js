@@ -245,8 +245,10 @@ function meetShoe(push,p,time,strike,settings,shove) {
     if (Math.abs(point[2])>halfWidth(grip.x) || point[2]*p.lx>=0) return false;
     const spare=catchTilt-Math.acos(Math.min(1,upright(p)));
     if (spare<0) return false;
-    // Bias the sole toward the loaded rail only within the remaining range.
-    grip.bank=Math.sign(point[2])*Math.min(spare,Math.atan(.006/railWidth));
+    // A heel catch bridges the concave with the length of the shoe;
+    // forefoot pressure can rock over the shorter centre-to-rail span.
+    const lever=point[2]*hand<0 ? settings.shoe : railWidth;
+    grip.bank=Math.sign(point[2])*Math.min(spare,Math.atan(.006/lever));
   }
   point[1]=.024+profile(point[0],point[2]);
   if (!reachable(p,point) || !canPlant(p,settings,grip,foot,hand)) return false;
