@@ -15,10 +15,30 @@ const loads = fields.indexOf('left');
 const shear = fields.indexOf('leftForceX');
 
 // Live WASM views and transferred recordings have the same frame layout.
-export function boardSamples(raw) {
+export function boardSamples(raw,goofy=false) {
   function at(ms, out = {}) {
     const offset = Math.round(ms)*fields.length;
     for (let i=0;i<fields.length;i++) out[fields[i]]=raw[offset+i];
+    if (goofy) {
+      // Reflect across the track. Angular quantities are axial vectors:
+      // flip X and Y, not Z. The nose still travels along +X.
+      out.z=-out.z; out.vz=-out.vz; out.airZ=-out.airZ;
+      out.riderZ=-out.riderZ; out.riderVz=-out.riderVz;
+      out.qx=-out.qx; out.qy=-out.qy;
+      out.lx=-out.lx; out.ly=-out.ly;
+      out.riderLx=-out.riderLx; out.riderLy=-out.riderLy;
+      out.torqueX=-out.torqueX; out.torqueY=-out.torqueY;
+      out.tailLean=-out.tailLean; out.noseLean=-out.noseLean;
+      out.tailRate=-out.tailRate; out.noseRate=-out.noseRate;
+      const {left,leftPointX,leftPointY,leftPointZ,leftForceX,leftForceZ,leftTwist}=out;
+      out.left=out.right; out.right=left;
+      out.leftPointX=out.rightPointX; out.rightPointX=leftPointX;
+      out.leftPointY=out.rightPointY; out.rightPointY=leftPointY;
+      out.leftPointZ=-out.rightPointZ; out.rightPointZ=-leftPointZ;
+      out.leftForceX=out.rightForceX; out.rightForceX=leftForceX;
+      out.leftForceZ=-out.rightForceZ; out.rightForceZ=-leftForceZ;
+      out.leftTwist=-out.rightTwist; out.rightTwist=-leftTwist;
+    }
     out.clearance=wheelGap(out.maxLean);
     const {qx:x,qy:y,qz:z,qw:w}=out;
     out.roll = Math.atan2(2*(w*x-y*z),1-2*(x*x+z*z));
@@ -41,6 +61,11 @@ export function boardSamples(raw) {
       lz+=raw[base+shear+1]*w;
       rx+=raw[base+shear+2]*w;
       rz+=raw[base+shear+3]*w;
+    }
+    if (goofy) {
+      const x=lx,y=ly,z=lz;
+      lx=rx; ly=ry; lz=-rz;
+      rx=x; ry=y; rz=-z;
     }
     // Retain the instantaneous downward load and its application point.
     if (ly>0) {

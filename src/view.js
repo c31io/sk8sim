@@ -7,7 +7,7 @@ import { makeObstacle } from './obstacle.js';
 import { riderOverlay } from './rider.js';
 
 function grid(ctx, w) {
-  ctx.strokeStyle = '#838da84f';
+  ctx.strokeStyle = '#8085834f';
   ctx.lineWidth = 1.25;
   for (let i = 0; i <= w; i += w/24) {
     ctx.beginPath(); ctx.moveTo(0,i); ctx.lineTo(w,i); ctx.stroke();
@@ -21,13 +21,13 @@ function grid(ctx, w) {
 
 function shadow(ctx, w) {
   const gradient = ctx.createRadialGradient(w/2,w/2,0,w/2,w/2,w/2);
-  gradient.addColorStop(0,'#15152a'); gradient.addColorStop(.55,'#20204196');
-  gradient.addColorStop(1,'#23203a00');
+  gradient.addColorStop(0,'#191919'); gradient.addColorStop(.55,'#25272796');
+  gradient.addColorStop(1,'#25272700');
   ctx.fillStyle = gradient; ctx.fillRect(0,0,w,w);
 }
 
 // Shared WebGPU scene for the interactive player and offline camera shots.
-export async function createStage(canvas,pixelRatio=1) {
+export async function createStage(canvas,{pixelRatio=1,toeSide=false}={}) {
   const renderer = new T.WebGPURenderer({ canvas, alpha: true, antialias: true, stencil: true });
   await renderer.init();
   // Seeks and view switches can issue more than one draw in a single
@@ -37,7 +37,7 @@ export async function createStage(canvas,pixelRatio=1) {
   renderer.setPixelRatio(pixelRatio);
   const scene = new T.Scene();
   const camera = new T.OrthographicCamera(-1,1,1,-1,.01,10);
-  const { board, soles, tail, nose } = makeBoard();
+  const { board, soles, tail, nose } = makeBoard(toeSide);
   const drawObstacle=makeObstacle(scene);
   scene.add(...soles);
   const sun = new T.DirectionalLight(0xfff7ed, 2.1);
@@ -54,7 +54,7 @@ export async function createStage(canvas,pixelRatio=1) {
   const ground = plane(2.88,2.88,texture(2048,2048,grid));
   ground.material.opacity = .68;
   const centerline = plane(2.88,.0025,texture(1024,4,(ctx,w)=>{
-    ctx.fillStyle='#7467b485';
+    ctx.fillStyle='#60626385';
     for (let i=0;i<w;i+=18) ctx.fillRect(i,0,10,4);
   }));
   const blur = texture(256,256,shadow);
@@ -132,7 +132,7 @@ export async function createStage(canvas,pixelRatio=1) {
 }
 
 export async function createView(canvas, selectCamera) {
-  const stage=await createStage(canvas,Math.min(devicePixelRatio,2));
+  const stage=await createStage(canvas,{pixelRatio:Math.min(devicePixelRatio,2)});
   const {board,soles,camera,centerline,safetyPants,drawObstacle}=stage;
   const pushes = document.querySelector('#pushes');
   const drawPushes = pushOverlay(pushes);
@@ -287,6 +287,7 @@ export async function createView(canvas, selectCamera) {
       for (const sole of soles) sole.visible=value && !skater?.mesh.visible;
       draw();
     },
+    showCOM(value) { rider.classList.toggle('hide-com',!value); draw(); },
     showPushes(value) { pushes.toggleAttribute('hidden',!value); draw(); },
     seek(ms) {
       if (animation) stopBlend();

@@ -34,14 +34,14 @@ export function makeObstacle(scene) {
   layers.colorSpace=T.SRGBColorSpace;
   layers.needsUpdate=true;
   const edge=new T.MeshStandardMaterial({map:layers});
-  const faces=[0x50818b,0x97b4b3].map(color=>new T.MeshStandardMaterial({color}));
+  const faces=[0x434747,0xbfc2bf].map(color=>new T.MeshStandardMaterial({color}));
   for (let i=0;i<4;i++) {
     const deck=new T.Mesh(wood,[faces[i%2],edge]);
     deck.position.y=half*(1+2*i);
     stack.add(deck);
   }
-  const metal=new T.MeshStandardMaterial({color:0x545d76,metalness:.25});
-  const paint=new T.MeshStandardMaterial({color:0xe6ac3e});
+  const metal=new T.MeshStandardMaterial({color:0x404343,metalness:.25});
+  const paint=new T.MeshStandardMaterial({color:0xfffa00});
   const top=8*half-radius;
   const bar=new T.Mesh(new T.CylinderGeometry(radius,radius,1,20),paint);
   bar.rotation.x=Math.PI/2;

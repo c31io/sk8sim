@@ -33,6 +33,7 @@
           <div class="title"><h1></h1><p id="description"></p></div>
           <div class="tools">
             <div id="display" class="group" role="group" aria-label="Rider view"></div>
+            <button id="com" title="Show or hide centers of mass, path and vectors" aria-label="Centers of mass" aria-pressed="true" hidden><i data-lucide="crosshair"></i></button>
             <button id="vectors" title="Show or hide board reactions on the feet (N)" aria-label="Board reaction directions" aria-pressed="true"><i data-lucide="arrow-up-from-line"></i></button>
             <button id="feet" title="Show or hide foot motion" aria-label="Foot placement" aria-pressed="true"><i data-lucide="footprints"></i></button>
             <button id="expand" title="Fullscreen" aria-label="Fullscreen"><i data-lucide="maximize"></i></button>
@@ -89,8 +90,8 @@
       <aside class="panel">
         <section class="setup">
           <h2><i data-lucide="sliders-horizontal"></i>Setup</h2>
+          <div class="group" id="stance" role="group" aria-label="Stance"></div>
           <button id="passage"></button>
-          <p>Regular · Normal · Smooth</p>
         </section>
         <section class="analysis">
           <div class="group" id="panes" role="group" aria-label="Analysis panel"></div>
@@ -127,7 +128,7 @@
             <h3>Joint limits · per leg</h3>
             <div id="capacity-controls"></div>
             <h3>Push inputs</h3>
-            <p>Left drive share splits the shared push. Other percentages scale the preset inputs, not energy.</p>
+            <p>Front drive share splits the shared push. Other percentages scale the preset inputs, not energy.</p>
             <div id="push-inputs"></div>
             <p>Approach lean shifts both pressure points toward the toes (+) or heels (−).</p>
             <label class="check"><input type="checkbox" id="air" checked> Air · 1.225 kg/m³</label>
@@ -144,11 +145,11 @@
   <dialog aria-labelledby="notes-title">
     <form method="dialog"><button title="Close" aria-label="Close"><i data-lucide="x"></i></button></form>
     <h2 id="notes-title">Model notes</h2>
-    <p>These are approximate inputs for one possible trajectory, not measured technique or coaching advice. The skater is 155 cm and 40 kg, riding left foot forward on smooth ground. The board travels nose first, with the right foot on the tail for popped tricks.</p>
+    <p>These are approximate inputs for one possible trajectory, not measured technique or coaching advice. The skater is 155 cm and 40 kg. The board travels nose first on smooth ground. Regular leads with the left foot. Goofy leads with the right, mirroring the same motion and loads. Foot edits follow the front and back roles.</p>
     <h3>Rider views</h3>
     <p>Skater uses the model’s original skeleton. The hips, spine and limbs move together to keep the estimated center of mass on the path set by the forces. The mass distribution is an estimate, not a measurement of the mesh. The arms open on takeoff, rise beside the chest as the knees absorb the landing and relax as the rider stands. The tail follows the waist. Sleeves and ribbons respond to motion, gravity and airflow. Their motion is visual only and adds no forces to the rider. Legs shows the simulated joints as colored links. Feet shows just the shoes and board. Use the footprints button to hide the shoes for a board-only view.</p>
     <h3>Skater dynamics</h3>
-    <p>Skater and Legs show the center of mass (COM), its path and ground projection. The rider starts moving with the board with zero angular momentum. The COM starts 60 cm above deck center for ollies and 61 cm for the other tricks. Gravity, shoe reactions and air drag through the COM (estimated CdA 0.416 m²) determine its motion. Tucking a knee cannot change the whole rider’s flight.</p>
+    <p>In Skater and Legs, use the crosshair to toggle the centers of mass (COM), path, ground projection and vectors without hiding the live readings. The rider starts moving with the board with zero angular momentum. The COM starts 60 cm above deck center for ollies and 61 cm for the other tricks. Gravity, shoe reactions and air drag through the COM (estimated CdA 0.416 m²) determine its motion. Tucking a knee cannot change the whole rider’s flight.</p>
     <h3>Joint limits</h3>
     <p>The Legs model tests torque and angular speed every millisecond. The run stops at the last feasible sample. Inspect requested motion shows the original plan, including rejected pushes, catches and landings. It is not a successful attempt. Select the limit warning to inspect the transition. Adjust the limits shared by both legs in Inputs &amp; air.</p>
     <p>Skater plans the full motion on the original skeleton. Folding the hip leaves less room to spread or twist the thigh. The collarbones can lift and turn to make room for the knees. The rider can tuck deeper in flight than in a loaded squat.</p>
@@ -181,9 +182,9 @@
     <p>For each run the simulator compares possible fixed obstacle positions near the apex and shows the best crossing. It sweeps samples of both deck faces, wheels and shoes through the obstacle. A negative gap means the attempt clips. This is a clearance measurement, not an impact simulation; the obstacle does not apply a force.</p>
     <p>Pose references: <a href="https://commons.wikimedia.org/wiki/File:Ollie_1.ogv">ollie video</a>, <a href="https://commons.wikimedia.org/wiki/File:Hippy_Flip_on_arms.webm">hippy flip video</a> (leg tuck only), <a href="https://github.com/michaelnation26/skateboard_trick_classification/blob/master/readme_content/kickflip.gif">kickflip clip</a>, and the skatedeluxe sequences for <a href="https://www.skatedeluxe.com/en/g/skateboard-trick-tips/flat/how-to-heelflip">heelflip</a>, <a href="https://www.skatedeluxe.com/en/g/skateboard-trick-tips/flat/how-to-fs-pop-shove-it">frontside</a> and <a href="https://www.skatedeluxe.com/en/g/skateboard-trick-tips/flat/how-to-pop-shove-it">backside shove-its</a>. The poses are estimates, not motion capture.</p>
     <h3>Jump and pop</h3>
-    <p>At the start, each foot’s load depends on its pressure point, the rider’s COM and the braking force through the grip. Left drive share controls the impulse over the shared push, not the starting weight split.</p>
+    <p>At the start, each foot’s load depends on its pressure point, the rider’s COM and the braking force through the grip. Front drive share controls the impulse over the shared push, not the starting weight split.</p>
     <p>The guide foot peaks first as the popping foot builds pressure. Together they make one broad crest. At 280 ms the guide foot starts to unload. The popping foot takes over in 20 ms, then rolls off the toe over 26 ms. A shove-it keeps light toe pressure into the rebound. In a hippie jump the leading foot peaks first and both feet release together. Select Transfer to inspect the overlap.</p>
-    <p>This idealized shape follows the timing pattern in <a href="https://www.thedailypush.com/content/how-to-increase-your-pop" target="_blank" rel="noopener">The Daily Push</a>, not a replay of a particular jump. Jump and pop share one impulse budget. The model fits the left share of the shared push to counter the turning effect of the pop. Editing that share redistributes pressure while both shoes are loaded, without adding lift.</p>
+    <p>This idealized shape follows the timing pattern from The Daily Push, not a replay of a particular jump. Jump and pop share one impulse budget. The model fits the front foot’s share of the shared push to counter the turning effect of the pop. Editing that share redistributes pressure while both shoes are loaded, without adding lift.</p>
     <p>The launch presets aim to clear the assigned obstacle by 1–3 cm. The net upward impulse per kilogram is 2.57 m/s for the hippie jump, 2.875 for the ollie, 2.76 for the kickflip, 2.69 for the heelflip and 2.31 for either pop shove-it. These are inputs, not the skater’s measured takeoff speeds.</p>
     <p>The <a href="https://moticon.com/publications/bipedal-in-shoe-kinetics-of-skateboarding-the-ollie" target="_blank" rel="noopener">rolling ollie study</a> reported a mean peak takeoff force of 2.55 times body weight. That’s a comparison for the combined push, not a target for one foot or another trick.</p>
     <p>For the ollie, the simulation alternates between fitting the skater’s whole-body motion and fitting the pushes on the board. Each unloaded shoe is free to move over the grip. Under load, the pressure must meet the sole. The skater’s reach, joint speeds and torques feed back into where, when and how hard each foot pushes. The goals are obstacle clearance and a two-truck landing.</p>
@@ -208,6 +209,9 @@
     <p>After absorbing the landing, the skater pushes through both feet, then eases off to finish standing with slightly bent knees. The rise takes 850 ms, followed by 150 ms of steady riding.</p>
     <h3>Air</h3>
     <p>64 deck panels see the local flow from translation, spin and wind. Normal pressure, skin drag and truck drag apply both force and torque. Estimated coefficients: 1.17 normal, 0.012 tangential and 0.0038 m² effective drag area per axle. This is a quasi-steady approximation, not a wind-tunnel measurement. Positive wind blows with travel or toward the toes.</p>
+    <h3>Credits</h3>
+    <p>Force reference: <a href="https://www.thedailypush.com/content/how-to-increase-your-pop" target="_blank" rel="noopener">The Daily Push · How to Increase Your Pop</a>. Flick reference: <a href="https://whythetrick.io" target="_blank" rel="noopener">WhyTheTrick</a>.</p>
+    <p>Character and UI design reference: <a href="https://endfield.gryphline.com/en-us#home" target="_blank" rel="noopener">Arknights: Endfield</a>. 3D model: <a href="https://www.aplaybox.com/details/model/53A0yW33VBny" target="_blank" rel="noopener">祀 by 茶叶味香皂</a>.</p>
     <h3>Current run</h3><p id="run-info"></p>
     <label class="costume-option">Safety pants <input id="safety-pants" type="checkbox" role="switch" checked></label>
   </dialog>

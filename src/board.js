@@ -13,6 +13,18 @@ export function texture(width, height, paint) {
   return map;
 }
 
+const ink='#191919', signal='#fffa00', silver='#b1c0c1', paper='#f7f7f6';
+
+function hatch(ctx,x,y,w,h,step) {
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(x,y,w,h);
+  ctx.clip();
+  ctx.transform(1,0,-1,1,x+h,y);
+  for (let i=-h;i<w;i+=step) ctx.fillRect(i,0,step*.42,h);
+  ctx.restore();
+}
+
 function grip(ctx, w, h) {
   let seed = 101;
   const image = ctx.createImageData(w, h);
@@ -20,31 +32,46 @@ function grip(ctx, w, h) {
     seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
     const v = 18 + 60 * (seed / 4294967296) ** 4;
     image.data[i] = v;
-    image.data[i + 1] = v + 2;
-    image.data[i + 2] = v + 9;
+    image.data[i + 1] = v + 1;
+    image.data[i + 2] = v;
     image.data[i + 3] = 255;
   }
   ctx.putImageData(image, 0, 0);
-  // Painted tail stripe and two offset deck marks.
-  ctx.fillStyle = '#bda37a';
-  ctx.fillRect(365, 0, 7, h);
-  ctx.translate((.39 / .805) * w, h / 2);
-  ctx.rotate(-.2);
-  ctx.fillStyle = '#eeeeff';
-  for (const x of [-44, 0]) {
-    ctx.beginPath();
-    ctx.moveTo(x - 10, 40); ctx.lineTo(x + 18, -40);
-    ctx.lineTo(x + 50, -40); ctx.lineTo(x + 22, 40); ctx.fill();
+  // Tail index behind the bolts, and the two slashes of the lab mark.
+  ctx.fillStyle=paper;
+  hatch(ctx,294,0,54,h,30);
+  ctx.fillStyle=signal;
+  ctx.fillRect(360,0,12,h);
+  ctx.translate(.39/.805*w,h/2);
+  ctx.rotate(Math.PI);
+  ctx.scale(4,4);
+  ctx.translate(-20,-20);
+  ctx.fill(new Path2D('M3 27 14 6h9L12 27zm12 7L29 6h9L24 34z'));
+  for (const x of [7,33]) {
+    ctx.beginPath(); ctx.arc(x,33,3.5,0,2*Math.PI); ctx.fill();
   }
 }
 
 function graphic(ctx, w, h) {
-  ctx.fillStyle = '#5438d6'; ctx.fillRect(0, 0, w, h);
-  ctx.fillStyle = '#8a77ff';
-  ctx.transform(1, 0, -.42, 1, 0, 0);
-  for (let i = 0; i < w + h; i += 240) ctx.fillRect(i, 0, 130, h);
-  ctx.fillStyle = '#ffffff'; ctx.textAlign = 'center';
-  ctx.font = '1000 210px Arial'; ctx.fillText('SK8SIM', w*.56, h*.64);
+  // Read from outside the rolled deck, not through the grip.
+  ctx.translate(w,0);
+  ctx.scale(-1,1);
+  ctx.fillStyle=signal;
+  ctx.fillRect(0,0,w,h);
+  ctx.fillStyle=ink;
+  hatch(ctx,0,0,226,h,40);
+  ctx.fillRect(242,0,22,h);
+  ctx.fillRect(w-190,0,190,h);
+  ctx.fillRect(w-230,0,20,h);
+  ctx.fillRect(w-262,0,12,h);
+  ctx.translate(w/2,h/2);
+  ctx.font='900 190px "Inter Variable", Arial, sans-serif';
+  ctx.textAlign='center';
+  ctx.fillText('SK8SIM',0,68,680);
+  for (const side of [-1,1]) {
+    ctx.fillRect(side*365,-90,side*9,180);
+    for (const y of [-90,81]) ctx.fillRect(side*365,y,-side*32,9);
+  }
 }
 
 function deckSurface(top, bottom = null) {
@@ -57,7 +84,9 @@ function deckSurface(top, bottom = null) {
       const z = width * (bottom == null ? 2*j/m - 1 : j < 2 ? -1 : 1);
       const y = bottom == null || j === 0 || j === 3 ? top : bottom;
       pos.push(x, profile(x,z) + y, z);
-      uv.push(i/n, 1-j/m);
+      // The tip sampling is denser than the flat. Print in metres so
+      // the lettering and stripes don't stretch with the mesh spacing.
+      uv.push((x+.39)/.805, .5-z/(2*railWidth));
       if (i && j && (bottom == null || j !== 2)) {
         const p = i*(m+1)+j;
         indices.push(p-m-2,p-m-1,p, p-m-2,p,p-1);
@@ -72,46 +101,50 @@ function deckSurface(top, bottom = null) {
   return geometry;
 }
 
-function sole(ctx, w, h, left) {
-  ctx.fillStyle = 'white'; ctx.fillRect(0,0,w,h);
+function sole(ctx, w, h, left, toeSide) {
+  const base=left ? signal : silver;
+  ctx.fillStyle=ink;
+  ctx.fillRect(0,0,w,h);
   // Viewed from above, the outline's arch is on the right: a left shoe.
   ctx.save();
   if (!left) { ctx.translate(w,0); ctx.scale(-1,1); }
   ctx.beginPath();
   for (const {x,y} of outlinePoints) ctx.lineTo(x,y);
   ctx.closePath();
-  ctx.fillStyle = left ? '#7454fc' : '#ff792e';
-  ctx.fill();
-  ctx.lineWidth = 7; ctx.strokeStyle = '#ffffff'; ctx.stroke();
-  ctx.save(); ctx.clip();
-  ctx.lineWidth = 4; ctx.strokeStyle = '#ffffff52';
-  for (let y = 28; y < h; y += 26) {
-    ctx.beginPath(); ctx.moveTo(10,y); ctx.lineTo(115,y+26); ctx.lineTo(w-10,y); ctx.stroke();
-  }
+  ctx.clip();
+  ctx.fillStyle=base;
+  ctx.fillRect(0,0,w,h);
+  ctx.lineWidth=20; ctx.strokeStyle=ink; ctx.stroke();
+  ctx.lineWidth=9; ctx.strokeStyle=paper; ctx.stroke();
+  ctx.fillStyle='#19191938';
+  hatch(ctx,12,18,w-24,74,22);
+  hatch(ctx,26,432,w-52,113,22);
+  ctx.fillStyle=ink;
+  ctx.fillRect(28,416,w-56,8);
   ctx.restore();
-  // Ball pressure center is 28% of the shoe length behind the toe.
-  ctx.beginPath(); ctx.arc(w/2,h*.28,24,0,2*Math.PI);
-  ctx.fillStyle = '#221f34'; ctx.fill(); ctx.strokeStyle = 'white'; ctx.lineWidth = 9; ctx.stroke();
-  ctx.restore();
-  ctx.translate(120,326);
-  ctx.beginPath(); ctx.arc(0,0,63,0,2*Math.PI);
-  ctx.fillStyle = 'white'; ctx.fill();
-  ctx.fillStyle = left ? '#5936db' : '#df5612';
-  ctx.textAlign = 'center'; ctx.font = 'bold 85px Arial';
-  ctx.fillText(left ? 'L' : 'R',0,30);
+  // The registration point stays at the physical ball of the foot.
+  ctx.beginPath(); ctx.arc(w/2,h*.28,25,0,2*Math.PI);
+  ctx.fillStyle=ink; ctx.fill(); ctx.strokeStyle=paper; ctx.lineWidth=8; ctx.stroke();
+  // Face the initial camera without changing shoe geometry or arch handedness.
+  ctx.translate(w/2,325);
+  if (toeSide) ctx.rotate(Math.PI);
+  ctx.fillRect(-58,-58,116,116);
+  ctx.fillStyle=base;
+  ctx.textAlign='center'; ctx.font='900 92px "Inter Variable", Arial, sans-serif';
+  ctx.fillText(left ? 'L' : 'R',0,34);
 }
 
-export function makeBoard() {
+export function makeBoard(toeSide) {
   const board = new T.Group();
-  const metal = new T.MeshStandardMaterial({ color: 0x9da1ab, metalness: .52, roughness: .3 });
-  const rubber = new T.MeshStandardMaterial({ color: 0x262333 });
-  const urethane = new T.MeshStandardMaterial({ color: 0xfff7df });
+  const metal = new T.MeshStandardMaterial({ color: 0xa7abab, metalness: .52, roughness: .3 });
+  const rubber = new T.MeshStandardMaterial({ color: ink });
+  const urethane = new T.MeshStandardMaterial({ color: paper });
   const add = (geometry, material, x = 0, y = 0, z = 0, parent = board) => {
     const mesh = new T.Mesh(geometry,material);
     mesh.position.set(x,y,z); parent.add(mesh); return mesh;
   };
   const laminate = [.006,.004,.0025,.0007,-.001,-.004,-.006];
-  [0x211d32,0xe3ad73,0x824022,0xe3ae72,0xd09757,0x5637cb].forEach((color,i) => {
+  [ink,0xd9bd92,0x755334,0xe0c296,ink,signal].forEach((color,i) => {
     add(deckSurface(laminate[i], laminate[i+1]), new T.MeshStandardMaterial({ color, side:T.DoubleSide }));
   });
   add(deckSurface(.006), new T.MeshStandardMaterial({ map:texture(2048,512,grip) }));
@@ -172,14 +205,14 @@ export function makeBoard() {
   // Extruded soles stay readable edge-on. Their local origin is the same
   // ball-of-foot point as the pressure marker, at every shoe length.
   const soles = [true,false].map(left => {
-    const map = texture(240,576,(ctx,w,h) => sole(ctx,w,h,left));
+    const map = texture(240,576,(ctx,w,h) => sole(ctx,w,h,left,toeSide));
     const points = rim.map(({x,z})=>new T.Vector2(left ? x : -x,-z));
     const geometry = new T.ExtrudeGeometry(new T.Shape(points),{depth:.09,bevelEnabled:false});
     const {position,uv}=geometry.attributes;
     for (let i=0;i<position.count;i++) uv.setXY(i,.5-position.getX(i)/.39,.72-position.getY(i));
     geometry.rotateX(-Math.PI/2);
     const face = new T.MeshBasicMaterial({map});
-    const edge = new T.MeshBasicMaterial({color:left ? 0x7454fc : 0xff792e});
+    const edge = new T.MeshBasicMaterial({color:left ? signal : silver});
     return new T.Mesh(geometry,[face,edge]);
   });
   return { board, soles, tail, nose };

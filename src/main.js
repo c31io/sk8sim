@@ -1,7 +1,7 @@
 import '@fontsource-variable/inter';
 import './style.css';
 import { createIcons, UserRound, Info, Footprints, Maximize, Orbit, Play, Pause, RotateCcw,
-  ArrowUpFromLine, ChevronDown, SlidersHorizontal, Activity, ListOrdered, X, Box } from 'lucide';
+  ArrowUpFromLine, Crosshair, ChevronDown, SlidersHorizontal, Activity, ListOrdered, X, Box } from 'lucide';
 import { preset, tricks } from './model.js';
 import { simulations } from './simulations.js';
 import { leadingEdge } from './sole.js';
@@ -12,8 +12,8 @@ import { proofLoad, stockStiffness, steering } from './trucks.js';
 
 const $ = selector => document.querySelector(selector);
 const icons = {UserRound, Info, Footprints, Maximize, Orbit, Play, Pause, RotateCcw,
-  ArrowUpFromLine, ChevronDown, SlidersHorizontal, Activity, ListOrdered, X, Box};
-const colors = ['#6042da','#c84d10','#191919'];
+  ArrowUpFromLine, Crosshair, ChevronDown, SlidersHorizontal, Activity, ListOrdered, X, Box};
+const colors = ['var(--left)','var(--right)','var(--ink)'];
 const descriptions = ['Jump clear while the board keeps rolling', 'Pop and level the board in the air',
   'Toe flick forward and down · heel-side roll', 'Heel flick forward and down · toe-side roll',
   'Rear foot heel-side · 180° frontside', 'Rear foot toe-side · 180° backside'];
@@ -48,7 +48,7 @@ function showPositions(model,landed) {
   $('#position-label').textContent = landed ? 'Landing positions' : 'Takeoff positions';
   $('#estimates').innerHTML = contacts.map((foot,i) => {
     const offset = foot.z === 0 ? 'centered' : `${Math.round(Math.abs(foot.z)*1000)} mm ${foot.z*hand < 0 ? 'heel' : 'toe'} side`;
-    return `<div class="estimate foot-label" style="--color:${colors[i]}"><b>${i?'R':'L'}</b>
+    return `<div class="estimate foot-label"><b>${i?'R':'L'}</b>
       ${Math.round(Math.abs(foot.x)*1000)/10} cm toward ${foot.x>0?'nose':'tail'} · ${offset}</div>`;
   }).join('');
 }
@@ -395,7 +395,7 @@ function breakdown(m, seek) {
   });
   $('#marks').innerHTML = phases.filter(([t])=>t>0 && t<m.finish).map(([t]) => `<b style="left:${100*t/m.finish}%"></b>`).join('');
   const last = m.at(m.land);
-  $('#run-info').textContent = `${tricks[m.trick]} · Regular · Normal · Smooth. Nose first, ${Math.abs(last.x).toFixed(2)} m along track, ${Math.hypot(last.vx,last.vz).toFixed(2)} m/s horizontal speed at ${m.land} ms. Estimated skater effort through ${m.land} ms: ${joules(m.joints.energy(m.land,0)+m.joints.energy(m.land,1))}.`;
+  $('#run-info').textContent = `${tricks[m.trick]}. Nose first, ${Math.abs(last.x).toFixed(2)} m along track, ${Math.hypot(last.vx,last.vz).toFixed(2)} m/s horizontal speed at ${m.land} ms. Estimated skater effort through ${m.land} ms: ${joules(m.joints.energy(m.land,0)+m.joints.energy(m.land,1))}.`;
   let previous=-1;
   return (ms,f) => {
     trucks(f);
@@ -427,6 +427,12 @@ async function init() {
   selectDisplay(displays.indexOf('Feet'));
   let trick = 2;
   let settings = preset(trick);
+  let recording, goofy=false;
+  buttons('#stance',['Regular','Goofy'],i=>{
+    if (goofy===Boolean(i)) return;
+    goofy=Boolean(i);
+    present(recording,'#stance');
+  })(0);
   const times=new Float64Array(tricks.length), setups=[];
   const selectTrick=buttons('#tricks',tricks,changeTrick,pictogram);
   selectTrick(trick);
@@ -532,8 +538,9 @@ async function init() {
     size.onchange=()=>controls(true);
     const contacts = landed ? settings.landing : settings.feet;
     for (const [i,foot] of contacts.entries()) {
-      const name = foot.side==='left' ? 'Left' : 'Right';
-      const sign = Math.sign(landed ? model.landing?.feet[i].x ?? -settings.feet[i].x : foot.x);
+      const side=goofy ? 1-i : i;
+      const name = side ? 'Right' : 'Left';
+      const sign = Math.sign(landed ? model.landing?.feet[side].x ?? -settings.feet[i].x : foot.x);
       const lengthScale = landed ? 1000 : sign*1000;
       const acrossScale = landed ? 1000 : settings.hand*1000;
       const acrossLimit = landed ? 55 : foot.pop ? 60 : 85;
@@ -554,7 +561,7 @@ async function init() {
     $('#stock').onclick=()=>{stiffness.value=stockStiffness;stiffness.oninput();};
     defaultShares[trick]??=(model??initial).share;
     settings.share??=defaultShares[trick];
-    slider('#push-inputs','Left drive share',settings,'share','%',100,10,90,.1);
+    slider('#push-inputs','Front drive share',settings,'share','%',100,10,90,.1);
     slider('#push-inputs','Along-track push',settings,'travelScale','%',100,0,140);
     if (trick) {
       slider('#push-inputs','Pop scale',settings,'popScale','%',100,0,140);
@@ -644,9 +651,12 @@ async function init() {
       }
     }
   }
-  function present(bounded,group,switching=false) {
+  function present(result,group,switching=false) {
+    recording=result;
+    const bounded=goofy ? result.goofy : result;
     model=preview.checked && bounded.requested ? bounded.requested : bounded;
     if (switching) controls();
+    else if (group==='#stance') controls(true);
     const limit=model.joints.first;
     $('#joint-status').classList.toggle('exceeded',!!limit);
     capacity.disabled=!limit;
@@ -670,6 +680,10 @@ async function init() {
     momenta=null;
     if (!panel.hidden) prepareRider();
     phase = breakdown(model,skip);
+    if (group==='#stance') {
+      seek(ms,true);
+      return;
+    }
     const previewLanding=group==='#positions' && landed && canEditLanding;
     skip(switching ? times[trick] : group==='#bushings' ? model.trucks.time : previewLanding ? model.land : 0,true);
   }
@@ -704,12 +718,13 @@ async function init() {
     selectDisplay(displays.indexOf(name));
     $('#feet').hidden=name==='Skater';
     panel.hidden=name==='Feet';
+    $('#com').hidden=panel.hidden;
     if (!panel.hidden) {
       if (!momenta) prepareRider();
       momenta(ms);
     }
   }
-  for (const [id,show] of [['#feet',view.showFeet],['#vectors',view.showPushes]]) {
+  for (const [id,show] of [['#feet',view.showFeet],['#vectors',view.showPushes],['#com',view.showCOM]]) {
     $(id).onclick = e => {
       const value = e.currentTarget.getAttribute('aria-pressed') !== 'true';
       e.currentTarget.setAttribute('aria-pressed',value);

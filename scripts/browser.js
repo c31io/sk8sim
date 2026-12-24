@@ -105,25 +105,26 @@ try {
       const ctx = new OffscreenCanvas(img.width,img.height).getContext('2d');
       ctx.drawImage(img,0,0);
       const {data} = ctx.getImageData(0,img.height*.2,img.width,img.height*.6);
-      let grip = 0, purple = 0, orange = 0, purpleX = 0, purpleY = 0;
+      let grip = 0, left = 0, right = 0, leftX = 0, leftY = 0;
       for (let i = 0; i < data.length; i += 4) {
         const r = data[i], g = data[i+1], b = data[i+2];
         if (r < 75 && g < 75 && b < 95) grip++;
-        if (b > 170 && b-r > 70 && b-g > 85) {
-          purple++;
-          purpleX+=(i/4)%img.width;
-          purpleY+=Math.floor(i/4/img.width);
+        // The soles use unlit materials; exclude shaded deck graphics.
+        if (r>240 && Math.abs(r-g-5)<4 && b<18) {
+          left++;
+          leftX+=(i/4)%img.width;
+          leftY+=Math.floor(i/4/img.width);
         }
-        if (r > 180 && r-g > 75 && r-b > 100) orange++;
+        if (Math.abs(r-177)<12 && Math.abs(g-r-15)<5 && Math.abs(b-g-1)<4) right++;
       }
-      return {grip,purple,orange,purpleX:purpleX/purple,purpleY:purpleY/purple};
+      return {grip,left,right,leftX:leftX/left,leftY:leftY/left};
     },png.toString('base64'));
   }
   const visible = await pixels();
-  assert.ok(visible.grip > 5000 && visible.purple > 800 && visible.orange > 800, `Missing deck or shoes: ${JSON.stringify(visible)}`);
+  assert.ok(visible.grip > 5000 && visible.left > 800 && visible.right > 800, `Missing deck or shoes: ${JSON.stringify(visible)}`);
   await page.click('#feet');
   const hidden = await pixels();
-  assert.ok(hidden.grip > visible.grip && hidden.purple < visible.purple/2, 'Contact toggle did not change board pixels');
+  assert.ok(hidden.grip > visible.grip && hidden.left < visible.left/2 && hidden.right < visible.right/2, 'Contact toggle did not change board pixels');
   await page.click('#feet');
   assert.equal(await page.locator('#position-label').innerText(),'Takeoff positions');
   for (const [i,side] of ['L','R'].entries()) {
@@ -134,6 +135,12 @@ try {
   assert.ok(takeoff.every(work=>work>0));
   const jump=await phaseWork('Jump'), transfer=await phaseWork('Transfer'), snap=await phaseWork('Pop');
   assert.ok(takeoff.every((n,i)=>Math.abs(n-jump[i]-transfer[i]-snap[i])<.21),'takeoff includes the transfer and pop once');
+  await click('Goofy');
+  assert.deepEqual(await liveForce(),[support[1],support[0],support[2]]);
+  assert.deepEqual(await phaseWork('Takeoff'),[takeoff[1],takeoff[0],takeoff[2]]);
+  assert.match(await page.locator('.estimate').last().innerText(),/^R.*nose/s);
+  await stage.screenshot({path:'.playwright/goofy-setup.png'});
+  await click('Regular');
   await click('Legs');
   const pass=page.locator('#passage');
   await click('Side');
@@ -142,6 +149,15 @@ try {
     await click(name);
     assert.equal(await capacity.innerText(),'Within joint limits',name);
     assert.ok((await pass.innerText()).startsWith(kind) && (await pass.innerText()).endsWith('mm clear'),name);
+    const clearance=await pass.innerText();
+    await page.fill('#time','315');
+    const knees=page.locator('#joints tr').filter({hasText:'Knee flexion'}).locator('td');
+    const angles=await knees.allTextContents();
+    await click('Goofy');
+    assert.deepEqual(await knees.allTextContents(),angles.reverse(),`${name} mirrors the solved knee angles`);
+    assert.equal(await pass.innerText(),clearance);
+    await click('Regular');
+    await click('Restart');
     await pass.click();
     assert.ok(Number(await page.inputValue('#time'))>300);
     const joints=page.locator('#joints');
@@ -203,7 +219,7 @@ try {
   assert.equal(await liveWork(),takeoff[2],'flick begins at the end of takeoff');
   await page.fill('#time',String(Math.round((popTime+strikeStart)/2)));
   const sliding=await pixels();
-  assert.ok(sliding.purpleX<ready.purpleX-25 && sliding.orange>800,'front sole slides up the grip as the back foot pops');
+  assert.ok(sliding.leftX<ready.leftX-25 && sliding.right>800,'front sole slides up the grip as the back foot pops');
   await phase('Strike');
   assert.equal(await arrows.count(),1);
   const flickBadge=await page.locator('#pushes text:visible').textContent();
@@ -214,7 +230,7 @@ try {
   const toeX=pin.x+pin.width/2-(await stage.boundingBox()).x;
   // The pointed foot is foreshortened from above. Its pressure marker
   // must still lead the moving sole, not sit on its centroid.
-  assert.ok(toeX<flick.purpleX-20 && flick.purpleX<sliding.purpleX && flick.purpleY>sliding.purpleY && flick.orange>800,
+  assert.ok(toeX<flick.leftX-20 && flick.leftX<sliding.leftX && flick.leftY>sliding.leftY && flick.right>800,
     'the toe, not the middle of the shoe, should press the heel-side pocket');
   await click('3D');
   await stage.screenshot({path:'.playwright/slide.png'});
@@ -256,7 +272,14 @@ try {
   assert.ok(bodyBox.y+70<boardBox.y,'rider COM above the deck in side view');
   const airStats=await stats.innerText();
   const riderL=await page.locator('#rider-plot .axes').innerText();
+  await click('Centers of mass');
+  assert.equal(await page.locator('#rider-overlay :is(.rider-dot,.board-dot,.trajectory,.plumb,.upper,.ground-dot,.board-l,.horizontal):visible').count(),0);
+  assert.equal(await page.locator('.skeleton .knee:visible').count(),2);
+  const position=await page.locator('#com-position').innerText();
   await page.fill('#time',String(flightTime+45));
+  assert.notEqual(await page.locator('#com-position').innerText(),position,'COM readout stays live with markers off');
+  await click('Centers of mass');
+  assert.ok(await rider.isVisible() && await board.isVisible());
   assert.notEqual(await stats.innerText(),airStats,'moving rider position and velocity');
   assert.equal(await page.locator('#rider-plot .axes').innerText(),riderL,'no rider torque in free flight');
   assert.deepEqual(await liveForce(),[0,0,0]);
@@ -297,6 +320,15 @@ try {
     assert.equal(await page.inputValue('#time'),String(flightTime));
     assert.ok(await stats.isVisible() && await page.locator('.skeleton').isHidden());
     await stage.screenshot({path:'.playwright/skater.png'});
+    await click('Centers of mass');
+    assert.ok(await rider.isHidden() && await board.isHidden() && await stats.isVisible());
+    await stage.screenshot({path:'.playwright/skater-clean.png'});
+    await click('Goofy');
+    assert.equal(await page.inputValue('#time'),String(flightTime));
+    assert.ok(await rider.isHidden());
+    await stage.screenshot({path:'.playwright/goofy-skater.png'});
+    await click('Regular');
+    await click('Centers of mass');
     const posed=await pixels();
     assert.ok(posed.grip>1200,`expected a textured skater above the deck, got ${posed.grip} dark pixels`);
     const pants=page.getByRole('switch',{name:'Safety pants'});
@@ -386,7 +418,7 @@ try {
   // The rear sole turns edge-on to the 3D camera during the flick.
   await click('Top');
   const clear=await pixels();
-  assert.ok(clear.purple>800 && clear.orange>800,'both shoes stay visible as the deck flips');
+  assert.ok(clear.left>800 && clear.right>800,'both shoes stay visible as the deck flips');
   await click('3D');
   await phase('Catch');
   assert.match(await page.locator('#pushes text:visible').textContent(),/^R/);
@@ -529,7 +561,7 @@ try {
   const caughtPixels=await pixels();
   await page.fill('#time',String(caughtTime-35));
   const approaching=await pixels();
-  assert.ok(Math.hypot(approaching.purpleX-caughtPixels.purpleX,approaching.purpleY-caughtPixels.purpleY)>3,
+  assert.ok(Math.hypot(approaching.leftX-caughtPixels.leftX,approaching.leftY-caughtPixels.leftY)>3,
     'front shoe closes on the incoming grip');
   await phase('Catch');
   await stage.screenshot({path:'.playwright/shove-catch.png'});
@@ -649,7 +681,15 @@ try {
   await click('BS pop shove-it');
   await phase('Pop');
   assert.match(await page.locator('#pushes text:visible').textContent(),/^R/);
-  assert.match(await page.locator('#run-info').textContent(),/Regular · Normal · Smooth\. Nose first/);
+  const popAt=await page.inputValue('#time');
+  const yaw=page.locator('#response strong').nth(3);
+  const turn=parseFloat(await yaw.innerText());
+  await click('Goofy');
+  assert.equal(await page.inputValue('#time'),popAt);
+  assert.match(await page.locator('#pushes text:visible').textContent(),/^L/);
+  assert.equal(parseFloat(await yaw.innerText()),-turn);
+  assert.match(await page.locator('#run-info').textContent(),/BS pop shove-it\. Nose first/);
+  await click('Regular');
   await click('Top');
   for (const t of [0,80,140,200,260,140]) {
     await page.fill('#time',String(t));
@@ -667,7 +707,7 @@ try {
   }
   assert.equal(await page.locator('#pushes text:visible').count(),2,'both feet loaded on roll-away');
   const riding=await pixels();
-  assert.ok(riding.purple>800 && riding.orange>800,'both soles remain on the rolling deck');
+  assert.ok(riding.left>800 && riding.right>800,'both soles remain on the rolling deck');
   await page.screenshot({path:'.playwright/roll-away.png',fullPage:true});
   const readAngles=async t=>{
     await page.fill('#time',String(t));
@@ -686,7 +726,7 @@ try {
   await page.locator('#time').press('ArrowLeft');
   assert.equal(await page.locator('#pushes text:visible').count(),0,'no shoe forces during flight');
   const airborne=await pixels();
-  assert.ok(airborne.purple>800 && airborne.orange>800,'both shoes remain visible just before touchdown');
+  assert.ok(airborne.left>800 && airborne.right>800,'both shoes remain visible just before touchdown');
   await click('Restart');
   assert.equal(await page.inputValue('#time'),'0');
   await page.setViewportSize({ width:390, height:844 });

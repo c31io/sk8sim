@@ -142,15 +142,6 @@ export function riderOverlay(svg) {
   const warning=document.querySelector('#support');
   const pose=skeleton(svg), readout=jointReadout();
   return (camera,width,height,m,f,ms,body)=>{
-    if (pathModel!==m) {
-      pathModel=m;
-      const sample={};
-      trail.length=0;
-      for (let t=0;t<m.finish+16;t+=16) {
-        m.at(Math.min(t,m.finish),sample);
-        trail.push(new Vector3(sample.riderX,sample.riderY,sample.riderZ));
-      }
-    }
     function tracked(x,y,z) {
       screen.set(x,y,z).project(camera);
       screen.x=(1+screen.x)*width/2;
@@ -168,6 +159,27 @@ export function riderOverlay(svg) {
     }
     pose(body,point);
     readout(body,f,m,ms);
+    // The deck center is 18 mm above the board COM along its local normal.
+    board.set(-.036*(f.qx*f.qy-f.qw*f.qz),-.018*(1-2*(f.qx*f.qx+f.qz*f.qz)),-.036*(f.qy*f.qz+f.qw*f.qx));
+    const offset=Math.hypot(f.riderX-f.x-board.x,f.riderZ-f.z-board.z);
+    warning.hidden=ms<m.land || (!m.landing && m.balanceLost===undefined);
+    if (!warning.hidden) {
+      const margin=supportMargin(f);
+      warning.classList.toggle('inside',margin>=0);
+      warning.textContent=margin<0 ? 'Outside wheel support' : `${Math.round(1000*margin)} mm inside wheel support`;
+    }
+    position.textContent=`${f.riderY.toFixed(2)} m high · ${Math.round(offset*1000)} mm offset`;
+    velocity.textContent=`${Math.hypot(f.riderVx,f.riderVz).toFixed(2)} m/s horizontal · ${f.riderVy.toFixed(2)} vertical`;
+    if (svg.classList.contains('hide-com')) return;
+    if (pathModel!==m) {
+      pathModel=m;
+      const sample={};
+      trail.length=0;
+      for (let t=0;t<m.finish+16;t+=16) {
+        m.at(Math.min(t,m.finish),sample);
+        trail.push(new Vector3(sample.riderX,sample.riderY,sample.riderZ));
+      }
+    }
     let points='';
     for (const p of trail) {
       project(p.x,p.y,p.z);
@@ -179,30 +191,17 @@ export function riderOverlay(svg) {
     riderDot.setAttribute('transform',`translate(${rx},${ry})`);
     project(f.riderX,0,f.riderZ);
     ground.setAttribute('transform',`translate(${screen.x},${screen.y})`);
-    // A frame reports the deck center, 18 mm above the board COM along
-    // its local normal, even when the board is upside down.
-    board.set(-.036*(f.qx*f.qy-f.qw*f.qz),-.018*(1-2*(f.qx*f.qx+f.qz*f.qz)),-.036*(f.qy*f.qz+f.qw*f.qx));
-    const dx=f.riderX-f.x-board.x, dz=f.riderZ-f.z-board.z;
-    const offset=Math.hypot(dx,dz);
     const footX=screen.x, footY=screen.y;
     project(f.x+board.x,0,f.z+board.z);
     plumb.setAttribute('d',`M${rx} ${ry}L${footX} ${footY}L${screen.x} ${screen.y}`);
     project(f.x+board.x,f.y+board.y,f.z+board.z);
     const bx=screen.x, by=screen.y;
     boardDot.setAttribute('transform',`translate(${bx},${by})`);
-    warning.hidden=ms<m.land || (!m.landing && m.balanceLost===undefined);
-    if (!warning.hidden) {
-      const margin=supportMargin(f);
-      warning.classList.toggle('inside',margin>=0);
-      warning.textContent=margin<0 ? 'Outside wheel support' : `${Math.round(1000*margin)} mm inside wheel support`;
-    }
     const scale=width<540 ? 12 : 20;
     horizontal(camera,rx,ry,f.riderVx,0,f.riderVz,scale);
     vertical(camera,rx,ry,0,f.riderVy,0,scale);
     riderL(camera,rx,ry,f.riderLx,f.riderLy,f.riderLz);
     boardL(camera,bx,by,f.lx,f.ly,f.lz);
-    position.textContent=`${f.riderY.toFixed(2)} m high · ${Math.round(offset*1000)} mm offset`;
-    velocity.textContent=`${Math.hypot(f.riderVx,f.riderVz).toFixed(2)} m/s horizontal · ${f.riderVy.toFixed(2)} vertical`;
   };
 }
 

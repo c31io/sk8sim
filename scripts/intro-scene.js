@@ -9,10 +9,10 @@ import { loadModel, tricks } from '../src/model.js';
 const edit=[
   {trick:0,seconds:3.3,chapter:'01   /   BODY SIMULATION',title:['Balance in','motion.'],
     lines:['The solver checks joint angles, speed','and torque every millisecond.']},
-  {trick:0,speed:1},
+  {trick:0,speed:.5,detail:'Legs'},
   {trick:1,seconds:3.3,chapter:'02   /   SKATEBOARD SIMULATION',title:['From pop','to impact.'],
     lines:['Shoe pressure, wheel contact and air','resistance shape the board’s path.']},
-  {trick:1,speed:.25},
+  {trick:1,speed:.25,detail:'Feet'},
   {trick:2,seconds:3.3,chapter:'03   /   CO-OPTIMIZATION',title:['Two bodies.','One solve.'],
     lines:['The solver fits the skater’s motion and','foot pressure together to clear the decks.']},
   {trick:2,speed:.5},
@@ -22,7 +22,7 @@ const edit=[
   {trick:5,seconds:2,chapter:'05   /   NEXT UP',title:['More tricks','to come.']},
   {trick:5,speed:1},
   {trick:3,speed:1,ride:true},
-  {seconds:4}
+  {seconds:6}
 ];
 const clamp=x=>Math.max(0,Math.min(1,x));
 const ease=x=>clamp(x)**2*(3-2*clamp(x));
@@ -36,15 +36,6 @@ function follow(model,t,f,crown) {
   const p=ease(t/landing.rolling), mid=(crown+f.y)/2;
   const air=(start,peak,out,end)=>ease((t-start)/(peak-start))*ease((end-t)/(end-out));
   switch (trick) {
-    case 0: { // Track the gate broadside; keep the rolling board in frame.
-      const clear=air(90,model.obstacle.time,model.obstacle.time,land+60);
-      return [34-27*p,11-7*clear,1.87+.51*clear,mid+.045,.26-.49*p];
-    }
-    case 1: { // Low tail dolly, rising with the bone and pulling out to land.
-      const pop=air(0,strike,strike+25,model.catchTime+40);
-      const tuck=air(strike,model.catchTime,model.obstacle.time,land);
-      return [-37+55*p,12-9*pop+4*tuck,1.83-.69*pop-.14*tuck,mid*(1-pop)+(f.y+.25)*pop,.14-.29*p];
-    }
     case 2: { // Dive below the flick to show grip, underside, then rear catch.
       const flip=air(40,strike+30,catchTime-40,land+50);
       // Start behind broadside so the tail doesn't silhouette as a
@@ -119,7 +110,7 @@ export async function studio(width,height) {
   const lens=fisheye(aspect), eye=new Vector3();
   const source=document.createElement('canvas');
   const [stage,simulate]=await Promise.all([
-    createStage(source),
+    createStage(source,{toeSide:true}),
     fetch('/physics.wasm').then(r=>r.arrayBuffer()).then(loadModel)
   ]);
   const actor=await stage.loadSkater();
@@ -176,6 +167,10 @@ export async function studio(width,height) {
     if (full) actor.prepare(t);
     const body=model.poseAt(soles,f,t);
     const crown=full ? actor.pose(body,soles,t) : 0;
+    if (shot.detail) {
+      paired(t,u,f,body,crown);
+      return;
+    }
     let view;
     if (!portrait) view=follow(model,t,f,crown);
     else switch (shot.trick) {
@@ -276,20 +271,24 @@ export async function studio(width,height) {
     rect(162,0,120,H,hatch);
     ctx.restore();
     ctx.textAlign='center';
-    ctx.translate(W/2,mobile ? 300 : 0);
+    ctx.translate(W/2,mobile ? 124 : -60);
     ctx.drawImage(mark,-74,143,148,148);
     text('SK8SIM',0,493,184,920,paper,-9);
     const rule=340*enter;
     rect(-rule,527,2*rule,8,signal);
     text('SKATEBOARD PHYSICS LAB',0,603,35,650,paper,5);
     text('WebAssembly   /   Three.js   /   WebGPU',0,705,mobile ? 38 : 31,510,'#cdcecd');
-    if (mobile) {
-      text('Arknights: Endfield   ·   祀 by 茶叶味香皂',0,1010,38,520,paper);
-      text('Aplaybox 53A0yW33VBny',0,1072,34,520,paper);
-    } else {
-      text('Arknights: Endfield    ·    祀 by 茶叶味香皂    ·    Aplaybox 53A0yW33VBny',0,896,28,520,paper);
+    text('Created by c31io',0,mobile ? 832 : 789,mobile ? 57 : 43,720,signal,-1);
+    const column=mobile ? 243 : 484;
+    function reference(label,source,x,y) {
+      text(label,x,y,mobile ? 28 : 22,620,'#cdcecd',2);
+      text(source,x,y+(mobile ? 63 : 50),mobile ? 48 : 36,730,paper,-1);
     }
-    text('Personal, noncommercial display',0,mobile ? 1160 : 948,mobile ? 32 : 25,480,'#cdcecd');
+    reference('FORCE REFERENCE','The Daily Push',-column,mobile ? 988 : 907);
+    reference('FLICK REFERENCE','WhyTheTrick',column,mobile ? 988 : 907);
+    reference('CHARACTER & UI DESIGN REFERENCE','Arknights: Endfield',0,mobile ? 1186 : 907);
+    text('3D model: 祀 by 茶叶味香皂',0,mobile ? 1348 : 1026,mobile ? 40 : 28,560,paper);
+    text('Aplaybox 53A0yW33VBny   /   Personal, noncommercial display',0,mobile ? 1410 : 1075,mobile ? 29 : 23,480,'#cdcecd');
   }
   function card(u) {
     if (!shot.chapter) return credits(u);
@@ -333,8 +332,103 @@ export async function studio(width,height) {
       text(lines[i],0,264+i*58,mobile ? 44 : 40,480,ink,-.8);
     rect(0,lines ? 394 : 247,128,16,hatch);
   }
+  // Both cameras use the same board transform, sole contacts and articulated
+  // pose. Crop the existing render target; never resize or re-pose midway.
+  const split=mobile ? 1050 : W/2;
+  const hero=mobile ? [0,150,W,split-150] : [0,144,split,H-156];
+  const detail=mobile ? [0,split,W,H-split-12] : [split,144,W-split,H-156];
+  const joint=new Vector3();
+  function links(body,cx,cy) {
+    function point(p) {
+      joint.copy(p).project(camera);
+      joint.x=cx+joint.x*W/2;
+      joint.y=cy-joint.y*H/2;
+    }
+    function chain(color,...points) {
+      ctx.beginPath();
+      for (const p of points) {
+        point(p);
+        ctx.lineTo(joint.x,joint.y);
+      }
+      ctx.strokeStyle=paper;
+      ctx.lineWidth=12;
+      ctx.stroke();
+      ctx.strokeStyle=color;
+      ctx.lineWidth=8;
+      ctx.stroke();
+    }
+    function pin(p,color) {
+      point(p);
+      ctx.beginPath();
+      ctx.arc(joint.x,joint.y,9,0,2*Math.PI);
+      ctx.fillStyle=paper;
+      ctx.fill();
+      ctx.lineWidth=5;
+      ctx.strokeStyle=color;
+      ctx.stroke();
+    }
+    ctx.lineJoin=ctx.lineCap='round';
+    chain(ink,body.pelvis,body.upper);
+    pin(body.upper,ink);
+    for (const [i,leg] of body.legs.entries()) {
+      const color=i ? '#385d66' : '#926e00';
+      chain(color,body.pelvis,leg.hip,leg.knee,leg.ankle);
+      chain(color,leg.heel,leg.ankle,leg.toe);
+      pin(leg.hip,color);
+      pin(leg.knee,color);
+      pin(leg.ankle,color);
+    }
+  }
+  function pane(bounds,f,body,angle,tilt,span,x,y,z) {
+    const [left,top,w,h]=bounds;
+    const cx=left+w/2, cy=top+h/2;
+    const yaw=angle*rad, pitch=tilt*rad, radius=3*Math.cos(pitch);
+    camera.top=span*H/(2*h); camera.right=camera.top*aspect;
+    camera.left=-camera.right; camera.bottom=-camera.top;
+    camera.updateProjectionMatrix();
+    camera.position.set(x+radius*Math.sin(yaw),y+3*Math.sin(pitch),z+radius*Math.cos(yaw));
+    camera.lookAt(x,y,z);
+    stage.render(f,Math.PI+yaw,!body);
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(left,top,w,h);
+    ctx.clip();
+    ctx.drawImage(source,cx-W/2,cy-H/2,W,H);
+    if (body && shot.detail==='Legs') links(body,cx,cy);
+    ctx.restore();
+    const label=body ? shot.detail : 'Skater';
+    rect(left+54,top+27,156,48,ink);
+    rect(left+54,top+27,7,48,signal);
+    text(label.toUpperCase(),left+76,top+61,27,700,paper,1);
+  }
+  function paired(t,u,f,body,crown) {
+    const z=(f.riderZ-f.z)/2;
+    const gate=shot.detail==='Legs', p=ease(u);
+    // Keep the ground in the wide shot: during pop the tail is still on it
+    // even though the board center has already risen.
+    const span=Math.max(crown+.25,1.80*hero[3]/hero[2]);
+    const lift=gate ? ease(t/model.obstacle.time)*(1-ease((t-model.obstacle.time)/(model.land-model.obstacle.time))) :
+      ease((t-model.snap+90)/280)*(1-ease((t-model.catchTime)/320));
+    // Track the gate broadside, or dolly around the tail to follow the bone.
+    pane(hero,f,null,gate ? 34-27*p : -37+55*p,gate ? 11-7*lift : 7+9*lift,span,
+      gate ? .13-.245*p : .07-.145*p,(crown-.07)/2,z);
+    actor.mesh.visible=false;
+    for (const sole of soles) sole.visible=true;
+    if (gate) {
+      // Keep the grounded deck in the shot throughout the leg tuck.
+      const top=body.upper.y+.19;
+      pane(detail,f,body,-28+19*p,19,top+.19,.11-.21*p,(top-.19)/2,z);
+    } else {
+      // Rise above the grip for the slide, then lower to show the rear drag.
+      pane(detail,f,body,23-43*p,34+30*lift,1.06*detail[3]/detail[2]+.05*lift,
+        0,f.y+.045,0);
+    }
+    if (mobile) {
+      rect(0,split-2,W,4,ink);
+      rect(W-204,split+5,150,15,hatch);
+    } else rect(split-2,144,4,H-156,ink);
+  }
   function action(index,u) {
-    render(Math.round(index*step),u,false);
     rect(0,0,W,H,wash);
     ctx.save();
     ctx.globalAlpha=.14;
@@ -342,14 +436,17 @@ export async function studio(width,height) {
     rect(0,0,68,H,hatch);
     rect(108,0,68,H,hatch);
     ctx.restore();
-    ctx.drawImage(source,0,0,W,H);
-    const top=mobile ? 180 : 120;
+    render(Math.round(index*step),u,false);
+    if (!shot.detail) ctx.drawImage(source,0,0,W,H);
+    const top=shot.detail ? 108 : mobile ? 180 : 120;
     headline(tricks[shot.trick],102,top,mobile ? 72 : 61,1,true);
     const size=mobile ? 42 : 35;
+    const speedX=shot.detail ? 165+ctx.measureText(tricks[shot.trick]).width : 78;
+    const speedY=shot.detail ? top-size-14 : top+32;
     type(size,720,-1);
     const speed=`${shot.speed}×`;
-    rect(78,top+32,ctx.measureText(speed).width+42,size+24,ink);
-    text(speed,99,top+42+size*.87,size,720,signal,-1);
+    rect(speedX,speedY,ctx.measureText(speed).width+42,size+24,ink);
+    text(speed,speedX+21,speedY+10+size*.87,size,720,signal,-1);
     ctx.drawImage(mark,W-142,top-52,62,62);
     rect(0,H-12,W,12,ink);
     rect(0,H-12,W*u,12,signal);
