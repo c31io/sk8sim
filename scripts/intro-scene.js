@@ -3,6 +3,7 @@ import { PerspectiveCamera, Quaternion, RenderPipeline, Vector3 } from 'three/we
 import { pass, screenUV, uniform, vec2 } from 'three/tsl';
 import { createStage } from '../src/view.js';
 import { loadModel, tricks } from '../src/model.js';
+import { effortProfile } from '../src/effort.js';
 
 // Cards and action share a single solved take. Card portraits are still
 // poses with an independent camera move, never extra playback of a trick.
@@ -134,7 +135,7 @@ export async function studio(width,height) {
   stripe.lineWidth=2;
   stripe.moveTo(-1,13); stripe.lineTo(13,-1); stripe.stroke();
   const hatch=ctx.createPattern(tile,'repeat');
-  let shot,model,frames,step;
+  let shot,model,frames,step,hud;
   function prepare(index,fps) {
     shot=edit[index];
     const {trick,speed,seconds,ride}=shot;
@@ -151,6 +152,7 @@ export async function studio(width,height) {
       // Include compression, cut before the first roll-away sample.
       const last=ride ? model.finish : model.landing.rolling-1;
       frames=1+Math.floor(last/step);
+      hud=prepareHUD(ride ? model.finish : model.landing.rolling);
     }
     const name=seconds ? shot.chapter ?? 'SK8SIM credits' : `${tricks[trick]} · ${speed}×`;
     return {name,frames};
@@ -190,11 +192,11 @@ export async function studio(width,height) {
       if (!portrait) {
         const detail=ease((1.8-span)/.8);
         x*=.35;
-        y+=.09+.21*detail;
-        span=Math.max(1.13,.79*span);
+        y+=.03+.17*detail;
+        span=Math.max(1.20,.89*span);
       }
       span/=aspect;
-    }
+    } else if (!portrait) span*=H/actionHeight;
     let z=(f.riderZ-f.z)*(full ? .5 : 0);
     if (portrait && shot.trick===4) {
       // Keep the face centered as the camera passes the leading shoulder.
@@ -332,11 +334,81 @@ export async function studio(width,height) {
       text(lines[i],0,264+i*58,mobile ? 44 : 40,480,ink,-.8);
     rect(0,lines ? 394 : 247,128,16,hatch);
   }
+  const actionHeight=mobile ? 1540 : 840;
+  const leftColor='#896700', rightColor='#385d66';
+  function prepareHUD(finish) {
+    const {phases,values,compressed,progress,min,max,transfer}=effortProfile(model,finish);
+    // The short transfer and pop are already included in Takeoff. Keep the
+    // phase totals visible even when a 1× shot crosses a phase in one frame.
+    const totals=phases.filter(p=>!p.part);
+    const chartRight=mobile ? W-48 : 970, top=mobile ? 86 : 78, bottom=mobile ? 222 : 200;
+    const x=t=>108+(chartRight-108)*progress(t);
+    const y=n=>bottom-(bottom-top)*(n-min)/(max-min);
+    const traces=[new Path2D(),new Path2D(),new Path2D()];
+    for (let i=0;i<values.length;i+=3) {
+      const at=x(values[i]), a=values[i+1], b=values[i+2];
+      traces[0].lineTo(at,y(a));
+      traces[1].lineTo(at,y(b));
+      traces[2].lineTo(at,y(a+b));
+    }
+    const colors=[leftColor,rightColor,ink];
+    const energyX=mobile ? 192 : 1030, energyY=mobile ? 248 : 79;
+    const cell=(W-energyX-32)/totals.length;
+    return t=>{
+      ctx.translate(0,actionHeight);
+      rect(0,0,W,H-actionHeight,paper);
+      rect(0,0,W,4,ink);
+      for (const band of compressed) rect(x(band.start),top,x(band.end)-x(band.start),bottom-top,'#e5e7e6');
+      if (transfer) rect(x(model.snap),top,x(model.snap+transfer)-x(model.snap),bottom-top,'#fff99c');
+      for (let row=0;row<=2;row++) rect(108,top+row*(bottom-top)/2,chartRight-108,2,line);
+      ctx.textAlign='right';
+      text(max,92,top+10,26,580,muted);
+      text(min,92,bottom+6,26,580,muted);
+      ctx.lineJoin='round';
+      for (let i=0;i<3;i++) {
+        ctx.strokeStyle=colors[i];
+        ctx.lineWidth=i===2 ? 4 : 6;
+        ctx.setLineDash(i===1 ? [15,8] : []);
+        ctx.stroke(traces[i]);
+      }
+      const cursor=x(t);
+      rect(cursor-2,top-6,4,bottom-top+12,ink);
+      ctx.beginPath();
+      ctx.arc(cursor,y(sample.left+sample.right),10,0,Math.PI*2);
+      ctx.fillStyle=signal;
+      ctx.fill();
+      ctx.strokeStyle=ink;
+      ctx.stroke();
+      ctx.textAlign='left';
+      text('FOOT FORCE',40,53,30,800,ink,1);
+      text(`L ${Math.round(sample.left)} N`,277,53,32,750,leftColor);
+      text(`R ${Math.round(sample.right)} N`,469,53,32,750,rightColor);
+      text(`Σ ${Math.round(sample.left+sample.right)} N`,670,53,32,750,ink);
+      ctx.textAlign='right';
+      text(`${t} ms`,chartRight,53,28,600,muted);
+      ctx.textAlign='left';
+      if (mobile) {
+        text('SKATER',40,291,26,700,muted,1);
+        text('ENERGY · J',40,331,26,800,ink);
+      } else {
+        rect(1000,26,2,174,line);
+        text('SKATER ENERGY · J',energyX,53,30,800,ink,1);
+      }
+      ctx.textAlign='center';
+      for (let i=0;i<totals.length;i++) {
+        const p=totals[i], active=t>=p.start && (t<p.end || t===finish && i===totals.length-1);
+        const center=energyX+(i+.5)*cell;
+        rect(energyX+i*cell,energyY,cell-4,104,active ? signal : '#e5e7e6');
+        text(p.name,center,energyY+37,mobile ? 28 : 24,650,active ? ink : muted);
+        text((p.left+p.right).toFixed(1),center,energyY+84,mobile ? 39 : 34,790,ink,-1);
+      }
+    };
+  }
   // Both cameras use the same board transform, sole contacts and articulated
   // pose. Crop the existing render target; never resize or re-pose midway.
-  const split=mobile ? 1050 : W/2;
-  const hero=mobile ? [0,150,W,split-150] : [0,144,split,H-156];
-  const detail=mobile ? [0,split,W,H-split-12] : [split,144,W-split,H-156];
+  const split=mobile ? 910 : W/2;
+  const hero=mobile ? [0,150,W,split-150] : [0,144,split,actionHeight-144];
+  const detail=mobile ? [0,split,W,actionHeight-split] : [split,144,W-split,actionHeight-144];
   const joint=new Vector3();
   function links(body,cx,cy) {
     function point(p) {
@@ -371,7 +443,7 @@ export async function studio(width,height) {
     chain(ink,body.pelvis,body.upper);
     pin(body.upper,ink);
     for (const [i,leg] of body.legs.entries()) {
-      const color=i ? '#385d66' : '#926e00';
+      const color=i ? rightColor : leftColor;
       chain(color,body.pelvis,leg.hip,leg.knee,leg.ankle);
       chain(color,leg.heel,leg.ankle,leg.toe);
       pin(leg.hip,color);
@@ -420,29 +492,22 @@ export async function studio(width,height) {
       pane(detail,f,body,-28+19*p,19,top+.19,.11-.21*p,(top-.19)/2,z);
     } else {
       // Rise above the grip for the slide, then lower to show the rear drag.
-      pane(detail,f,body,23-43*p,34+30*lift,1.06*detail[3]/detail[2]+.05*lift,
+      pane(detail,f,body,23-43*p,34+30*lift,Math.max(.82,1.06*detail[3]/detail[2])+.05*lift,
         0,f.y+.045,0);
     }
-    if (mobile) {
-      rect(0,split-2,W,4,ink);
-      rect(W-204,split+5,150,15,hatch);
-    } else rect(split-2,144,4,H-156,ink);
+    if (mobile) rect(0,split-2,W,4,ink);
+    else rect(split-2,144,4,actionHeight-144,ink);
   }
   function action(index,u) {
     rect(0,0,W,H,wash);
-    ctx.save();
-    ctx.globalAlpha=.14;
-    ctx.transform(1,0,-.34,1,W*.94,0);
-    rect(0,0,68,H,hatch);
-    rect(108,0,68,H,hatch);
-    ctx.restore();
-    render(Math.round(index*step),u,false);
-    if (!shot.detail) ctx.drawImage(source,0,0,W,H);
-    const top=shot.detail ? 108 : mobile ? 180 : 120;
+    const t=Math.round(index*step);
+    render(t,u,false);
+    if (!shot.detail) ctx.drawImage(source,0,(actionHeight-H)/2,W,H);
+    const top=mobile ? 108 : 112;
     headline(tricks[shot.trick],102,top,mobile ? 72 : 61,1,true);
     const size=mobile ? 42 : 35;
-    const speedX=shot.detail ? 165+ctx.measureText(tricks[shot.trick]).width : 78;
-    const speedY=shot.detail ? top-size-14 : top+32;
+    const speedX=165+ctx.measureText(tricks[shot.trick]).width;
+    const speedY=top-size-14;
     type(size,720,-1);
     const speed=`${shot.speed}×`;
     rect(speedX,speedY,ctx.measureText(speed).width+42,size+24,ink);
@@ -450,6 +515,7 @@ export async function studio(width,height) {
     ctx.drawImage(mark,W-142,top-52,62,62);
     rect(0,H-12,W,12,ink);
     rect(0,H-12,W*u,12,signal);
+    hud(t);
   }
   function frame(index) {
     const u=index/(frames-1);

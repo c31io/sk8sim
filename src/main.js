@@ -7,6 +7,7 @@ import { simulations } from './simulations.js';
 import { leadingEdge } from './sole.js';
 import { createView } from './view.js';
 import { momentumPlots } from './rider.js';
+import { effortProfile } from './effort.js';
 import { channels } from './actuation.js';
 import { proofLoad, stockStiffness, steering } from './trucks.js';
 
@@ -92,97 +93,22 @@ const joules=n=>`${n.toFixed(1)} J`;
 const newtons=n=>`${Math.round(n)} N`;
 
 function drawEffort(model) {
-  const {snap,overlap,land,finish}=model;
-  const strike=Math.round(model.strike);
-  const takeoff=Math.min(land,!model.end ? model.release : strike>=0 ? strike : snap+model.popWidth);
-  // A joint stop can cut absorption short. Only use the plan to locate
-  // the phase boundary; never include expenditure past the stop.
-  const landing=model.landing ?? model.requested?.landing;
-  const rolling=finish>land ? Math.min(finish,landing.rolling) : land;
-  const stroke=model.trick===1 ? 'Lift' : model.trick>=4 ? 'Shove' : 'Flick';
-  const recovery=model.trick===1 ? 'Return' : 'Catch';
-  const caught=model.catchTime===null ? land : Math.min(land,Math.round(model.catchTime));
-  const sample={}, {energy}=model.joints;
-  let rows='';
-  function cells(start,end) {
-    const a=energy(end,0)-energy(start,0), b=energy(end,1)-energy(start,1);
+  const {snap,land,finish}=model, {energy}=model.joints;
+  const {phases,transfer,takeoff,strike,stroke,caught,recovery,rolling,values,compressed,progress,min,max,step}=effortProfile(model);
+  function cells(a,b) {
     return `<td>${joules(a)}</td><td>${joules(b)}</td><td>${joules(a+b)}</td>`;
   }
-  function phase(name,start,end,part=false) {
-    rows+=`<tr title="${start}–${end} ms"${part?' class="part"':''}><th scope="row">${name}</th>${cells(start,end)}</tr>`;
-  }
-  phase('Takeoff',0,takeoff);
-  const transfer=model.end ? Math.max(0,Math.min(overlap,takeoff-snap)) : 0;
-  if (transfer) {
-    phase('Jump',0,snap,true);
-    phase('Transfer',snap,snap+transfer,true);
-    if (takeoff>snap+transfer) phase('Pop',snap+transfer,takeoff,true);
-  }
-  let airborne=takeoff;
-  if (strike>=0 && strike<caught) {
-    for (const p of model.pulses) if (p.strike) {
-      airborne=Math.max(airborne,Math.min(caught,Math.round(model.strike+p.start+p.width)));
-    }
-    if (airborne>takeoff) phase(stroke,takeoff,airborne);
-  }
-  if (caught>airborne) phase('Flight',airborne,caught);
-  if (caught<land) phase(recovery,caught,land);
-  if (rolling>land) phase('Landing',land,rolling);
-  if (finish>rolling) phase('Roll away',rolling,finish);
-  $('#work-table tbody').innerHTML=rows;
-  $('#work-table tfoot').innerHTML=`<tr><th scope="row">Run total</th>${cells(0,finish)}</tr>`;
+  $('#work-table tbody').innerHTML=phases.map(({name,start,end,part,left,right})=>
+    `<tr title="${start}–${end} ms"${part?' class="part"':''}><th scope="row">${name}</th>${cells(left,right)}</tr>`).join('');
+  $('#work-table tfoot').innerHTML=`<tr><th scope="row">Run total</th>${cells(energy(finish,0)-energy(0,0),energy(finish,1)-energy(0,1))}</tr>`;
   const spent=$('#spent');
   $('#handoff').hidden=!transfer;
   if (transfer) $('#handoff').textContent=`${transfer} ms transfer`;
   const labels=['Left','Right','Total'];
   $('#curve-key').innerHTML=labels.map((label,i)=>`<span style="color:${colors[i]}">${label}<b></b></span>`).join('');
   const [left,right,total]=$('#curve-key').querySelectorAll('b');
-  // Preserve every change in either shoe's load. A run of identical
-  // samples needs just its endpoints, including at the end of roll-away.
-  const values=new Float64Array((finish+1)*3);
-  let low=0, high=0, count=0, flat=false;
-  for (let t=0;t<=finish;t++) {
-    model.at(t,sample);
-    const a=sample.left, b=sample.right;
-    const same=count>0 && a===values[count-2] && b===values[count-1];
-    if (flat && same) count-=3;
-    values[count++]=t;
-    values[count++]=a;
-    values[count++]=b;
-    flat=same;
-    low=Math.min(low,a,b,a+b);
-    high=Math.max(high,a,b,a+b);
-  }
-
-  // Budget plot width in equivalent milliseconds. Keep the transfer,
-  // pop and airborne pushes at full scale, without retiming playback.
-  const compressed=[];
-  let span=Math.max(1,finish);
-  function compress(start,end,width) {
-    const saved=end-start-width;
-    if (saved<=0) return;
-    compressed.push({start,end,saved});
-    span-=saved;
-  }
-  compress(0,Math.min(snap,finish),48);
-  for (let i=3;i<count;i+=3) {
-    const start=Math.max(snap,values[i-3]), end=Math.min(land,values[i]);
-    if (end-start>40) compress(start,end,18);
-  }
-  compress(land,rolling,34);
-  compress(rolling,finish,16);
   $('#compressed').hidden=!compressed.length;
-  function x(t) {
-    let visual=t;
-    for (const {start,end,saved} of compressed) {
-      if (t<=start) break;
-      visual-=saved*Math.min(1,(t-start)/(end-start));
-    }
-    return 37+285*visual/span;
-  }
-  const unit=high-low>100 ? 25 : high-low>10 ? 5 : .5;
-  const step=unit*Math.max(1,Math.ceil((high-low)/(4*unit)));
-  const min=Math.floor(low/step)*step, max=Math.max(min+step,Math.ceil(high/step)*step);
+  const x=t=>37+285*progress(t);
   const y = n => 111 - (n-min)*100/(max-min);
   let svg = transfer ? `<rect x="${x(snap)}" y="6" width="${x(snap+transfer)-x(snap)}" height="105" fill="var(--transfer)"/>` : '';
   for (const {start,end} of compressed) {
@@ -223,7 +149,7 @@ function drawEffort(model) {
   if (finish) ticks+=tick(finish);
   svg+=ticks;
   const paths=['','',''];
-  for (let j=0;j<count;j+=3) {
+  for (let j=0;j<values.length;j+=3) {
     const px=x(values[j]).toFixed(2), a=values[j+1], b=values[j+2];
     for (let i=0;i<3;i++) paths[i]+=`${j?'L':'M'}${px} ${y(i===0?a:i===1?b:a+b).toFixed(2)}`;
   }
