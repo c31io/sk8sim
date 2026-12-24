@@ -51,30 +51,18 @@ function follow(model,t,f,crown) {
   }
 }
 
-// Map film time to the solved motion. Hold the slower rate from the
-// guide's slide through the first fifth of its free swing off the edge.
-function flickClock(model,speed,slow) {
-  const push=model.pulses.find(p=>p.strike && p.foot===model.lead);
-  const release=model.strike+push.start+push.width;
-  const start=model.snap+model.overlap/2;
-  const end=release+.2*(model.catchTime-release);
-  const ramp=4*push.width/speed, travel=ramp*(speed+slow)/2;
-  const enter=(start-travel)/speed, leave=enter+ramp+(end-start)/slow;
-  // Integral of smoothstep: both velocity and acceleration join cleanly.
-  const integral=u=>u*u*u*(1-.5*u);
-  const extra=leave+ramp-(end+travel)/speed;
+// Slow the full flip from tail strike to first catch, not just the
+// guide's pressure pulse. Keep film time continuous across both cuts.
+function flickClock({strike,catchTime},speed,slow) {
+  const enter=strike/speed, leave=enter+(catchTime-strike)/slow;
   return {
-    contact:release-push.width/2,extra,
+    extra:leave-catchTime/speed,
     time(ms) {
       if (ms<enter) return ms*speed;
-      if (ms<enter+ramp) return ms*speed+(slow-speed)*ramp*integral((ms-enter)/ramp);
-      if (ms<leave) return end+(ms-leave)*slow;
-      if (ms<leave+ramp) return end+(ms-leave)*slow+(speed-slow)*ramp*integral((ms-leave)/ramp);
-      return (ms-extra)*speed;
+      if (ms<leave) return strike+(ms-enter)*slow;
+      return catchTime+(ms-leave)*speed;
     },
-    rate(ms) {
-      return speed+(slow-speed)*ease(Math.min(ms-enter,leave+ramp-ms)/ramp);
-    }
+    rate:ms=>ms>=enter && ms<leave ? slow : speed
   };
 }
 
@@ -159,8 +147,10 @@ export async function studio(width,height) {
       frames=1+Math.floor((last/speed+(clock?.extra ?? 0))/frameMs);
       hud=prepareHUD(ride ? model.finish : model.landing.rolling);
       if (trick===3) {
-        const hit=model.at(Math.round(clock.contact));
-        passage={x:hit.x+hit.leftPointX,z:hit.z+hit.leftPointZ};
+        const push=model.pulses.find(p=>p.strike && p.foot===model.lead);
+        const time=model.strike+push.start+push.width/2;
+        const hit=model.at(Math.round(time));
+        passage={time,x:hit.x+hit.leftPointX,z:hit.z+hit.leftPointZ};
       }
     }
     const name=seconds ? shot.chapter ?? 'SK8SIM credits' : `${tricks[trick]} · ${speed}×`;
@@ -173,7 +163,7 @@ export async function studio(width,height) {
     if (model.trick===3) {
       // Both terms increase in world space: the dolly always travels
       // against the skater. Dip below the heel and look up at the pocket.
-      const dt=(t-clock.contact)/1000, through=Math.tanh(dt/.31);
+      const dt=(t-passage.time)/1000, through=Math.tanh(dt/.31);
       const close=Math.exp(-((dt/.17)**2));
       const run=.72*dt+.27*through;
       eye.set(passage.x-model.direction*run-f.x,.35+.45*through**2,
@@ -540,7 +530,7 @@ export async function studio(width,height) {
     const speedX=165+ctx.measureText(tricks[shot.trick]).width;
     const speedY=top-size-14;
     type(size,720,-1);
-    const speed=`${clock ? Math.round(clock.rate(ms)*100)/100 : shot.speed}×`;
+    const speed=`${clock ? clock.rate(ms) : shot.speed}×`;
     rect(speedX,speedY,ctx.measureText(speed).width+42,size+24,ink);
     text(speed,speedX+21,speedY+10+size*.87,size,720,signal,-1);
     ctx.drawImage(mark,W-142,top-52,62,62);
