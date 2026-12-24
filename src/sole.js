@@ -29,12 +29,14 @@ const relative=new Quaternion();
 function separation(p) {
   return p.y-profile(p.x,p.z)-.006;
 }
-export function rimClearance(position,rotation,inverse,deckY,scale,length,lever) {
+export function rimClearance(position,rotation,inverse,deckY,scale,length,lever,finite=false) {
   origin.copy(position);
   origin.y-=deckY;
   origin.applyQuaternion(inverse);
   relative.multiplyQuaternions(inverse,rotation);
-  let gap=separation(origin), inside;
+  // Loaded paths use the continued profile as a height reference.
+  // A free shoe beyond the rail must only hit the actual laminate.
+  let gap=finite && Math.abs(origin.z)>halfWidth(origin.x) ? Infinity : separation(origin), inside;
   if (lever) lever.set(0,0,0);
   for (const p of rim) {
     point.set(scale*p.x*length,0,p.z*length).applyQuaternion(relative).add(origin);

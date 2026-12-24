@@ -43,7 +43,7 @@ export function contactPaths(model,links,variable,dt,feet,frame) {
     l.pivot=new Vector3();
   }
   function limits(t,body,soles,deckY,seed,planning) {
-    if (drag || trick===2) {
+    if (drag || flip) {
       deck.set(frame.qx,frame.qy,frame.qz,frame.qw);
       inverse.copy(deck).invert();
       normal.copy(axes[2]).applyQuaternion(deck);
@@ -142,6 +142,23 @@ export function contactPaths(model,links,variable,dt,feet,frame) {
     if (drag && l.freedom) out.addScaledVector(normal,-lever.crossVectors(axis,l.lever).dot(normal));
   }
 
+  // During the first quarter turn the rising rail can reach the free
+  // pop shoe, even when its ball has already cleared the deck. Linearize
+  // clearance at the nearest rim point about the current shoe pivot.
+  function clearRail(l,row,r,params) {
+    if (!flip || !l.freedom || Math.abs(frame.roll)>Math.PI/2) return row;
+    const gap=rimClearance(l.ball,l.foot,inverse,frame.y,-1,shoe,lever,true)-.004*l.freedom;
+    if (gap>=0) return row;
+    lever.applyQuaternion(deck);
+    if (l.rollRoom) lever.sub(local.copy(l.pad).applyQuaternion(l.foot));
+    lever.cross(normal);
+    for (const p of params) p.jac[row]=0;
+    for (const p of l.station) p.jac[row]=p.axis.dot(normal);
+    for (const p of l.boot) p.jac[row]=p.axis.dot(lever);
+    r[row]=gap;
+    return row+1;
+  }
+
   // A pressure interval need not start or end on a planning knot. Join
   // the loaded position and its one-sided velocity to the interior cubic.
   function joins(n) {
@@ -194,5 +211,5 @@ export function contactPaths(model,links,variable,dt,feet,frame) {
       }
     };
   }
-  return {limits,project,derivative,joins};
+  return {limits,project,derivative,clearRail,joins};
 }

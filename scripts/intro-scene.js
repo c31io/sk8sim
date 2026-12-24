@@ -47,7 +47,9 @@ function follow(model,t,f,crown) {
     }
     case 2: { // Dive below the flick to show grip, underside, then rear catch.
       const flip=air(40,strike+30,catchTime-40,land+50);
-      return [33-57*p,22-29*flip,1.8-.87*flip,mid*(1-flip)+(f.y+.12)*flip,.08-.17*p];
+      // Start behind broadside so the tail doesn't silhouette as a
+      // raised lead arm. Sweep past the hand as the knee opens.
+      return [-21+49*flip-20*p,22-29*flip,1.8-.87*flip,mid*(1-flip)+(f.y+.12)*flip,.08-.17*p];
     }
     case 4: { // Crane upward across the frontside turn, against its yaw.
       const turn=air(110,strike+120,catchTime-65,land+110);
@@ -60,15 +62,24 @@ function follow(model,t,f,crown) {
       const scoop=air(80,strike+110,catchTime-40,land+110);
       return [54+.55*turn-23*p,16+18*scoop-10*p,1.94-.60*scoop,mid-.31*scoop,.10-.19*p,48+8*scoop];
     }
-    case 3: { // Counter-orbit from behind the heel. Drop to truck height
-      // during the flip and back away on a longer lens as the rider exits.
-      const heel=air(50,strike+45,catchTime-20,land+70);
-      const arc=ease((t-60)/(land+60));
+    case 3: { // Ride past the obstacle against travel, then pan back.
+      const heel=air(50,strike+50,catchTime-15,land+55);
       const ride=ease((t-landing.rolling)/(finish-landing.rolling));
-      return [-60+105*arc+24*ride,15-21*heel-9*ride,1.9-.65*heel+.25*ride,
-        mid-.37*heel,.08-.16*p-.68*ride,51+10*heel-24*ride];
+      return [0,0,1.94-.65*heel+.50*ride,mid-.38*heel,.10-.24*p-.32*ride];
     }
   }
+}
+
+// Camera dolly in world metres. The derivative of tanh is positive:
+// roll against travel throughout, accelerating into a low pass and
+// coasting away. Only the aim and framing track the skater.
+function oncoming(eye,model,t,f) {
+  const {obstacle,direction}=model;
+  const seconds=(t-obstacle.time)/1000;
+  const through=Math.tanh(seconds/.32);
+  const run=.85*seconds+.53*through;
+  eye.set(obstacle.x-direction*run-f.x,.52+.40*through**2,
+    obstacle.z-f.z+1.13+.54*through**2);
 }
 
 // Equidistant lens: distance from the optical axis is proportional to
@@ -88,14 +99,15 @@ function fisheye(aspect) {
     }
     pipeline.render();
   }
-  return (degrees,span,x,y,z,yaw,elevation)=>{
-    angle.value=degrees*rad;
+  return (position,span,x,y,z)=>{
+    eye.position.copy(position);
+    eye.lookAt(x,y,z);
+    // Match framing at the subject's distance. Widen near the board
+    // and pull focus back to the rider on the far side of the pass.
+    const distance=Math.hypot(position.x-x,position.y-y,position.z-z);
+    angle.value=Math.min(65*rad,span*diagonal/(2*distance));
     eye.fov=2*Math.atan(Math.tan(angle.value)/diagonal)/rad;
     eye.updateProjectionMatrix();
-    // Match the central magnification while changing focal length.
-    const distance=span*diagonal/(2*angle.value), radius=distance*Math.cos(elevation);
-    eye.position.set(x+radius*Math.sin(yaw),y+distance*Math.sin(elevation),z+radius*Math.cos(yaw));
-    eye.lookAt(x,y,z);
     return draw;
   };
 }
@@ -104,7 +116,7 @@ export async function studio(width,height) {
   const mobile=height>width, aspect=width/height;
   const W=mobile ? 1080 : 1920, H=mobile ? 1920 : 1080;
   const square=Math.min(width,height);
-  const lens=fisheye(aspect);
+  const lens=fisheye(aspect), eye=new Vector3();
   const source=document.createElement('canvas');
   const [stage,simulate]=await Promise.all([
     createStage(source),
@@ -191,8 +203,17 @@ export async function studio(width,height) {
       const head=actor.mesh.skeleton.getBoneByName('頭').getWorldPosition(screenUp);
       x=head.x; z=head.z;
     }
+    if (!portrait && shot.trick===3) {
+      oncoming(eye,model,t,f);
+      const pan=Math.atan2(eye.x-x,eye.z-z);
+      stage.render(f,Math.PI+pan,full,lens(eye,span,x,y,z));
+      return;
+    }
     if (wide) {
-      stage.render(f,Math.PI+yaw,full,lens(wide,span,x,y,z,yaw,elevation));
+      const distance=span*Math.hypot(aspect,1)/(2*wide*rad);
+      eye.set(x+distance*Math.cos(elevation)*Math.sin(yaw),y+distance*Math.sin(elevation),
+        z+distance*Math.cos(elevation)*Math.cos(yaw));
+      stage.render(f,Math.PI+yaw,full,lens(eye,span,x,y,z));
       return;
     }
     let shift=0;

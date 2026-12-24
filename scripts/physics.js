@@ -104,21 +104,40 @@ function checkKick(m,id) {
   const corner=new Vector3((i?-1:1)*toe.x,0,toe.z).multiplyScalar(m.settings.shoe);
   function sample(t) {
     const body=checkBody(m,t), {knee}=body.legs[i], {pelvis}=body;
+    const {flex,shin,foot}=body.articulation.links[i];
+    const axis=flex.axis;
     const tip=corner.clone().applyQuaternion(joints[i].quaternion).add(joints[i].position);
+    // Both transverse axes must agree; toe-down pitch alone can hide
+    // a banked or axially twisted shoe on an otherwise straight shin.
+    const twist=axis.angleTo(new Vector3(-1,0,0).applyQuaternion(foot))*deg;
+    const toeCenter=new Vector3(0,0,.26*m.settings.shoe).applyQuaternion(foot)
+      .add(joints[i].position).sub(body.legs[i].ankle);
     return {
+      twist,alignment:deg*shin.angleTo(toeCenter),
+      heading:deg*Math.atan2(axis.z,-axis.x),
       top:deg*Math.atan2((pelvis.x-knee.x)*m.end,(knee.z-pelvis.z)*hand),
       side:deg*Math.atan2(knee.y-tip.y,(knee.x-tip.x)*-m.end),
       ankle:body.legs[i].bend*deg, legYaw:body.legL.y, upperYaw:body.upperL.y
     };
   }
   const off=m.strike+24, flight=m.landing.feet[i].plant-off;
-  const setup=sample(0), loaded=sample(Math.round(off-3));
+  const setup=sample(0), drive=sample(m.snap), pop=sample(330), release=sample(m.release);
+  const lead=sample(Math.round(off+.15*flight));
   const exit=sample(Math.round(off+.24*flight)), through=sample(Math.round(off+.48*flight));
-  for (let t=Math.ceil(m.strike);t<=off;t++) near(sample(t).ankle,-50);
-  near(exit.ankle,-50);
+  let previous;
+  for (let t=Math.ceil(m.strike);t<=Math.round(off+.24*flight);t++) {
+    const s=sample(t);
+    if (t>m.release) assert.ok(Math.abs(s.heading-previous)<.60,
+      `${id}: guide knee swivels faster than 600°/s at ${t} ms`);
+    previous=s.heading;
+    near(s.ankle,-50);
+    assert.ok(s.twist<1 && s.alignment<10,`${id}: guide shoe twisted away from shin at ${t} ms`);
+  }
   assert.ok(through.ankle>exit.ankle,`${id}: release the pointed toe after the flick`);
-  assert.ok(setup.top>10 && setup.top<25 && loaded.top>60 && loaded.top<90,`${id}: open the guide thigh`);
-  assert.ok(loaded.side>45 && loaded.side<75 && exit.side>loaded.side && exit.side<90 &&
+  assert.ok(drive.heading<25 && pop.heading<30 && release.heading<40 && exit.heading>60,
+    `${id}: turn the guide knee forward in the air, not during the push`);
+  assert.ok(setup.top>10 && setup.top<25 && lead.top>60 && lead.top<90,`${id}: open the guide thigh`);
+  assert.ok(lead.side>45 && lead.side<75 && exit.side>lead.side && exit.side<90 &&
     through.side>90 && through.side<110,`${id}: knee must lead the toe, then let it pass`);
   assert.ok(Math.abs(exit.legYaw-through.legYaw)>.1,`${id}: leg sweep must exchange angular momentum`);
   near(exit.legYaw+exit.upperYaw,through.legYaw+through.upperYaw,1e-5);

@@ -38,13 +38,13 @@ export function balancePose(bind,legs) {
   const travel=new Quaternion(), forward=new Quaternion(), sightFrame=new Quaternion();
   let contacts;
 
-  // Two ankle positions, two arm gaps, two hip envelopes and two
-  // knee/ankle coordination preferences and rear shin clearance.
-  const size=13, stride=size+1;
+  // Two ankle positions, two arm gaps, two hip envelopes, two shoulder
+  // envelopes, knee separation, rail clearance and up to three style rows.
+  const size=17, stride=size+1;
   const params=[], r=new Float64Array(size), A=new Float64Array(size*stride);
   let plan,pass,overhead;
   let extension=0,bone=0,coordination=0,ollie=false,flip=false,pointToe=0;
-  let kick,shove,ready,flick,followThrough;
+  let kick,kickWidth,shove,ready,braced,flick,followThrough;
   function variable(low,high,weight) {
     const p={low,high,weight,value:0,step:0,blocked:false,axis:new Vector3(),jac:new Float64Array(size)};
     p.index=params.length;
@@ -280,6 +280,26 @@ export function balancePose(bind,legs) {
     }
     return r[row]<-.0001;
   }
+  // A knee can be cleared by routing the elbow straight through the
+  // ribcage. Keep the upper arm outside the chest in its moving frame;
+  // the forearm can still reach across. Differentiate both sides of the
+  // shoulder joint, including the two shared swing controls.
+  function shoulderLimit(i,row) {
+    const arm=armPose[i];
+    normal.copy(X).applyQuaternion(chest).multiplyScalar(arm.side);
+    const gap=humerus*arm.upper.dot(normal);
+    if (gap>=0) return row;
+    for (const p of params) p.jac[row]=0;
+    along.crossVectors(arm.upper,normal).multiplyScalar(humerus);
+    swing.jac[row]=arm.swing.axis.dot(along);
+    reach.jac[row]=arm.reach.axis.dot(along);
+    for (const p of steer[i]) p.jac[row]=p.axis.dot(along);
+    hinge.jac[row]=-hinge.axis.dot(along);
+    bank.jac[row]=-bank.axis.dot(along);
+    swivel.jac[row]=-along.y;
+    r[row]=gap;
+    return row+1;
+  }
   // Soft directions in the travel frame. They act on the actual femur
   // or tibia, not a prescribed ankle path. A shank is independent of
   // knee flexion in this foot-to-pelvis parameterization.
@@ -291,12 +311,56 @@ export function balancePose(bind,legs) {
     r[row]=weight*(link.dot(axis)-target);
     return row+1;
   }
+  // Knee centres share a moving pelvis. Translation cancels; its yaw
+  // and hike turn both sockets, and the two thigh chains act oppositely.
+  // Give the two ~55 mm knee radii room even when one lifts past the other.
+  function kneeSpacing(row,ground) {
+    const [a,b]=links;
+    delta.subVectors(a.offset,b.offset).add(a.thigh).sub(b.thigh);
+    const d=delta.length(), clearance=.12;
+    const stance=clearance+ground*(2*half-clearance);
+    // Only the turned-out kick setup needs a lateral stance cue.
+    // Other tricks can stagger the knees and still clear each other.
+    const loaded=kick && ground>0 && delta.x<stance;
+    // A pointed toe needs a knee lead, not a split. Prefer staying
+    // within the planted stance as the rear leg folds. Don't fight
+    // the vertical separation demanded by full extension at impact.
+    const spread=kick && d>kickWidth;
+    if (!loaded && d>=clearance && !spread) return row;
+    const weight=spread ? .37*(1-extension) : 1;
+    if (loaded && !spread) normal.copy(X);
+    else normal.copy(delta).normalize();
+    normal.multiplyScalar(weight);
+    for (const p of params) p.jac[row]=0;
+    for (const l of links) {
+      along.crossVectors(l.thigh,normal);
+      for (const p of l.chain) p.jac[row]=(l.i ? -1 : 1)*p.axis.dot(along);
+    }
+    along.crossVectors(a.offset,normal).multiplyScalar(2);
+    open.jac[row]=along.y;
+    hike.jac[row]=hike.axis.dot(along);
+    r[row]=weight*(spread ? d-kickWidth : loaded ? delta.x-stance : d-clearance);
+    return row+1;
+  }
+
+  // The overhead reference measures pelvis centre to knee, not hip
+  // socket to knee. Leave the pose free inside each one-sided bound.
+  const setupPlane=new Vector3(Math.cos(21*rad),0,-Math.sin(21*rad));
+  const flickPlane=new Vector3(Math.cos(64*rad),0,-Math.sin(64*rad));
+  function guideHeading(row,l,axis,sign,weight) {
+    if (!weight || sign*delta.addVectors(l.offset,l.thigh).dot(axis)<=0) return row;
+    direction(row,l,l.thigh,axis,-l.offset.dot(axis),weight);
+    along.crossVectors(l.offset,axis).multiplyScalar(weight);
+    open.jac[row]=along.y;
+    hike.jac[row]=hike.axis.dot(along);
+    return row+1;
+  }
   function flickStyle(row) {
     const [lead,rear]=links;
     if (kick) {
-      row=direction(row,lead,lead.thigh,X,0,1.4*ready);
-      row=direction(row,lead,lead.thigh,plane.set(.4,0,-.92),0,.27*flick);
-      return direction(row,lead,lead.shin,X,-.28+.44*followThrough,.31*flick);
+      row=guideHeading(row,lead,setupPlane,1,.65*braced);
+      row=guideHeading(row,lead,flickPlane,-1,.5*flick);
+      return direction(row,lead,lead.shin,X,-.38+.53*followThrough,.36*flick);
     }
     // Open both knees into the heel stroke, the guide leading. As
     // the foot passes the knee it is the shin that reaches forward.
@@ -359,10 +423,13 @@ export function balancePose(bind,legs) {
           l.bend.high=Math.min(l.bend.high,(38-88*(kick ? extension : extension**2))*rad);
           l.tilt.low=Math.max(l.tilt.low,(-30+15*bone)*rad);
         } else {
-          // Straighten the guide ankle with the knee. Don't trade a
-          // steadier hinge for a shoe banked to its stop at full reach.
-          l.tilt.high=Math.min(l.tilt.high,(30-20*bone)*rad);
+          // Point the whole boot along the shin. At full toe reach
+          // neither banking nor twisting the ankle can substitute for
+          // opening the knee. Restore that freedom as the toe relaxes.
+          l.tilt.high=Math.min(l.tilt.high,(30-20*bone-30*pointToe)*rad);
           l.tilt.low=-l.tilt.high;
+          l.twist.high=60*(1-pointToe)*rad;
+          l.twist.low=-l.twist.high;
         }
       }
       if (!i) l.bend.high=Math.min(l.bend.high,(38-88*pointToe)*rad);
@@ -496,6 +563,7 @@ export function balancePose(bind,legs) {
           r[j]*=weight;
           for (const p of params) p.jac[j]*=weight;
         }
+        for (let i=0;i<2;i++) rows=shoulderLimit(i,rows);
         // Prefer unfolding knee and ankle together. This soft row couples
         // the joints without assigning either of them an angular trajectory.
         if (coordination) for (const l of links) {
@@ -514,6 +582,8 @@ export function balancePose(bind,legs) {
           r[rows++]=bone*(rear.shin.x-.20*rear.rig.lower);
         }
         if (flip) rows=flickStyle(rows);
+        rows=kneeSpacing(rows,ground);
+        rows=contacts.clearRail(rear,rows,r,params);
         plan.linearize(start,rows,r);
         return result;
       }
@@ -529,6 +599,7 @@ export function balancePose(bind,legs) {
     ollie=model.trick===1 && model.strike>0;
     flip=(model.trick===2 || model.trick===3) && model.strike>0;
     kick=flip && model.trick===2;
+    kickWidth=Math.abs(model.feet[0].x-model.feet[1].x)+.04;
     shove=model.trick>=4;
     const scoop=shove && model.pulses.find(p=>p.scoop);
     const toeOff=scoop ? model.strike+scoop.width : -1;
@@ -576,6 +647,8 @@ export function balancePose(bind,legs) {
       flip ? ease((meet-t-60)/80) : ease((meet-t)/70)),0,1);
     const maxFold=meet+(model.drag ? model.returns[0].width/2 : 0);
     const {landing}=model;
+    const guide=model.grips[0];
+    const guideFlight=guide.meet-guide.free;
     function poseAt(t,body,soles,seed,out,deckY,start) {
       // Popping down and sweeping the tail are one loaded action.
       // Keep flexion in reserve throughout, not just after rebound.
@@ -586,12 +659,16 @@ export function balancePose(bind,legs) {
       open.high=26*rad*ease((t-model.snap+100)/100);
       open.low=-open.high;
       const rise=landing ? ease((t-landing.rolling)/landing.rise) : 0;
+      const sweep=kick && guideFlight>0 ? (t-model.release)/guideFlight : 0;
       if (ollie || flip) {
         // In flight, penalize sweeping the knee around the hip and
         // changing its hinge direction independently of flexion.
         const flight=flip ? .5 : ease((t-model.release)/80)*ease((model.land-t)/80);
+        // The knee can swivel at high speed without changing flexion.
+        // Dampen the actual hinge direction through release, then ease
+        // that cost away as the guide leg reaches its airborne heading.
         for (const l of links) {
-          l.plane.weight=.06*flight;
+          l.plane.weight=flight*(kick && !l.i ? .06+.52*(1-ease(4*sweep)) : .06);
           l.reach.weight=.08*flight;
         }
         coordination=flip ? 0 : .10*ease((t-model.release)/160)*ease((model.land-t)/100);
@@ -605,12 +682,15 @@ export function balancePose(bind,legs) {
         bone=model.drag ? 1-ease((Math.abs(t-maxFold)-5)/105) : 0;
       }
       if (flip) {
-        const guide=model.grips[0];
+        // Free the pelvis to rise during the drive, but don't cue the
+        // guide knee to turn with it. Start that sweep at board release.
         ready=1-ease((t-model.snap+180)/120);
+        braced=1-ease((t-model.snap)/(model.release-model.snap+30));
         followThrough=ease((t-guide.free)/180);
-        flick=ease((t-model.strike+170)/145)*ease((guide.meet-t-95)/155);
+        const turn=kick ? ease(3*sweep) : ease((t-model.strike+170)/145);
+        flick=turn*ease((guide.meet-t-95)/155);
         if (guide.kick) {
-          const through=guide.free+.25*(guide.meet-guide.free);
+          const through=guide.free+.25*guideFlight;
           pointToe=ease(1+(t-model.strike)/120)*ease(1+(through-t)/100);
         }
       }

@@ -235,6 +235,16 @@ export async function checkSkater(attempt) {
         arm.wrist.getWorldPosition(arm.c);
         arm.tip.getWorldPosition(arm.d);
       }
+      const knees=position('左ひざD').distanceTo(position('右ひざD'));
+      assert.ok(knees>.11,`${sample}: knees overlap (${knees} m between centres)`);
+      if (k===2 && t>=model.strike+75 && t<=model.catchTime)
+        assert.ok(knees<.57,`${sample}: knees stay split instead of folding into the flick`);
+      // Measure on the deforming skeleton, not the unconstrained arm plan.
+      axis.set(1,0,0).applyQuaternion(rig.bones.get('上半身').getWorldQuaternion(chest));
+      for (const [i,{a,b}] of armLinks.entries()) {
+        const clearance=relative.subVectors(b,a).dot(axis)*(i ? -1 : 1);
+        assert.ok(clearance>-.015,`${sample}: elbow crossed the ribcage by ${-clearance} m`);
+      }
       if (t===0 || t===rolling || t===model.finish) {
         const rear=model.direction===model.settings.hand ? 1 : 0;
         axis.subVectors(armLinks[rear].a,armLinks[1-rear].a).normalize();
