@@ -164,10 +164,11 @@ canvas[data-backend] ~ #loading { bottom:20%; }
 #play:hover { background:white; }
 #play .lucide { width:19px; height:19px; fill:currentColor; }
 #play[aria-label=Play] .lucide { margin-left:3px; }
-#reset { padding:6px; }
-#reset:hover, .speed:hover { color:var(--signal); background:#414141; }
-#reset .lucide { width:20px; height:20px; }
-.scrub { position:relative; flex:1; display:flex; align-items:center; margin:0 5px; }
+#reset, #sound { padding:6px; }
+#reset:hover, #sound:hover, .speed:hover { color:var(--signal); background:#414141; }
+#sound[aria-pressed=true] { color:var(--signal); }
+#reset .lucide, #sound .lucide { width:20px; height:20px; }
+.scrub { position:relative; flex:1; min-width:0; display:flex; align-items:center; margin:0 5px; }
 input[type=range] { --fill:var(--ink); --track:#dfe0df; appearance:none; width:100%; margin:0; height:6px; background:linear-gradient(to right,var(--fill) var(--progress),var(--track) var(--progress)); }
 input[type=range]::-webkit-slider-thumb { appearance:none; width:15px; height:15px; background:var(--signal); border:2px solid var(--ink); border-radius:1px; position:relative; z-index:1; }
 #time { --fill:var(--signal); --track:#525252; }
@@ -315,7 +316,7 @@ dialog p { font-size:14px; margin-top:12px; }
   #trucks { grid-template-columns:1fr; padding:9px 14px; }
   .truck-summary { border-top:1px solid var(--line); padding-top:5px; }
   #play { width:37px; height:37px; }
-  #reset { padding:3px; }
+  #reset, #sound { padding:3px; }
   .time { font-size:11px; }
   .speed select { font-size:12px; padding:8px 20px 8px 5px; }
   .speed .lucide { right:4px; }

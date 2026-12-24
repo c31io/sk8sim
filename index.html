@@ -48,6 +48,7 @@
         <div class="transport">
           <button aria-label="Play" id="play"><i data-lucide="play"></i></button>
           <button aria-label="Restart" title="Restart" id="reset"><i data-lucide="rotate-ccw"></i></button>
+          <button id="sound" aria-label="Board sounds" aria-pressed="false" title="Unmute board sounds"><i data-lucide="volume-x"></i></button>
           <div class="scrub"><input aria-label="Simulation time" id="time" type="range" min="0" value="0" step="1"><div id="marks"></div></div>
           <span class="time"><strong id="elapsed">0.00</strong> / <span id="duration"></span> s</span>
           <label class="speed"><select id="speed" aria-label="Playback speed"><option value="0.1">0.1×</option><option value="0.25" selected>0.25×</option><option value="0.5">0.5×</option><option value="1">1×</option></select><i data-lucide="chevron-down"></i></label>
@@ -210,6 +211,7 @@
     <h3>Air</h3>
     <p>64 deck panels see the local flow from translation, spin and wind. Normal pressure, skin drag and truck drag apply both force and torque. Estimated coefficients: 1.17 normal, 0.012 tangential and 0.0038 m² effective drag area per axle. This is a quasi-steady approximation, not a wind-tunnel measurement. Positive wind blows with travel or toward the toes.</p>
     <h3>Credits</h3>
+    <p>Pop and landing: <a href="https://freesound.org/people/mbezzola/sounds/105077/" target="_blank" rel="noopener">Skateboard_Pop_Shove-It by mbezzola</a> (CC0), trimmed from the field recording.</p>
     <p>Force reference: <a href="https://www.thedailypush.com/content/how-to-increase-your-pop" target="_blank" rel="noopener">The Daily Push · How to Increase Your Pop</a>. Flick reference: <a href="https://whythetrick.io" target="_blank" rel="noopener">WhyTheTrick</a>.</p>
     <p>Character and UI design reference: <a href="https://endfield.gryphline.com/en-us#home" target="_blank" rel="noopener">Arknights: Endfield</a>. 3D model: <a href="https://www.aplaybox.com/details/model/53A0yW33VBny" target="_blank" rel="noopener">祀 by 茶叶味香皂</a>.</p>
     <h3>Current run</h3><p id="run-info"></p>

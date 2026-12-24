@@ -1,6 +1,6 @@
 // npm run intro -- [output.mp4] [--landscape | --draft]
 // Default: compact portrait. Both landscape exports use the original edit.
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { existsSync, mkdtempSync, renameSync, rmSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { pipeline } from 'node:stream/promises';
@@ -16,7 +16,7 @@ const output=resolve(paths[0] ?? (portrait ? 'intro-mobile.mp4' : 'intro.mp4'));
 if (existsSync(output)) throw new Error(`Choose a new output path: ${output} already exists`);
 if (!existsSync('.skater/祀.pmx')) throw new Error('Install the local Skater model first. See SKATER.md.');
 const [width,height,fps]=portrait ? [720,1280,30] : draft ? [1280,720,30] : [1920,1080,60];
-// Budget about 4 MB for the 32-second mobile cut. Let the moving shots
+// Budget about 4 MB for the mobile cut. Let the moving shots
 // borrow bits from the title cards without spiking the streaming rate.
 const quality=portrait ? ['-preset','slow','-b:v','960k','-maxrate','1350k','-bufsize','1920k'] : ['-crf','16'];
 const temp=mkdtempSync(join(dirname(output),'.sk8sim-'));
@@ -40,10 +40,12 @@ try {
     return film.count;
   },[width,height]);
   let frames=0;
+  const cues=[];
   async function* render() {
     for (let i=0;i<count;i++) {
       const shot=await page.evaluate(([i,fps])=>film.prepare(i,fps),[i,fps]);
       console.log(`${(frames/fps).toFixed(2)} s  ${shot.name}  ·  ${shot.frames} frames`);
+      for (const {sound,ms} of shot.cues) cues.push({sound,at:Math.round(frames*1000/fps+ms)});
       for (let j=0;j<shot.frames;j++) {
         const jpeg=await page.evaluate(j=>film.frame(j),j);
         yield Buffer.from(jpeg,'base64');
@@ -55,14 +57,25 @@ try {
   // Backpressure bounds memory; never publish a partial or failed encode.
   const ffmpeg=spawn('ffmpeg',['-hide_banner','-loglevel','error','-f','image2pipe','-framerate',String(fps),
     '-c:v','mjpeg','-i','pipe:0','-an','-c:v','libx264','-vf','scale=in_range=full:out_range=tv:out_color_matrix=bt709',
-    '-pix_fmt','yuv420p','-colorspace','bt709','-color_range','tv',...quality,'-movflags','+faststart',movie],
+    '-pix_fmt','yuv420p','-colorspace','bt709','-color_range','tv',...quality,movie],
     {stdio:['pipe','ignore','inherit']});
   const encoded=new Promise((done,fail)=>{
     ffmpeg.once('error',fail);
     ffmpeg.once('close',code=>code===0 ? done() : fail(new Error(`FFmpeg exited with code ${code}`)));
   });
   await Promise.all([pipeline(render(),ffmpeg.stdin),encoded]);
-  renameSync(movie,output);
+  // The cue sheet is complete only after rendering. Copy the picture
+  // unchanged and mix the same recorded impacts as the web player.
+  const mixed=join(temp,'mixed.mp4');
+  const delays=cues.map(({at},i)=>`[${i+1}:a]adelay=${at}[a${i}]`);
+  const tracks=cues.map((_,i)=>`[a${i}]`).join('');
+  // Derive timestamps from sample count through the silent credits as
+  // well: the last impact input has no timestamps beyond its own end.
+  const mix=`${tracks}amix=inputs=${cues.length}:normalize=0,apad=whole_dur=${frames/fps},asetpts=N/SR/TB[audio]`;
+  execFileSync('ffmpeg',['-v','error','-i',movie,...cues.flatMap(({sound})=>['-i',`public/${sound}.wav`]),
+    '-filter_complex',[...delays,mix].join(';'),'-map','0:v','-map','[audio]','-c:v','copy',
+    '-c:a','aac','-b:a','80k','-movflags','+faststart',mixed],{stdio:'inherit'});
+  renameSync(mixed,output);
   console.log(`${output} · ${width}×${height} · ${fps} fps · ${frames} frames · ${(frames/fps).toFixed(2)} s`);
 } finally {
   await browser?.close();

@@ -427,7 +427,7 @@ function rideAway(run,result,settings,drag,returns,catchTime) {
   if (feet.some((f,i)=>Math.abs(f.z)>=halfWidth(f.x) || !canPlant(contact,settings,f,i,hand,0))) return null;
   // One half-sine on top of body weight, shared equally. The N midpoint
   // samples sum to csc(pi/(2N)); normalize the discrete stopping impulse.
-  const rise=850, duration=absorb+rise+150;
+  const rise=850, duration=absorb+rise+150+(settings.extraRide ?? 0);
   const effort=new Float64Array(2*(absorb+rise));
   const step=Math.PI/(2*absorb);
   const peak=1000*riderMass*speed*Math.sin(step/2);

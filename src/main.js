@@ -1,6 +1,6 @@
 import '@fontsource-variable/inter';
 import './style.css';
-import { createIcons, UserRound, Info, Footprints, Maximize, Orbit, Play, Pause, RotateCcw,
+import { createIcons, UserRound, Info, Footprints, Maximize, Orbit, Play, Pause, RotateCcw, VolumeX, Volume2,
   ArrowUpFromLine, Crosshair, ChevronDown, SlidersHorizontal, Activity, ListOrdered, X, Box } from 'lucide';
 import { preset, tricks } from './model.js';
 import { simulations } from './simulations.js';
@@ -8,16 +8,66 @@ import { leadingEdge } from './sole.js';
 import { createView } from './view.js';
 import { momentumPlots } from './rider.js';
 import { effortProfile } from './effort.js';
+import { impacts } from './impacts.js';
 import { channels } from './actuation.js';
 import { proofLoad, stockStiffness, steering } from './trucks.js';
 
 const $ = selector => document.querySelector(selector);
-const icons = {UserRound, Info, Footprints, Maximize, Orbit, Play, Pause, RotateCcw,
+const icons = {UserRound, Info, Footprints, Maximize, Orbit, Play, Pause, RotateCcw, VolumeX, Volume2,
   ArrowUpFromLine, Crosshair, ChevronDown, SlidersHorizontal, Activity, ListOrdered, X, Box};
 const colors = ['var(--left)','var(--right)','var(--ink)'];
 const descriptions = ['Jump clear while the board keeps rolling', 'Pop and level the board in the air',
   'Toe flick forward and down · heel-side roll', 'Heel flick forward and down · toe-side roll',
   'Rear foot heel-side · 180° frontside', 'Rear foot toe-side · 180° backside'];
+
+function boardSounds(button) {
+  let context,enabled=false;
+  const buffers={}, active=new Set();
+  function stop() {
+    for (const source of active) source.stop();
+    active.clear();
+  }
+  button.onclick=async ()=>{
+    if (!enabled) {
+      button.disabled=true;
+      try {
+        context??=new AudioContext();
+        await context.resume();
+        await Promise.all(['pop','land'].map(async sound=>{
+          if (buffers[sound]) return;
+          const response=await fetch(`${import.meta.env.BASE_URL}${sound}.wav`);
+          if (!response.ok) throw new Error(`Could not load ${sound}.wav`);
+          buffers[sound]=await context.decodeAudioData(await response.arrayBuffer());
+        }));
+      } catch (error) {
+        button.title=`Board sounds unavailable: ${error.message}`;
+        return;
+      } finally {
+        button.disabled=false;
+      }
+    } else stop();
+    enabled=!enabled;
+    button.setAttribute('aria-pressed',String(enabled));
+    button.title=enabled ? 'Mute board sounds' : 'Unmute board sounds';
+    button.innerHTML=`<i data-lucide="${enabled?'volume-2':'volume-x'}"></i>`;
+    createIcons({icons:{VolumeX,Volume2},root:button});
+  };
+  return {
+    stop,
+    advance(events,from,to) {
+      if (!enabled) return;
+      for (const {time,sound} of events) {
+        if (from>=time || time>to) continue;
+        const source=context.createBufferSource();
+        source.buffer=buffers[sound];
+        source.connect(context.destination);
+        source.onended=()=>active.delete(source);
+        active.add(source);
+        source.start();
+      }
+    }
+  };
+}
 
 function pictogram(i) {
   const deck = '<path d="M3 18q3 3 7 3h21q4 0 7-3"/><circle cx="11" cy="25" r="1.6"/><circle cx="30" cy="25" r="1.6"/>';
@@ -386,6 +436,8 @@ async function init() {
   const defaultShares=[];
   let model, curve, phase, momenta, frame = 0, ms = 0, previous, landed=false, canEditLanding=false;
   const slider = $('#time');
+  const sounds=boardSounds($('#sound'));
+  let events;
   const sample={};
   function seek(value,refresh=false) {
     ms = Math.min(value, model.finish);
@@ -410,13 +462,16 @@ async function init() {
     phase(ms,sample); view.seek(ms);
   }
   function tick(now) {
+    const from=ms;
     seek(ms + Math.max(0,now-previous)*Number($('#speed').value));
+    sounds.advance(events,from,ms);
     previous = now;
     if (ms >= model.finish) playing(false);
     else frame = requestAnimationFrame(tick);
   }
   function playing(value) {
     cancelAnimationFrame(frame);
+    if (!value) sounds.stop();
     previous = performance.now();
     frame = value ? requestAnimationFrame(tick) : 0;
     $('#play').setAttribute('aria-label', value ? 'Pause' : 'Play');
@@ -581,6 +636,7 @@ async function init() {
     recording=result;
     const bounded=goofy ? result.goofy : result;
     model=preview.checked && bounded.requested ? bounded.requested : bounded;
+    events=impacts(model);
     if (switching) controls();
     else if (group==='#stance') controls(true);
     const limit=model.joints.first;

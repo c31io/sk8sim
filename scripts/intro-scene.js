@@ -2,7 +2,8 @@ import '@fontsource-variable/inter';
 import { PerspectiveCamera, Quaternion, RenderPipeline, Vector3 } from 'three/webgpu';
 import { pass, screenUV, uniform, vec2 } from 'three/tsl';
 import { createStage } from '../src/view.js';
-import { loadModel, tricks } from '../src/model.js';
+import { loadModel, preset, tricks } from '../src/model.js';
+import { impacts } from '../src/impacts.js';
 import { effortProfile } from '../src/effort.js';
 
 // Cards and action share a single solved take. Card portraits are still
@@ -127,19 +128,25 @@ export async function studio(width,height) {
   stripe.lineWidth=2;
   stripe.moveTo(-1,13); stripe.lineTo(13,-1); stripe.stroke();
   const hatch=ctx.createPattern(tile,'repeat');
-  // Preserve the finished shot before switching rigs. The transition
-  // needs only its final composite, not another solve or a longer ride.
-  const outgoing=document.createElement('canvas');
-  outgoing.width=width; outgoing.height=height;
-  const snapshot=outgoing.getContext('2d',{alpha:false});
-  let shot,model,frames,frameMs,hud,clock,passage,transition;
-  function prepare(index,fps) {
+  const outgoing=[];
+  let shot,model,frames,frameMs,hud,clock,passage,transition,cut;
+  async function prepare(index,fps) {
+    const wipeFrames=Math.round(.65*fps);
+    transition=edit[index].seconds && index ? wipeFrames : 0;
+    // The next solve reuses the WASM frames and the rig. Film the moving
+    // overlap first, saving only the strip still visible above the wipe.
+    for (let j=0;j<transition-1;j++) {
+      const {p,edge}=wipe(j);
+      ctx.save();
+      action(frames+j,1);
+      ctx.restore();
+      outgoing[j]=await createImageBitmap(canvas,0,Math.round(.08*height*p),width,Math.ceil(edge*height/H));
+    }
     shot=edit[index];
     const {trick,speed,flickSpeed,seconds,ride}=shot;
-    transition=seconds && index ? Math.round(.65*fps) : 0;
-    if (transition) snapshot.drawImage(canvas,0,0);
+    const extraRide=ride ? Math.ceil(wipeFrames*1000*speed/fps) : 0;
     if (trick!==undefined && model?.trick!==trick) {
-      model=simulate(trick);
+      model=simulate(trick,extraRide ? {...preset(trick),extraRide} : undefined);
       if (!model.landing || model.joints.first || model.trucks.bite!==null || model.balanceLost!==undefined)
         throw new Error(`Cannot film an incomplete ${tricks[trick]}`);
       actor.setup(model,0);
@@ -150,9 +157,10 @@ export async function studio(width,height) {
       frameMs=1000/fps;
       clock=flickSpeed ? flickClock(model,speed,flickSpeed) : null;
       // Include compression, cut before the first roll-away sample.
-      const last=ride ? model.finish : model.landing.rolling-1;
-      frames=1+Math.floor((last/speed+(clock?.extra ?? 0))/frameMs);
-      hud=prepareHUD(ride ? model.finish : model.landing.rolling);
+      cut=ride ? model.finish-extraRide : model.landing.rolling;
+      frames=1+Math.floor(((cut-(ride ? 0 : 1))/speed+(clock?.extra ?? 0))/frameMs);
+      const overlap=edit[index+1]?.seconds ? wipeFrames : 0;
+      hud=prepareHUD(Math.min(model.finish,cut+Math.ceil(overlap*frameMs*speed)));
       if (trick===3) {
         const push=model.pulses.find(p=>p.strike && p.foot===model.lead);
         const time=model.strike+push.start+push.width/2;
@@ -161,7 +169,11 @@ export async function studio(width,height) {
       }
     }
     const name=seconds ? shot.chapter ?? 'SK8SIM credits' : `${tricks[trick]} · ${speed}×`;
-    return {name,frames};
+    // Pop is at the start of the slow interval; landing follows the catch.
+    const cues=seconds ? [] : impacts(model).map(({sound,time})=>({
+      sound,ms:time/speed+(sound==='land' && clock ? clock.extra : 0)
+    }));
+    return {name,frames,cues};
   }
   function tracking(t,f,crown) {
     const bodyX=f.riderX-f.x, bodyZ=f.riderZ-f.z;
@@ -179,7 +191,7 @@ export async function studio(width,height) {
       y=mid+(f.y+.19-mid)*close;
       z=bodyZ*(1-close)+.10*close;
       // Keep a little of the pull-away instead of zooming to cancel it.
-      span=2.78-1.04*close+.85*ease((t-model.land)/(model.finish-model.land));
+      span=2.78-1.04*close+.85*ease((t-model.land)/(cut-model.land));
     } else {
       // Ride behind the hips, not the tail: the board reverses ends.
       // Stay low on the heel side to see the board under the coat.
@@ -545,18 +557,19 @@ export async function studio(width,height) {
     rect(0,H-12,W*u,12,signal);
     hud(t);
   }
-  function reveal(index,u) {
-    // Carry the full yellow playback bar up the screen. The two layers
-    // travel less than the seam so the viewer can keep following the type.
+  function wipe(index) {
     const p=ease((index+1)/transition);
-    const edge=(H-12)*(1-p);
+    return {p,edge:(H-12)*(1-p)};
+  }
+  function reveal(index,u) {
+    const {p,edge}=wipe(index);
     ctx.save();
     ctx.translate(0,.10*edge);
     card(u);
     ctx.restore();
     if (!edge) return;
-    const scale=height/H;
-    ctx.drawImage(outgoing,0,.08*height*p,width,edge*scale,0,0,W,edge);
+    ctx.drawImage(outgoing[index],0,0,W,edge);
+    outgoing[index].close();
     rect(0,edge-1,W,12*(1-p)+2,signal);
   }
   function frame(index) {
