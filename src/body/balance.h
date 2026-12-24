@@ -39,6 +39,7 @@ static void initTracks() {
     // Stabilize the moving links, not just the angle corrections. The
     // pelvis carries the tail socket and the chest carries the gaze.
     tracks.clear();
+    const bool heel=flip && !kick;
     open.axis.copy(Y); swivel.axis.copy(Y);
     track(pelvis,joints(tuck,open,hike),shove ? 2.4 : ollie ? .010 : kick ? .030 : flip ? .015 : .006,ollie ? 24 : 0);
     track(chest,joints(swivel,hinge,bank),shove ? .13 : ollie ? .012 : .006);
@@ -64,17 +65,17 @@ static void initTracks() {
         // Brace the long links through the two-foot scoop; the ankle
         // and clavicle must remain free to articulate relative to them.
         track(l.upper,l.chain,shove ? .03 : .003,shove ? 12 : 0,shove);
-        track(l.lower,shank,shove ? .19 : .010,0,shove).fineWeight=shove ? .22 : flip && !kick ? .03 : 0;
+        track(l.lower,shank,shove ? .19 : .010,0,shove).fineWeight=shove ? .22 : heel ? .12 : 0;
         Arm& arm=armPose[l.i];
-        track(arm.clavicle,joints(arm.raise,arm.retract),shove ? .14 : .012,shove ? 26 : 0);
+        track(arm.clavicle,joints(arm.raise,arm.retract),shove ? .14 : heel ? .08 : .012,shove ? 26 : 0);
         auto rotations=joints(arm.swing,arm.reach);
         for (Param& p:steer[l.i]) rotations.push(&p);
         // Charge both links in world space. Otherwise the elbows can whip
         // through a flick or the arms can counter-swing with zero net spin.
         const double speed=shove ? 10 : flip ? 12 : 0;
-        const double weight=shove ? .45 : ollie ? .04 : flip ? .06 : .004;
+        const double weight=shove ? .45 : ollie ? .04 : heel ? .12 : kick ? .06 : .004;
         track(arm.upper,rotations,weight,speed,shove);
-        if (flip || shove || ollie) track(arm.fore,rotations,shove ? .25 : flip ? .016 : .004,speed,shove);
+        if (flip || shove || ollie) track(arm.fore,rotations,shove ? .25 : heel ? .04 : kick ? .016 : .004,speed,shove);
     }
     // On a continuous grip stroke the knee must track the rolling shoe.
     // Prefer moving the hips early over winding the shin to its stop and
@@ -128,17 +129,26 @@ static void poseAt(double t,Body& body,Sole* soles,const Frame& frame,const doub
     // The loaded stance already sets the pelvis heading from both
     // feet. Don't counter-turn the waist (and tail) to accommodate
     // the open shoulders. Free that correction as the rider unloads.
-    open.high=26*rad*ease((t-model.snap+100)/100);
-    open.low=-open.high;
     const Landing* landing=model.landing;
     const double rise=landing ? ease((t-landing->rolling)/landing->rise) : 0;
+    open.high=26*rad*ease((t-model.snap+100)/100);
+    if (heelCatch) {
+        // Release the counter-turn at both ends of the trunk. Otherwise
+        // the clavicles can keep the shoulders wound up after roll-away.
+        open.high*=1-(21.0/26)*rise;
+        for (Arm& arm:armPose) {
+            arm.retract.low=mix(-35,-5,rise)*rad;
+            arm.retract.high=mix(42,5,rise)*rad;
+        }
+    }
+    open.low=-open.high;
     if (catchSupport) for (Link& l:links) {
         const Grip& g=model.grips[l.i];
         // The heel is still driving out during the first half of its
         // flight. A scoop is already returning as the rear toe lets go.
         const double phase=(t-toeRelease)/(g.meet-toeRelease);
         const double recovery=ease(heelCatch ? 2*phase-1 : phase);
-        l.tracking=(heelCatch ? 1.7 : .42)*recovery*recovery*(1-rise);
+        l.tracking=(heelCatch ? 2.3 : .42)*recovery*recovery*(1-rise);
         // Slow the rear boot as the heel catch approaches without
         // welding its orientation to the incoming grip in mid-air.
         if (heelCatch && refining && l.i) {
@@ -178,7 +188,7 @@ static void poseAt(double t,Body& body,Sole* soles,const Frame& frame,const doub
         // let the shoe bank on the tail until the pop pressure unloads.
         const bool heel=flip && !kick;
         const double width=model.popWidth;
-        popAlignment=heel ? .95*extension : .40*extension*ease((t-model.snap-width)/width);
+        popAlignment=heel ? extension : .40*extension*ease((t-model.snap-width)/width);
         popBend=(38-88*(kick ? extension : sq(extension)))*rad;
         if (t>=model.strike) {
             // Keep the toe pointed as the knee lifts, then relax the
@@ -211,6 +221,7 @@ static void poseAt(double t,Body& body,Sole* soles,const Frame& frame,const doub
     // Keep both hands open through the catch. A scoop can still
     // counter the deck's yaw without driving one hand back down.
     const double armRise=ease((t-model.snap+175)/270);
+    minArmSpan=flip && !kick ? .70*(humerus+forearm)*armRise : 0;
     lowArm=flip ? -.35+.31*armRise : -.37+.28*armRise;
     highArm=flip ? -.31+.43*armRise : -.28+.41*armRise;
     const double hold=ease((model.land-t)/150);
@@ -333,11 +344,14 @@ static void fitMotion() {
         if (ollie && track.orientation) track.weight*=2;
         // Don't transfer a corrected shin rotation into a whip of the
         // trunk or arms during the pop and heel-to-guide handoff.
-        if (heelCatch && (track.orientation==&pelvis || track.orientation==&chest ||
-            track.orientation==&armPose[0].clavicle || track.orientation==&armPose[1].clavicle)) track.weight=.16;
+        if (heelCatch) {
+            if (track.orientation==&pelvis) track.weight=.40;
+            if (track.orientation==&chest || track.orientation==&armPose[0].clavicle ||
+                track.orientation==&armPose[1].clavicle) track.weight=.16;
+        }
         if (ollie || flip) for (Arm& arm:armPose) {
             if (track.direction==&arm.upper || track.direction==&arm.fore) {
-                track.weight=heelCatch ? .06 : .02;
+                track.weight=heelCatch ? .12 : .02;
                 track.speed=flip ? 14 : 24;
                 break;
             }

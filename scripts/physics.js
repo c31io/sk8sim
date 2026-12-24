@@ -1079,6 +1079,12 @@ function checkArms(m) {
       const {articulation:p}=m.poseAt(joints,m.at(t),t);
       for (const [i,arm] of p.arms.entries()) {
         reach.copy(arm.upper).multiplyScalar(p.humerus).addScaledVector(arm.fore,p.forearm);
+        // Check the fitted arms, not the pre-solve plan. Both hands
+        // can be at shoulder height yet reach across the same knee.
+        if (m.trick===3 && t>=m.release && t<=m.catchTime) {
+          assert.ok((i ? -1 : 1)*reach.x>.4*(p.humerus+p.forearm),
+            `Heelflip: ${m.feet[i].side} arm lost its lateral reach at ${t} ms`);
+        }
         if (t) {
           const arc=reach.angleTo(previous[i]);
           const turn=t<=off ? takeoff : flight;

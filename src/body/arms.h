@@ -142,7 +142,10 @@ Upper armMotion(double time,const Body& body) {
         trailing.addScaledVector(across,rear*.32*(1-opened)).addScaledVector(facing,-.36*(1-opened)).normalize();
     }
     Q rotation;
-    rotation.setFromAxisAngle(up,opened*.25*heading);
+    // Counter the outward heel stroke with the shoulders rather than
+    // reaching both hands across the guide knee. Unwind as the hips rise.
+    const double turn=model.trick==3 ? mix(-.35,.25,relax) : .25;
+    rotation.setFromAxisAngle(up,opened*turn*heading);
     across.applyQuaternion(rotation);
     left.applyQuaternion(rotation);
     right.applyQuaternion(rotation);

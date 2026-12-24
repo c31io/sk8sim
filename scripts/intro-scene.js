@@ -170,14 +170,14 @@ export async function studio(width,height) {
       const {hits,rolls,unloaded}=boardTrack(model);
       const film=t=>clock ? clock.film(t) : t/speed;
       for (const {sound,time} of hits) cues.push({sound,ms:film(time)});
-      // Keep the recorded texture at its natural pitch. Fade the rolling
-      // sound with the outgoing picture, not at the start of the wipe.
-      const end=(frames+overlap)*frameMs;
+      // Hold the rolling level through the wipe. Only the short
+      // de-click fade extends into the stationary card.
+      const fade=12;
+      const end=(frames+overlap)*frameMs+(overlap ? fade : 0);
       for (const span of rolls) {
         const ms=film(span.start);
         const stop=span.end>model.finish ? end : Math.min(end,film(span.end));
         if (stop<=ms) continue;
-        const fade=stop===end && overlap ? overlap*frameMs : 12;
         const dip=unloaded && {
           start:film(unloaded.start)-ms,end:film(unloaded.end)-ms,gain:unloaded.gain
         };

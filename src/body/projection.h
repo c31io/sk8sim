@@ -29,7 +29,7 @@ Q travel;
 bool planning,overhead,refining,ollie,flip,kick,shove;
 int pass;
 double extension,popAlignment,popBend,bone,coordination,pointToe,kickWidth,ready,braced,flick,followThrough;
-double lowArm,highArm,openingWeight,popLoad,lift;
+double lowArm,highArm,minArmSpan,openingWeight,popLoad,lift;
 V loadAxis,pad,acrossPush;
 
 // Two ankle positions, two arm/leg and two arm/head gaps, two hip and
@@ -326,14 +326,22 @@ void armRow(int i,int row,const V& along) {
     reach.jac[row]=armPose[i].reach.axis.dot(along);
     for (Param& p:steer[i]) p.jac[row]=p.axis.dot(along);
 }
-// Bound wrist height relative to each shoulder, not hand positions in
-// space. The elbows and the direction of opening remain free to balance
-// the angular impulse. Use the same moving frame as the arm speed cost.
+// Bound reach from the moving shoulder, not a wrist position in space.
+// Height alone allows both arms to point forward together. For a heel
+// stroke keep a lever on each side along the direction of travel, not
+// the rolling deck. Leave elbow flexion and fore/aft balance free.
 int liftArms(int row) {
     for (int i=0;i<2;i++) {
         const Arm& arm=armPose[i];
         V hit=arm.upper;
         hit.multiplyScalar(humerus).addScaledVector(arm.fore,forearm);
+        if (minArmSpan && arm.side*hit.x<minArmSpan) {
+            clearRow(row);
+            armRow(i,row,V().crossVectors(hit,V(arm.side,0,0)));
+            r[row]=arm.side*hit.x-minArmSpan;
+            scaleRows(row,row+1,openingWeight);
+            row++;
+        }
         double gap=hit.y-clamp(hit.y,lowArm,highArm);
         if (!gap) continue;
         clearRow(row);
@@ -390,7 +398,8 @@ int shoulderLimit(int i,int row) {
     const Arm& arm=armPose[i];
     V normal=X,along{};
     normal.applyQuaternion(chest).multiplyScalar(arm.side);
-    double gap=humerus*arm.upper.dot(normal)-(flip || shove ? .014 : 0);
+    const double room=flip && !kick ? .060 : flip || shove ? .014 : 0;
+    double gap=humerus*arm.upper.dot(normal)-room;
     if (gap>=0) return row;
     clearRow(row);
     along.crossVectors(arm.upper,normal).multiplyScalar(humerus);
@@ -494,7 +503,7 @@ int flickStyle(int row) {
     row=direction(row,rear,rear.thigh,X,.075,.40*flick);
     // Keep a small forward knee lead as the leg opens. Otherwise the
     // solver can satisfy both axes by turning the whole leg back.
-    if (rear.thigh.x<.03) row=direction(row,rear,rear.thigh,X,.03,6*flick*extension);
+    if (rear.thigh.x<.03) row=direction(row,rear,rear.thigh,X,.03,7*flick*extension);
     // Near extension, the rear thigh barely moves when the knee
     // swivels. Couple the two hinge axes through the outgoing flick,
     // leaving their common turn free.
@@ -663,7 +672,7 @@ void planRows(int start,int rows,double free,double ground) {
     // Continuation: first find a collision-free bend plane in flight,
     // then wind the forefoot constraints up to their full stiffness.
     if (shove) scaleRows(6,rows,refining ? 80 : 3);
-    else if (flip && refining) scaleRows(6,rows,4);
+    else if (flip && refining) scaleRows(6,rows,kick ? 4 : 6);
     rows=popLine(rows);
     // Don't use backward trunk tilt to absorb the transfer. Penalize
     // only its component along travel, leaving the squat hinge free.

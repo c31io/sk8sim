@@ -2,7 +2,7 @@
 #include "math.h"
 
 namespace rider {
-constexpr int maxTime=3200, maxStrokes=48, maxParams=38, maxRows=30;
+constexpr int maxTime=3200, maxStrokes=48, maxParams=38, maxRows=34;
 constexpr double height=1.55, thigh=.383, shin=.392, halfPelvis=.087;
 constexpr double thighShare=.10, shinShare=.0465, footShare=.0145, upperShare=1-2*(thighShare+shinShare+footShare);
 constexpr double armShare=.05, upperFraction=.46, railWidth=4*.0254;
