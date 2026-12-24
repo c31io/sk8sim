@@ -3,8 +3,7 @@
 export function impacts(model) {
   const events=[];
   if (model.end && model.strike>=0) events.push({sound:'pop',time:model.strike});
-  // A simulation cut short by a joint limit has a finish, not a landing.
-  // On a hippie jump the wheels never leave the ground; the shoes return.
-  if (model.landing) events.push({sound:'land',time:model.land});
+  // The sound is wheel impact, not the rider's feet returning to the deck.
+  if (model.airborne && model.landing) events.push({sound:'land',time:model.land});
   return events;
 }
