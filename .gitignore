@@ -3,3 +3,4 @@ dist/
 public/physics.wasm
 .playwright/
 .skater/
+/intro.mp4

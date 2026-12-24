@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "skater": "node scripts/skater.js",
+    "intro": "npm run wasm && node scripts/intro.js",
     "wasm": "node scripts/compile.js",
     "dev": "npm run wasm && vite",
     "build": "npm run wasm && vite build",

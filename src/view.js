@@ -26,23 +26,20 @@ function shadow(ctx, w) {
   ctx.fillStyle = gradient; ctx.fillRect(0,0,w,w);
 }
 
-export async function createView(canvas, selectCamera) {
+// Shared WebGPU scene for the interactive player and offline camera shots.
+export async function createStage(canvas,pixelRatio=1) {
   const renderer = new T.WebGPURenderer({ canvas, alpha: true, antialias: true, stencil: true });
   await renderer.init();
   // Seeks and view switches can issue more than one draw in a single
   // animation tick. WebGPU caches the skeleton by renderer frame ID.
   renderer.frameAutoUpdate=false;
   if (!renderer.backend.isWebGPUBackend) throw new Error('Enable WebGPU in a compatible browser to view the simulation.');
-  renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+  renderer.setPixelRatio(pixelRatio);
   const scene = new T.Scene();
   const camera = new T.OrthographicCamera(-1,1,1,-1,.01,10);
   const { board, soles, tail, nose } = makeBoard();
   const drawObstacle=makeObstacle(scene);
   scene.add(...soles);
-  const pushes = document.querySelector('#pushes');
-  const drawPushes = pushOverlay(pushes);
-  const rider=document.querySelector('#rider-overlay');
-  const drawRider=riderOverlay(rider);
   const sun = new T.DirectionalLight(0xfff7ed, 2.1);
   sun.position.set(-2,4,3);
   const edge = new T.DirectionalLight(0xeaeaff, 1.5);
@@ -86,14 +83,8 @@ export async function createView(canvas, selectCamera) {
     };
   }
   const poseTail = truckView(tail), poseNose = truckView(nose);
-  let azimuth, elevation, width, height, current, time;
-  let skater, key, loading, angle, showFeet=true;
-  const pants=document.querySelector('#safety-pants');
-  const safetyPants=uniform(pants.checked);
-  pants.onchange=()=>{
-    safetyPants.value=pants.checked;
-    if (skater?.mesh.visible) draw();
-  };
+  let key,loading;
+  const safetyPants=uniform(true);
   async function loadSkater() {
     const {createSkater}=await import('./skater.js');
     // Only the skater samples this light. Leaving it out of the scene
@@ -106,12 +97,54 @@ export async function createView(canvas, selectCamera) {
     key.shadow.normalBias=.003;
     key.shadow.bias=-.0003;
     key.shadow.radius=1.5;
-    skater=await createSkater(safetyPants,key);
+    const skater=await createSkater(safetyPants,key);
     renderer.shadowMap.enabled=true;
     renderer.shadowMap.type=T.PCFShadowMap;
     skater.mesh.visible=false;
     scene.add(skater.mesh);
+    return skater;
   }
+  function render(frame,azimuth,full) {
+    const {x,y,z,yaw}=frame;
+    if (full) {
+      // Orbit with the viewer, but keep the key above the rider even
+      // in plan view. The source and its target aren't scene children.
+      key.target.position.set(frame.riderX-x,frame.riderY,frame.riderZ-z);
+      key.position.set(-2*Math.sin(azimuth+.406),.933,-2*Math.cos(azimuth+.406)).add(key.target.position);
+      key.target.updateMatrixWorld();
+      key.updateMatrixWorld();
+    }
+    const airborne=Math.max(0,y-.082);
+    ground.position.x = -x % .12;
+    ground.position.z = -z % .12;
+    shade.rotation.set(-Math.PI/2,yaw,0,'YXZ');
+    shade.scale.set(1,1+airborne*3,1);
+    shade.material.opacity = .41/(1+airborne*9);
+    poseTail(frame.tailLean);
+    poseNose(frame.noseLean);
+    renderer.updateFrame();
+    renderer.render(scene,camera);
+  }
+  return {board,soles,camera,centerline,safetyPants,drawObstacle,render,
+    setSize:(w,h)=>renderer.setSize(w,h,false),
+    loadSkater:()=>loading??=loadSkater().catch(error=>{ loading=null; throw error; })};
+}
+
+export async function createView(canvas, selectCamera) {
+  const stage=await createStage(canvas,Math.min(devicePixelRatio,2));
+  const {board,soles,camera,centerline,safetyPants,drawObstacle}=stage;
+  const pushes = document.querySelector('#pushes');
+  const drawPushes = pushOverlay(pushes);
+  const rider=document.querySelector('#rider-overlay');
+  const drawRider=riderOverlay(rider);
+  let azimuth, elevation, width, height, current, time;
+  let skater,angle,showFeet=true;
+  const pants=document.querySelector('#safety-pants');
+  safetyPants.value=pants.checked;
+  pants.onchange=()=>{
+    safetyPants.value=pants.checked;
+    if (skater?.mesh.visible) draw();
+  };
   const frame = {}, from={}, rotation=new T.Quaternion();
   const reducedMotion=matchMedia('(prefers-reduced-motion: reduce)');
   let animation=0, start, blend=1;
@@ -141,7 +174,7 @@ export async function createView(canvas, selectCamera) {
       const {x,y,z,w}=board.quaternion;
       frame.yaw=Math.atan2(2*(w*y-x*z),1-2*(y*y+z*z));
     }
-    const {x,y,z,pitch,yaw} = frame;
+    const {x,y,z,pitch} = frame;
     board.position.y = y;
     const airborne = Math.max(0,y-.082);
     drawObstacle(current,frame);
@@ -185,23 +218,7 @@ export async function createView(canvas, selectCamera) {
     const distance=full ? -2 : 2;
     camera.position.set(dx/2+distance*Math.sin(azimuth)*side,center+2*Math.sin(elevation),centerZ+distance*Math.cos(azimuth)*side);
     camera.lookAt(dx/2,center,centerZ);
-    if (full) {
-      // Orbit with the viewer, but keep the key above the rider even
-      // in plan view. The source and its target aren't scene children.
-      key.target.position.set(dx,frame.riderY,dz);
-      key.position.set(-2*Math.sin(azimuth+.406),.933,-2*Math.cos(azimuth+.406)).add(key.target.position);
-      key.target.updateMatrixWorld();
-      key.updateMatrixWorld();
-    }
-    ground.position.x = -x % .12;
-    ground.position.z = -z % .12;
-    shade.rotation.set(-Math.PI/2,yaw,0,'YXZ');
-    shade.scale.set(1,1+airborne*3,1);
-    shade.material.opacity = .41/(1+airborne*9);
-    poseTail(frame.tailLean);
-    poseNose(frame.noseLean);
-    renderer.updateFrame();
-    renderer.render(scene,camera);
+    stage.render(frame,azimuth,full);
     if (showRider) drawRider(camera,width,height,current,frame,time,body);
     drawPushes(camera,width,height,frame,current,time);
     canvas.dataset.backend = 'webgpu';
@@ -228,7 +245,7 @@ export async function createView(canvas, selectCamera) {
   canvas.onlostpointercapture = () => { drag = null; };
   new ResizeObserver(([entry]) => {
     ({width,height} = entry.contentRect);
-    renderer.setSize(width,height,false);
+    stage.setSize(width,height);
     draw();
   }).observe(canvas);
   setView('3D');
@@ -250,8 +267,8 @@ export async function createView(canvas, selectCamera) {
       current = result;
       for (const sole of soles) sole.scale.setScalar(current.settings.shoe);
     },
-    loadSkater() {
-      return loading??=loadSkater().catch(error=>{ loading=null; throw error; });
+    async loadSkater() {
+      skater=await stage.loadSkater();
     },
     setDisplay(name) {
       const full=name==='Skater';
