@@ -23,29 +23,32 @@ const descriptions = ['Jump clear while the board keeps rolling', 'Pop and level
 function boardSounds(button) {
   let context,enabled=false,wheels;
   const buffers={}, active=new Set();
-  function rolling(on) {
-    if (on===!!wheels) return;
+  function rolling(level) {
+    if (level===(wheels?.level ?? 0)) return;
     const now=context.currentTime;
-    if (on) {
+    if (!wheels) {
       const source=context.createBufferSource(), volume=context.createGain();
       source.buffer=buffers.roll;
       source.loop=true;
-      volume.gain.setValueAtTime(0,now);
-      volume.gain.linearRampToValueAtTime(1,now+.012);
+      volume.gain.value=0;
       source.connect(volume).connect(context.destination);
       source.start();
-      wheels={source,volume};
-    } else {
-      const {source,volume}=wheels;
-      volume.gain.cancelScheduledValues(now);
-      volume.gain.setValueAtTime(volume.gain.value,now);
-      volume.gain.linearRampToValueAtTime(0,now+.012);
-      source.stop(now+.012);
+      wheels={source,volume,level:0};
+    }
+    const {source,volume}=wheels;
+    const fade=level && wheels.level ? .04 : .012;
+    const current=volume.gain.value;
+    volume.gain.cancelScheduledValues(now);
+    volume.gain.setValueAtTime(current,now);
+    volume.gain.linearRampToValueAtTime(level,now+fade);
+    wheels.level=level;
+    if (!level) {
+      source.stop(now+fade);
       wheels=null;
     }
   }
   function stop() {
-    rolling(false);
+    rolling(0);
     for (const source of active) source.stop();
     active.clear();
   }
@@ -77,8 +80,9 @@ function boardSounds(button) {
   return {
     stop,
     get enabled() { return enabled; },
-    advance({hits,rolls},from,to) {
-      rolling(rolls.some(span=>span.start<=to && to<span.end));
+    advance({hits,rolls,unloaded},from,to) {
+      const level=unloaded && to>=unloaded.start && to<unloaded.end ? unloaded.gain : 1;
+      rolling(rolls.some(span=>span.start<=to && to<span.end) ? level : 0);
       for (const {time,sound} of hits) {
         if (from>=time || time>to) continue;
         const source=context.createBufferSource();

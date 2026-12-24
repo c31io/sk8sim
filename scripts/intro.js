@@ -68,11 +68,15 @@ try {
   // unchanged and mix the same recordings as the web player.
   const mixed=join(temp,'mixed.mp4');
   const inputs=[];
-  const delays=cues.map(({sound,at,duration,fade},i)=>{
+  const delays=cues.map(({sound,at,duration,fade,dip},i)=>{
     let envelope='';
     if (sound==='roll') {
       inputs.push('-stream_loop','-1','-t',String(duration/1000));
       envelope=`afade=t=in:d=0.012,afade=t=out:st=${(duration-fade)/1000}:d=${fade/1000},`;
+      if (dip) {
+        const ramp=ms=>`clip((t-${ms/1000})/0.04,0,1)`;
+        envelope+=`aeval='val(0)*(1-${1-dip.gain}*(${ramp(dip.start)}-${ramp(dip.end)}))',`;
+      }
     }
     inputs.push('-i',`public/${sound}.wav`);
     return `[${i+1}:a]${envelope}adelay=${at}[a${i}]`;

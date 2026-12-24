@@ -167,7 +167,7 @@ export async function studio(width,height) {
       frames=1+Math.floor(((cut-(ride ? 0 : 1))/speed+(clock?.extra ?? 0))/frameMs);
       const overlap=edit[index+1]?.seconds ? wipeFrames : 0;
       hud=prepareHUD(Math.min(model.finish,cut+Math.ceil(overlap*frameMs*speed)));
-      const {hits,rolls}=boardTrack(model);
+      const {hits,rolls,unloaded}=boardTrack(model);
       const film=t=>clock ? clock.film(t) : t/speed;
       for (const {sound,time} of hits) cues.push({sound,ms:film(time)});
       // Keep the recorded texture at its natural pitch. Fade the rolling
@@ -178,7 +178,10 @@ export async function studio(width,height) {
         const stop=span.end>model.finish ? end : Math.min(end,film(span.end));
         if (stop<=ms) continue;
         const fade=stop===end && overlap ? overlap*frameMs : 12;
-        cues.push({sound:'roll',ms,duration:stop-ms,fade:Math.min(fade,(stop-ms)/2)});
+        const dip=unloaded && {
+          start:film(unloaded.start)-ms,end:film(unloaded.end)-ms,gain:unloaded.gain
+        };
+        cues.push({sound:'roll',ms,duration:stop-ms,fade:Math.min(fade,(stop-ms)/2),dip});
       }
       if (trick===3) {
         const push=model.pulses.find(p=>p.strike && p.foot===model.lead);

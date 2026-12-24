@@ -17,5 +17,10 @@ export function boardTrack(model) {
       rolls.push(span);
     } else span.end=t+1;
   }
-  return {hits,rolls};
+  // On a hippie jump the wheels support just the deck between release
+  // and replant. Keep the loop running under the quieter, unloaded board.
+  const unloaded=!model.end ? {
+    start:model.release,end:model.landing ? model.land : model.finish+1,gain:.25
+  } : null;
+  return {hits,rolls,unloaded};
 }
