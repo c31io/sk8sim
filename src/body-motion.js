@@ -24,6 +24,11 @@ export function bodyMotion(model) {
       pointToe=pose(feet[i],frame,time) ?? pointToe;
     }
     posture(out,feet,anchors,frame,time,pointToe);
+    // The reach estimate can yield at a joint stop. Once loaded, the
+    // grip is the boundary condition for the whole-body fit, not that estimate.
+    if (model.landing && time>=model.land) {
+      for (let i=0;i<2;i++) plan[i].seat(feet[i],frame,time);
+    }
   }
   const flight=!grounded && planFlight(model,contacts,
     (out,feet,frame,t)=>supported(out,feet,frame,t,grips),constrain,body,soles());
@@ -76,10 +81,9 @@ export function bodyMotion(model) {
     };
   }
   const seed=sampler(null);
-  if (model.trick!==1) return seed;
   // Estimate gaze timing from the seed. Evaluate actual clearance only
   // from the final skeleton, which can pivot the unloaded shoes.
-  const plan={...model,poseAt:seed};
+  const plan={...model,grips:contacts,poseAt:seed};
   plan.obstacle=obstacleClearance(plan);
   return sampler(skeleton(plan));
 }

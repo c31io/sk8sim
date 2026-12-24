@@ -114,7 +114,7 @@ export function obstacleClearance(model) {
   const step=.015, mid=28, first=center-mid*step, r=rod ? radius : ply;
   const stations=Array.from({length:2*mid+1},(_,i)=>({x:first+i*step,gap:Infinity,time:apex,board:false}));
   const previous=new Float64Array(skins.length+2*tires.length+2*sole.length);
-  const feet=[0,1].map(()=>({position:new T.Vector3(),quaternion:new T.Quaternion()}));
+  const feet=poseAt && [0,1].map(()=>({position:new T.Vector3(),quaternion:new T.Quaternion()}));
   const matrix=new T.Matrix4(), board=new T.Quaternion(), hanger=new T.Quaternion();
   const rotation=new T.Euler(), pivot=new T.Vector3();
   let start=-Infinity, end=Infinity, span=.60, index, time, last=-1;
@@ -186,10 +186,12 @@ export function obstacleClearance(model) {
       hanger.setFromEuler(rotation.set(lean,sign*steering*lean,0,'YXZ')).premultiply(board);
       sweep(tires,hanger,f.x+pivot.x,f.y+pivot.y,f.z+pivot.z);
     }
-    poseAt(feet,f,time);
-    for (let i=0;i<2;i++) {
-      const {position:p,quaternion:q}=feet[i];
-      sweep(sole,q,f.x+p.x,p.y,f.z+p.z,settings.shoe,i ? -1 : 1);
+    if (poseAt) {
+      poseAt(feet,f,time);
+      for (let i=0;i<2;i++) {
+        const {position:p,quaternion:q}=feet[i];
+        sweep(sole,q,f.x+p.x,p.y,f.z+p.z,settings.shoe,i ? -1 : 1);
+      }
     }
     if (time===finish) break;
     last=time;

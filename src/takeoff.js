@@ -18,7 +18,7 @@ function drive(crest,shoulder,p=2) {
 }
 // The guide starts faster and recedes as the rear foot reaches full load.
 const jumpGuide=drive(100,.78), jumpRear=drive(170,1);
-const popGuide=drive(160,.84,3), ollie=drive(237,1,4), flip=drive(253,1,4), shove=drive(264,1,5);
+const popGuide=drive(160,.84,3), ollie=drive(237,1,4), flip=drive(253,1,4), shove=drive(264,1,5.13);
 
 // Hold the snap through early extension, then roll off the toe. This
 // pulse has zero slope at each end and mean 5/7 over the release.

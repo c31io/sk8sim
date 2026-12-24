@@ -295,6 +295,8 @@ export function planFlight(model,grips,seed,constrain,body,feet) {
         // would creep across the grip on a leaning or pitching deck.
         const height=delta.subVectors(foot.position,grip.position).dot(normal);
         grip.position.addScaledVector(normal,height);
+        // On a shove, the truck sweeps into the sole, not vice versa.
+        if (shove) grip.position.z=foot.position.z;
         foot.position.lerp(grip.position,align);
         if (shove) foot.quaternion.slerp(grip.quaternion,align);
       } else {

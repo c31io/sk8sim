@@ -118,8 +118,11 @@ export function armMotion(model) {
     // As the arms spread, unwind into the smaller riding twist.
     const heading=Math.atan2(model.direction*across.x,-model.direction*across.z);
     const opened=opening(model.snap,time);
-    across.applyAxisAngle(vertical,(1-opened)*Math.max(-.76,Math.min(.76,.46*heading)));
-    const hinge=.10*(a.flex+b.flex), forward=Math.sin(hinge);
+    const turnShare=model.trick===2 ? .54 : .46;
+    across.applyAxisAngle(vertical,(1-opened)*Math.max(-.76,Math.min(.76,turnShare*heading)));
+    // The bent scoop knee doesn't imply the torso is still crouching.
+    const hinge=.10*(a.flex+b.flex)*(model.trick>=4 ? 1-.25*opened : 1);
+    const forward=Math.sin(hinge);
     up.set(-across.z*forward,Math.cos(hinge),across.x*forward);
     const fold=absorption(model,time), weight=1-fold;
     const relax=model.landing ? ease((time-model.landing.rolling)/model.landing.rise) : 0;

@@ -228,7 +228,7 @@ export function jointDemand(model) {
   const {finish,at,poseAt,riderMass,settings}=model;
   const step=Math.min(10,Math.floor(finish/2));
   const size=2*step+1;
-  const motion=bodyMotion(model), integrate=energyIntegrator();
+  const motion=bodyMotion(), integrate=energyIntegrator();
   const ring=Array.from({length:size},()=>[0,1].map(()=>({
     ...limb(),shoulder:point(),elbow:point(),wrist:point(),motion:motionSample()
   })));
@@ -249,7 +249,7 @@ export function jointDemand(model) {
         p.flex=l.flex; p.bend=l.bend; p.bank=l.bank;
         contact(p,f,i,origin);
       }
-      motion(next,body,feet,pair,origin);
+      motion(body.articulation,feet,pair,origin);
     }
     for (let i=0;i<2;i++) {
       const leg=ring[t%size][i], prev=ring[Math.max(0,t-1)%size][i];

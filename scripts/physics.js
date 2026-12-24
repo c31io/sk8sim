@@ -4,6 +4,7 @@ import { existsSync } from 'node:fs';
 import { loadModel, preset, tricks, supportMargin } from '../src/model.js';
 import { dynamics } from '../src/dynamics.js';
 import { inputs } from '../src/loads.js';
+import { checkMotionQuality } from './motion.js';
 import { channels, inverseDynamics } from '../src/actuation.js';
 import { activeEnergy, energyIntegrator, motionSample } from '../src/metabolism.js';
 import { axleX, boltOffset, halfWidth, innerBolt, mount, outerBolt, profile, railWidth } from '../src/geometry.js';
@@ -73,6 +74,17 @@ function execute(trick) {
       shoe(1-pop)>pressure(1-pop) && pressure(1-pop)>0,`${id}: stagger the balls and counterload the heel side`);
     // The drive impulses balance across the deck, not each instant of the push.
     near(pressure(0),-pressure(1));
+    const flick=run.pulses.find(p=>p.strike && p.foot!==pop);
+    for (const fraction of [.125,.5,.875]) {
+      const t=Math.round(run.strike+flick.start+fraction*flick.width);
+      const {articulation}=checkBody(run,t);
+      for (const {flex,thigh} of articulation.links) {
+        // The hinge, unlike a foot heading, measures where the knee
+        // actually opens even when the rear leg is almost straight.
+        const heading=Math.atan2(flex.axis.z,-flex.axis.x)*deg;
+        assert.ok(heading>5 && heading<45 && thigh.x>0,`${id}: knee heading ${heading}° at ${t} ms`);
+      }
+    }
   }
   if (trick>=1 && trick<=3) {
     const i=run.feet.findIndex(foot=>foot.pop);
@@ -81,6 +93,7 @@ function execute(trick) {
     near(leg.bend*deg,-50,.01);
   }
   if (trick===1) checkExtension(run,id);
+  checkMotionQuality(run,id);
   return run;
 }
 
@@ -157,6 +170,12 @@ function checkShoveApproach(m,id) {
     Math.abs(entry.vy)<.04 && m.height-entry.y<.001,`${id}: catch the incoming truck at the apex`);
   const second=m.returns[1];
   const end=second.grip.plant+second.width;
+  for (const [i,grip] of m.landing.feet.entries()) {
+    const f=m.at(grip.plant);
+    m.poseAt(joints,f,grip.plant);
+    const reach=m.direction*(joints[i].position.x+f.x-f.riderX);
+    assert.ok((i ? -reach : reach)>.15,`${id}: catch over the ${i ? 'trailing' : 'incoming'} truck`);
+  }
   assert.ok(end<m.land-50,`${id}: finish braking in the air`);
   const level=m.at(m.level);
   assert.ok(m.level>m.release && m.level<m.catchTime-150 && level.vy>1 &&
@@ -183,7 +202,7 @@ function checkShoveApproach(m,id) {
     // One lift followed by one descent, not a second hop to wait for
     // the board. Measure the actual sole relative to the moving rider.
     const release=m.pulses.findLast(p=>p.strike && p.foot===i);
-    let peak=-Infinity, toeReach=0, low=Infinity;
+    let peak=-Infinity, low=Infinity;
     const lastBall=new Vector3();
     for (let t=Math.ceil(m.strike+release.start+release.width);t<grip.plant;t++) {
       const f=m.at(t);
@@ -197,10 +216,7 @@ function checkShoveApproach(m,id) {
           `${id}: rear shoe moving faster than 5 m/s at ${t} ms`);
         lastBall.copy(point);
       }
-      if (ball.y>peak) {
-        peak=ball.y;
-        toeReach=(ball.z+f.z-f.riderZ)*m.settings.hand;
-      }
+      peak=Math.max(peak,ball.y);
       if (peak-ball.y>.002) low=Math.min(low,ball.y);
       assert.ok(ball.y<low+.002,`${id}: shoe ${i} lifts again at ${t}`);
       q.set(f.qx,f.qy,f.qz,f.qw).invert();
@@ -210,9 +226,8 @@ function checkShoveApproach(m,id) {
       const gap=soleGap(point,q.multiply(shoe.quaternion),i,m.settings.shoe);
       assert.ok(gap>=0,`${id}: shoe ${i} clips the turning deck at ${t} ms, gap ${gap}`);
     }
-    const direction=i===rear && m.trick===4 ? -1 : 1;
-    assert.ok(peak-low>.05 && direction*toeReach>(i===rear ? .075 : .025),
-      `${id}: shoe ${i} must clear ${direction<0?'heel':'toe'} side and return`);
+    // The shoe is approaching the incoming truck, not descending over
+    // an already aligned grip. Check the full closing distance.
     let previous=Infinity, firstZ, firstGrip;
     for (let t=grip.plant-30;t<=grip.plant;t++) {
       const f=m.at(t);
@@ -220,8 +235,16 @@ function checkShoveApproach(m,id) {
       q.set(f.qx,f.qy,f.qz,f.qw);
       point.set(grip.x,.006+profile(grip.x,grip.z),grip.z).applyQuaternion(q);
       const shoe=shoes[i].position;
-      const clearance=shoe.y-f.y-point.y;
-      assert.ok(clearance<previous-.0005,`${id}: shoe ${i} waiting above grip at ${t}`);
+      point.y+=f.y;
+      const clearance=shoe.distanceTo(point);
+      assert.ok(clearance<previous-.0005,`${id}: shoe ${i} waiting for the truck at ${t}`);
+      const lateral=shoe.z+f.z-f.riderZ;
+      if (i!==rear) assert.ok(Math.abs(lateral)<.025,`${id}: guide chased the truck past the center line at ${t}`);
+      if (t===grip.plant) {
+        assert.ok(peak-shoe.y>.02 && clearance<.009,`${id}: catch while descending onto the grip`);
+        if (i===rear) assert.ok(lateral*(m.trick===4 ? -1 : 1)>.04,`${id}: catch on the landing side`);
+        else assert.ok(Math.abs(lateral)<.015,`${id}: catch on the line of travel`);
+      }
       previous=clearance;
       if (t===grip.plant-30) {
         firstZ=shoe.z;
@@ -229,9 +252,8 @@ function checkShoveApproach(m,id) {
       }
       if (t<grip.plant) near(f[grip.side],0);
     }
-    // The second sole meets an almost stopped truck. It must not add
-    // a sideways flick just to match the travel of the first shoe.
-    near(shoes[i].position.z-firstZ,point.z-firstGrip,.002);
+    assert.ok(Math.abs(point.z-firstGrip)-Math.abs(shoes[i].position.z-firstZ)>.03,
+      `${id}: the board must rotate into shoe ${i}, not carry it through the approach`);
   }
 }
 const deg = 180/Math.PI;
@@ -304,7 +326,7 @@ for (const key of channels) {
 }
 const feasible=attempt(0);
 assert.ok(!feasible.joints.first && feasible.landing && feasible.finish>feasible.land);
-const delayed=attempt(0,{...preset(0),ankleTorque:30});
+const delayed=attempt(0,{...preset(0),ankleTorque:22});
 assert.ok(delayed.finish>=feasible.land && delayed.joints.first && !delayed.landing,'failure during absorption cannot count as a roll-away');
 
 // A loaded isometric hold has a cost. Equal and opposite movements at
@@ -823,13 +845,12 @@ const joints=[0,1].map(()=>({position:new Vector3(),quaternion:new Quaternion()}
 function checkBody(m,t) {
   const f=m.at(t);
   const b=m.poseAt(joints,f,t,true);
-  const native=m.trick===1;
-  near(b.legs[0].hip.distanceTo(b.legs[1].hip),native ? .14653774 : .174);
+  near(b.legs[0].hip.distanceTo(b.legs[1].hip),.14653774);
   const center=b.upper.clone().multiplyScalar(.678);
   for (const [i,l] of b.legs.entries()) {
     const thigh=l.hip.clone().sub(l.knee), shin=l.knee.clone().sub(l.ankle);
-    near(thigh.length(),native ? .37775669 : .383,1e-7);
-    near(shin.length(),native ? Math.hypot(.38654703,.01278183,.00004124) : .392);
+    near(thigh.length(),.37775669,1e-7);
+    near(shin.length(),Math.hypot(.38654703,.01278183,.00004124));
     near(thigh.angleTo(shin),l.flex);
     shin.normalize().applyQuaternion(joints[i].quaternion.clone().invert());
     near(Math.atan2(shin.z,shin.y),l.bend);
@@ -1151,7 +1172,7 @@ for (const [trick,id] of tricks.entries()) {
   const extend=m.at(landing.rolling+quarter), slow=m.at(landing.rolling+3*quarter);
   assert.ok(extend.left+extend.right>weight && slow.left+slow.right<weight &&
     extend.riderVy>0 && slow.riderVy>0,`${id}: push up, then ease off before standing`);
-  assert.ok(exit.riderY>bottom.riderY && Math.abs(exit.riderY-exit.y-(m.drag ? .932 : .922))<.01,`${id}: rise out of compression`);
+  assert.ok(exit.riderY>bottom.riderY && Math.abs(exit.riderY-exit.y-.932)<.01,`${id}: rise out of compression`);
   const upright=checkBody(m,m.finish);
   if (m.drag) assert.ok(new Vector3(0,1,0).applyQuaternion(upright.articulation.chest).y>Math.cos(10/deg),
     `${id}: finish upright on the planted stance`);
@@ -1191,6 +1212,8 @@ for (const [trick,id] of tricks.entries()) {
   // Braking starts half a millisecond after the saved impact frame.
   // Inspect the combined load: balance may shift it between the feet.
   const crest=m.land+Math.round(absorb/2);
+  const peakFrame=m.at(crest), quarterLoad=m.at(m.land+Math.round(absorb/4));
+  near((quarterLoad.left+quarterLoad.right-weight)/(peakFrame.left+peakFrame.right-weight),Math.SQRT1_2,.02);
   let previousLoad=weight;
   const clear=m.at(m.land-10);
   for (const side of ['left','right']) {

@@ -3,7 +3,8 @@
 export function shooting(wasm,view) {
   const rows=wasm.rowCount(), columns=wasm.columnCount();
   const jac=view(wasm.jacobian(),rows*columns), errors=view(wasm.errors(),rows);
-  const bounds=view(wasm.bounds(),columns*2), supports=view(wasm.supports(),wasm.capacity()*3*wasm.supportSize());
+  const supportSize=wasm.supportSize();
+  const bounds=view(wasm.bounds(),columns*2), supports=view(wasm.supports(),wasm.capacity()*3*supportSize);
   const cost=a=>{let s=0;for (const y of a) s+=y*y;return s;};
   let step,demand;
   function leg(i,t,u,anchor) {
@@ -46,5 +47,5 @@ export function shooting(wasm,view) {
     evaluate(x,r,false,passes);
     return x;
   }
-  return {shoot,leg,supports,maxCells:wasm.capacity()/2};
+  return {shoot,leg,supports,supportSize,maxCells:wasm.capacity()/2};
 }

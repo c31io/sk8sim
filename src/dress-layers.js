@@ -110,7 +110,7 @@ export function dressLayers(particles,edges) {
         else if (layer!==insert) h=support(outer,p,normal,h)+.004;
         p.addScaledVector(normal,h);
       }
-      clearLegs(p,.107);
+      clearLegs(p,.115);
     }
     // Compress the whole stack together. Flattening each sheet against
     // the same palm plane would bring the layers back into contact.

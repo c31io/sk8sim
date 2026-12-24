@@ -312,7 +312,8 @@ export function gripPlan(model) {
           shift.set(sign*p.x*shoe,0,p.z*shoe).applyQuaternion(rotation).add(normal);
           if (Math.abs(shift.z)<=halfWidth(shift.x)) {
             // Include the small patch between rim samples at a rail.
-            lift=Math.max(lift,(bone ? .008 : .0076)+profile(shift.x,shift.z)-shift.y);
+            const skin=bone ? .008 : shove && !foot.pop && !locked ? .009 : .0076;
+            lift=Math.max(lift,skin+profile(shift.x,shift.z)-shift.y);
           }
         }
         if (locked) plantedLift=lift;
@@ -376,16 +377,19 @@ export function gripPlan(model) {
       anchor.copy(releaseAnchor).lerp(anklePivot,smooth(u/.2)).multiplyScalar(1-smooth((u-.5)/.35));
     }
     const sweep=shove && foot.pop ? (trick===5 ? hand : -hand)*.115*spinScale : 0;
-    const stages={free,meet,launch,seat:target ? seat : null,anchor,kick};
+    const stages={free,meet,launch,seat:target ? seat : null,anchor,releaseAnchor,kick};
     if (shove && intercept) {
       // The guide clears the pocket first. The rear toe leaves the rising
       // tail later, sometimes already on the side it needs to clear.
       const x0=from.position.x+startX, z0=from.position.z+startZ;
       const outside=check && sweep*z0>0;
-      const crest=check ? (outside ? .31 : .68) : .53;
-      const peak=to.position.y+(check ? .22 : .34)*shoe;
+      const crest=check ? (outside ? .31 : .46) : .53;
+      const peak=to.position.y+(check ? .32 : .38)*shoe;
       const track=meet-30, travel=track-free;
-      let reachX,reachZ;
+      // Intercept the future grip in the rider's travel frame. Following
+      // the current truck sideways would take the feet past the catch.
+      const reachZ=glide(flight,.22*flight,z0,to.position.z+endZ,check ? vz : 0,0,.35);
+      let reachX;
       if (check && travel>0) {
         // Match the moving grip over the last 30 ms. Sample its position
         // and tangent in the same rider-relative frame as the releasing toe.
@@ -395,18 +399,14 @@ export function gripPlan(model) {
           board.set(sample.qx,sample.qy,sample.qz,sample.qw);
           shift.copy(grip.position).applyQuaternion(board);
           shift.x+=sample.x-sample.riderX;
-          shift.z+=sample.z-sample.riderZ;
         }
         incoming(track);
-        const x1=shift.x,z1=shift.z;
+        const x1=shift.x;
         incoming(track-1);
         // A toe-side release already outside the rider has room for a
         // longer turn. Otherwise leave most of the flight for the crossing.
         const turn=travel*(outside && trick===5 ? .375 : .10);
         reachX=glide(travel,turn,x0,x1,vx,x1-shift.x);
-        // When already outside, tuck before crossing and use more of
-        // the swing for translation instead of rushing off the scoop.
-        reachZ=glide(travel,turn,z0,z1,vz,z1-shift.z,outside ? .12 : .20);
       }
       return {...stages,prior(out,frame,time) {
         const dt=time-free, u=dt/flight, drift=smooth(u);
@@ -420,17 +420,13 @@ export function gripPlan(model) {
           if (time<track) {
             // Splay the knee for heel clearance, unwinding before tracking.
             out.position.x=frame.riderX-frame.x+reachX(dt)+end*.055*fold*(1-smooth(dt/travel));
-            out.position.z=frame.riderZ-frame.z+reachZ(dt);
-          } else {
-            out.position.x=shift.x;
-            out.position.z=shift.z;
-          }
+          } else out.position.x=shift.x;
         } else {
           const x=mix(x0,to.position.x+endX,drift);
-          const z=mix(z0,to.position.z+endZ,drift);
           out.position.x=mix(frame.riderX-frame.x+x,shift.x,follow);
-          out.position.z=mix(frame.riderZ-frame.z+mix(z,hand*.08,fold),shift.z,smooth((u-.42)/.42));
         }
+        // Pick up the grip's lateral velocity only as the pad engages.
+        out.position.z=mix(frame.riderZ-frame.z+reachZ(dt),shift.z,smooth(1-(meet-time)/25));
         // Carry the loaded toe's vertical speed into a single lift, with
         // zero vertical speed at the crest and no pause on the way down.
         if (fall>=0) out.position.y=mix(peak,to.position.y,fall*fall);

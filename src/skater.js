@@ -1,6 +1,4 @@
 import { Quaternion, Vector3 } from 'three/webgpu';
-import { balancePose } from './balance.js';
-import { armMotion } from './arms.js';
 import { clothMotion } from './cloth.js';
 import { dressMotion } from './dress.js';
 import { loadSkin } from './pmx.js';
@@ -56,12 +54,7 @@ export function animateSkater({mesh,bind,bones,locks}) {
   const inverse=new Quaternion(), lower=new Quaternion();
   const legs=sides.map(side=>{
     const thigh=bones.get(side+'足'), shin=bones.get(side+'ひざ'), foot=bones.get(side+'足首');
-    // The model's boot has a different ankle height and heel from the
-    // simulated sneaker. Map their forefoot contacts, not their ankles.
-    const ball=bind.get(side+'足先EX').clone().setY(0);
-    const offset=bind.get(foot.name).clone().sub(ball);
-    return {thigh,shin,foot,offset,ankle:new Vector3(),
-      upper:shin.position.length(),lower:foot.position.length(),
+    return {thigh,shin,foot,
       rest:new Quaternion().setFromUnitVectors(foot.position.clone().normalize().negate(),up),
       drives:[thigh,shin,foot].map(bone=>bones.get(bone.name+'D'))};
   });
@@ -72,20 +65,18 @@ export function animateSkater({mesh,bind,bones,locks}) {
     return {arm,elbow,humerus,forearm,hand:handPose(bones,bind,side),
       shoulder:bones.get(side+'肩'),cancel:bones.get(side+'肩C')};
   });
-  const balance=balancePose(bind,legs);
   const dress=dressMotion(mesh,bones,hipCenter);
-  let current,trajectory,fabric;
+  let current,fabric;
   function setup(model) {
     if (current===model) return;
     current=model;
-    trajectory=model.trick===1 ? null : balance(model,armMotion(model));
     fabric=clothMotion(bones,locks,model,poseBody);
   }
 
   // The center is the only translated bone. All other transforms use
   // the PMX bind offsets and the relative rotations of adjacent links.
-  function poseBody(body,soles,time) {
-    const pose=body.articulation ?? trajectory(body,soles,time);
+  function poseBody(body) {
+    const pose=body.articulation;
     hips.quaternion.copy(pose.pelvis);
     chest.quaternion.copy(pose.chest);
     center.position.copy(origin).add(pose.root).sub(hipCenter);
@@ -120,7 +111,7 @@ export function animateSkater({mesh,bind,bones,locks}) {
     }
   }
   function pose(body,soles,time) {
-    poseBody(body,soles,time);
+    poseBody(body);
     fabric(time);
     dress();
     return head.getWorldPosition(delta).y+.25;

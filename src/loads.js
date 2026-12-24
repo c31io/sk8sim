@@ -1,6 +1,6 @@
-// Open-loop reference inputs for regular, nose-first riding on smooth ground.
-// Snap force in N, delay in ms, offsets in m, forward/down ratio unitless,
-// all other loads in N·s. These are fitted commands, not contact measurements.
+// Takeoff and contact geometry for regular, nose-first riding on smooth ground.
+// Airborne impulses only initialize the coupled shooting solve. Snap in N,
+// offsets in m, forward/down ratio unitless, other loads in N·s.
 const reference=[
   {travel:.2},
   {snapForce:1038,travel:-1.024},

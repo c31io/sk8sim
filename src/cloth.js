@@ -7,7 +7,7 @@ const strips=[
   ['ribbonB',20,4],['ribbonF',25,4],['L_ribbonA',15,4],['R_ribbonA',15,4]
 ];
 const step=8, dt=step/1000;
-const cuffFloor=.13, cuffRate=26;
+const cuffFloor=.15, cuffRate=26;
 // Allow a quarter turn to fold a descending cuff against the ground.
 const floorDecay=Math.exp(-dt*cuffRate/(Math.PI/2));
 const down=new Vector3(0,-1,0), up=new Vector3(0,1,0);

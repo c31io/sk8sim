@@ -2,6 +2,7 @@ import { axleX, halfWidth, innerBolt, mount, profile, railWidth } from './geomet
 import { leadingEdge } from './sole.js';
 import { inputs } from './loads.js';
 import { ollieFlight } from './ollie.js';
+import { spinFlight } from './spin.js';
 import { bodyMotion } from './body-motion.js';
 import { obstacleClearance } from './obstacle.js';
 import { dynamics } from './dynamics.js';
@@ -20,10 +21,10 @@ const ballOffset=[.035,.035,-.005,.070,.033,.033];
 const rearOffset=[0,0,0,-.040,-.025,.025];
 // Fitted net drive impulse per kg, not launch velocity. Lower the drive
 // and peak snap together, leaving room for the catch and wheel clearance.
-const obstacleSpeed=[2.57,2.875,2.76,2.69,2.36,2.36];
+const obstacleSpeed=[2.57,2.875,2.76,2.69,2.31,2.31];
 // The bone and the turning catch need more leg reach at touchdown.
 // Pair the starting height with the impulse, not a translation in flight.
-const crouch=[.61,.60,.61,.61,.58,.58];
+const crouch=[.61,.60,.61,.61,.62,.61];
 // Use the outside of the forefoot for leverage on the shorter tail.
 // The ball marker stays at the chosen setup position.
 const tailPressure=[0,.020,.016,.005,.024,.024];
@@ -61,9 +62,8 @@ function gripPoint(settings,i,hand,f,shove) {
   return foot;
 }
 
-function experiment(trick,settings) {
+function experiment(trick,settings,commands=inputs(trick)) {
   const {feet,share,popScale,spinScale,guideScale,air,wind,crosswind,catchScale}=settings;
-  const commands=inputs(trick);
   const pop = feet.findIndex(f => f.pop);
   const end = pop<0 ? 0 : Math.sign(feet[pop].x);
   const pulses = [];
@@ -404,24 +404,20 @@ function rideAway(run,result,settings,drag,returns,catchTime) {
     return pose;
   });
   if (feet.some((f,i)=>Math.abs(f.z)>=halfWidth(f.x) || !canPlant(contact,settings,f,i,hand,0))) return null;
-  // Mirror a smoothstep at mid-compression. The bell has mean 1/2,
-  // so each foot peaks at m*v/T above its share of body weight. The
-  // midpoint samples preserve the stopping impulse even for odd ms.
+  // One half-sine on top of body weight, shared equally. The N midpoint
+  // samples sum to csc(pi/(2N)); normalize the discrete stopping impulse.
   const rise=850, duration=absorb+rise+150;
   const effort=new Float64Array(2*(absorb+rise));
-  const peak=1000*riderMass*speed/absorb;
+  const step=Math.PI/(2*absorb);
+  const peak=1000*riderMass*speed*Math.sin(step/2);
   for (let j=0;j<absorb;j++) {
-    const u=(j+.5)/absorb;
-    effort[j]=effort[2*absorb-1-j]=peak*u*u*(3-2*u);
+    effort[j]=effort[2*absorb-1-j]=peak*Math.sin((j+.5)*step);
   }
   // Aim for a soft-knee cruising height, not a locked-out leg. Each
   // foot supplies half of m * d²/dt² of a minimum-jerk rise. The two
   // lobes cancel in impulse; air and contact forces still act throughout.
   const bottom=contact.riderY-contact.y-speed*absorb/2000;
-  // The articulated ollie locks both soles through the rise. Give the
-  // upright trunk room above the soft knees instead of requiring a
-  // sideways lean to fit the same COM height as the reduced leg model.
-  const cruising=drag ? .932 : .922;
+  const cruising=.932;
   const scale=30*riderMass*(cruising-bottom)/(rise*.001)**2;
   for (let j=0;j<2*rise;j++) {
     const u=(j+.5)/(2*rise);
@@ -538,7 +534,23 @@ export async function loadModel(bytes,ollieSearch) {
     }
     applyContacts(config,reference,settings);
   }
-  function assemble(config,settings) {
+  // Perturb the same reference effort on edited attempts. During
+  // shooting, sweep the board without solving an entire rig per column.
+  const spinPlans=new Map();
+  function spinning(trick) {
+    if (!spinPlans.has(trick)) {
+      const baseline=preset(trick);
+      const fit=spinFlight(trick,inputs(trick),(commands,articulate=false)=>{
+        const model=assemble(experiment(trick,baseline,commands),baseline,articulate);
+        if (articulate) model.joints=jointDemand(model);
+        model.obstacle=obstacleClearance(model);
+        return model;
+      });
+      spinPlans.set(trick,fit);
+    }
+    return spinPlans.get(trick);
+  }
+  function assemble(config,settings,articulate=true) {
     const {trick}=config;
     const run=solve(config);
     let result=analyze(run,config);
@@ -546,15 +558,17 @@ export async function loadModel(bytes,ollieSearch) {
     if (catchTime!==null) result=analyze(run,config);
     const centerZ=run.at(config.snap).z;
     const drag=trick===1 && catchTime!==null ? olliePlant(settings,result) : null;
-    const landing=rideAway(run,result,settings,drag,config.returns,catchTime);
+    const landing=articulate ? rideAway(run,result,settings,drag,config.returns,catchTime) : null;
     const model={...result,...config,settings,landing,catchTime,centerZ,finish:landing?.finish ?? result.land,
       drag,gripDirection:run.gripDirection};
-    Object.assign(model,takeoffPeaks(model));
-    model.poseAt=bodyMotion(model);
+    if (articulate) {
+      Object.assign(model,takeoffPeaks(model));
+      model.poseAt=bodyMotion(model);
+    } else model.optimizer=run.optimizer;
     return model;
   }
   return (trick,settings=preset(trick)) => {
-    const config=experiment(trick,settings);
+    const config=experiment(trick,settings,trick>=2 ? spinning(trick) : inputs(trick));
     if (trick===1) planOllie(config,settings);
     const model=assemble(config,settings);
     model.joints=jointDemand(model);

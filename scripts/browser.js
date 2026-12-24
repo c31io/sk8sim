@@ -484,7 +484,7 @@ try {
   await page.fill('#time',String(caughtTime-35));
   const approaching=await pixels();
   assert.ok(Math.hypot(approaching.purpleX-caughtPixels.purpleX,approaching.purpleY-caughtPixels.purpleY)>3,
-    'front shoe travels with the turning grip');
+    'front shoe closes on the incoming grip');
   await phase('Catch');
   await stage.screenshot({path:'.playwright/shove-catch.png'});
   const caughtAt=async()=>Number((await page.locator('#sequence .active').innerText()).match(/([0-9]+) mm toward the tail/)[1]);

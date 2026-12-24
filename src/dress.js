@@ -84,7 +84,7 @@ export function dressMotion(mesh,bones,hipCenter) {
       const d2=delta.lengthSq();
       if (d2>.10**2) continue;
       const depth=delta.dot(inward);
-      const compression=stack ? .7*Math.max(0,.068-depth) : Math.max(0,.052-depth);
+      const compression=stack ? .5*Math.max(0,.068-depth) : Math.max(0,.052-depth);
       if (!compression) continue;
       p.addScaledVector(inward,compression*saturate((.10**2-d2)/(.10**2-.062**2)));
       moved=true;

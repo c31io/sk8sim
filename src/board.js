@@ -174,12 +174,12 @@ export function makeBoard() {
   const soles = [true,false].map(left => {
     const map = texture(240,576,(ctx,w,h) => sole(ctx,w,h,left));
     const points = rim.map(({x,z})=>new T.Vector2(left ? x : -x,-z));
-    const geometry = new T.ExtrudeGeometry(new T.Shape(points),{depth:.048,bevelEnabled:false});
+    const geometry = new T.ExtrudeGeometry(new T.Shape(points),{depth:.09,bevelEnabled:false});
     const {position,uv}=geometry.attributes;
     for (let i=0;i<position.count;i++) uv.setXY(i,.5-position.getX(i)/.39,.72-position.getY(i));
     geometry.rotateX(-Math.PI/2);
     const face = new T.MeshBasicMaterial({map});
-    const edge = new T.MeshStandardMaterial({color:left ? 0x927dff : 0xff924d});
+    const edge = new T.MeshBasicMaterial({color:left ? 0x7454fc : 0xff792e});
     return new T.Mesh(geometry,[face,edge]);
   });
   return { board, soles, tail, nose };
