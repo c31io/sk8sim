@@ -18,7 +18,7 @@ const weight = riderMass*9.81;
 // Ball markers and centers of pressure are distinct. On a heelflip the
 // rear ball sits heel-side and the guide toes hang over the opposite rail.
 const ballOffset=[.035,.035,-.005,.070,.033,.033];
-const rearOffset=[0,0,0,-.040,-.025,.025];
+const rearOffset=[0,0,0,-.040,-.010,.010];
 // Fitted net drive impulse per kg, not launch velocity. Lower the drive
 // and peak snap together, leaving room for the catch and wheel clearance.
 const obstacleSpeed=[2.57,2.875,2.76,2.69,2.31,2.31];
@@ -26,16 +26,19 @@ const obstacleSpeed=[2.57,2.875,2.76,2.69,2.31,2.31];
 const crouch=[.61,.60,.61,.61,.61,.61];
 // Use the outside of the forefoot for leverage on the shorter tail.
 // The ball marker stays at the chosen setup position.
-const tailPressure=[0,.020,.016,.005,.024,.024];
+// The scoop starts farther out on the tail, so the same pressure point
+// sits closer to the ball without lengthening the loaded pop lever.
+const tailPressure=[0,.020,.016,.005,.009,.009];
 
 // Ball-of-foot locations in deck coordinates. Angles are measured
 // from across the deck toward the end closest to the shoe. Not universal fits.
 export function preset(trick, shoe = .27) {
   const guideAngle=[9,16,35,10,12,12][trick];
-  const guideX=trick===0 ? mount : innerBolt-.030-shoe*leadingEdge(guideAngle);
+  const setback=trick>=4 ? .060 : .030;
+  const guideX=trick===0 ? mount : innerBolt-setback-shoe*leadingEdge(guideAngle);
   const feet = [
     {side:'left',pop:false,x:guideX,z:ballOffset[trick],angle:guideAngle},
-    trick ? {side:'right',pop:true,x:trick===1 ? -.355 : -.34,z:rearOffset[trick],angle:5}
+    trick ? {side:'right',pop:true,x:trick===1 || trick>=4 ? -.355 : -.34,z:rearOffset[trick],angle:5}
           : {side:'right',pop:false,x:-guideX,z:ballOffset[trick],angle:guideAngle}
   ];
   const landing = feet.map(({side}) => ({side,x:.205,z:trick>=4 ? 0 : .025,angle:9}));

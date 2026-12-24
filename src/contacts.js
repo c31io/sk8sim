@@ -105,7 +105,9 @@ export function contactPaths(model,links,variable,dt,feet,frame) {
         const reach=heel ? (l.i ? .115 : .030) : trick ? .065 : .015;
         const width=reach*ease(Math.min(t-g.free,g.meet-t-align)/55);
         const lift=(heel ? (l.i ? .105 : .025) : .075)*ease(slack/55);
-        const down=flip ? ease((g.meet-t-90)/85) : trick>=4 ? .88 : trick ? 1 :
+        // Keep some lift in reserve for the turning rail so the rear
+        // shoe can descend into the catch without a second pickup.
+        const down=flip ? ease((g.meet-t-90)/85) : trick>=4 ? .84 : trick ? 1 :
           1-ease((t-g.free)/120)*ease((g.meet-t)/120);
         x.low=local.x-width; x.high=local.x+width;
         z.low=local.z-width; z.high=local.z+width;

@@ -342,7 +342,7 @@ export function balancePose(bind,legs) {
       bank.jac[row]=bank.axis.dot(along);
       swivel.jac[row]=along.y;
       r[row]=gap;
-      scaleRows(row,row+1,refining ? 8 : 2);
+      scaleRows(row,row+1,refining ? (shove ? 30 : 8) : 2);
       row++;
     }
     return row;
@@ -756,16 +756,16 @@ export function balancePose(bind,legs) {
       // Brace the long links through the two-foot scoop; the ankle
       // and clavicle must remain free to articulate relative to them.
       tracks.push({orientation:l.upper,joints:chain,weight:shove ? .03 : .003,brace:shove},
-        {orientation:l.lower,joints:shank,weight:shove ? .19 : .010,brace:shove});
+        {orientation:l.lower,joints:shank,weight:shove ? .19 : .010,fineWeight:shove ? .22 : 0,brace:shove});
       const arm=armPose[l.i];
       tracks.push({orientation:arm.clavicle,joints:[arm.raise,arm.retract],weight:shove ? .14 : .012,speed:shove ? 26 : 0});
       const joints=[arm.swing,arm.reach,...steer[l.i]];
-      // Penalize both links in world space. Charging just the shoulders
-      // lets the elbows whip the hands around during the flick instead.
-      const speed=shove ? 16 : flip ? 12 : 0;
-      const weight=shove ? .022 : ollie ? .04 : flip ? .06 : .004;
+      // Charge both links in world space. Otherwise the elbows can whip
+      // through a flick or the arms can counter-swing with zero net spin.
+      const speed=shove ? 10 : flip ? 12 : 0;
+      const weight=shove ? .16 : ollie ? .04 : flip ? .06 : .004;
       tracks.push({direction:arm.upper,joints,weight,speed,brace:shove});
-      if (flip || shove || ollie) tracks.push({direction:arm.fore,joints,weight:flip ? .016 : .004,speed,brace:shove});
+      if (flip || shove || ollie) tracks.push({direction:arm.fore,joints,weight:shove ? .10 : flip ? .016 : .004,speed,brace:shove});
     }
     // On a continuous grip stroke the knee must track the rolling shoe.
     // Prefer moving the hips early over winding the shin to its stop and
@@ -794,7 +794,7 @@ export function balancePose(bind,legs) {
       open.low=-open.high;
       const rise=landing ? ease((t-landing.rolling)/landing.rise) : 0;
       if (shove) for (const p of armControls) {
-        const room=1-.78*rise;
+        const room=1-.90*rise;
         p.high=(p===swing ? 58 : p===reach ? 40 : 35)*rad*room;
         p.low=-(p===swing ? 18 : p===reach ? 40 : 35)*rad*room;
       }
@@ -838,12 +838,12 @@ export function balancePose(bind,legs) {
       if ((watch || model.drag || kick) && deckY===undefined) deckY=model.at(t,frame).y;
       popLoad=0;
       lift=ollie ? .70*ease((t-model.snap+180)/140)*ease((model.strike+105-t)/115) : 0;
-      // Open out of the drive. A scoop needs asymmetric reach to oppose
-      // yaw, so release the height preference as the deck starts turning.
+      // Keep both hands open through the catch. A scoop can still
+      // counter the deck's yaw without driving one hand back down.
       const armRise=ease((t-model.snap+175)/270);
       lowArm=flip ? -.35+.31*armRise : -.37+.28*armRise;
-      highArm=flip ? -.31+.43*armRise : -.28+(shove ? .60 : .41)*armRise;
-      const hold=shove ? ease((model.snap+160-t)/180) : ease((model.land-t)/150);
+      highArm=flip ? -.31+.43*armRise : -.28+.41*armRise;
+      const hold=ease((model.land-t)/150);
       openingWeight=model.end ? hold*(refining ? 1 : shove ? .3 : flip ? .2 : .13) : 0;
       if (plan && model.end && t<model.snap+model.popWidth && t<model.strike && frame.right>0) {
         pad.set(frame.rightPointX,frame.y+frame.rightPointY,frame.rightPointZ);
@@ -960,7 +960,7 @@ export function balancePose(bind,legs) {
       for (let t=0;t<=model.finish;t++) {
         const body=model.poseAt(feet,model.at(t,frame),t);
         poseAt(t,body,feet,dense[t],dense[t],frame.y,t*n);
-        centroid(plan,t*n,frame,body.center,t,shove ? .035 : .005);
+        centroid(plan,t*n,frame,body.center,t,shove ? .06 : .005);
       }
       plan.advance(.003,.01);
     }

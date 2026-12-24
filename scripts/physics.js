@@ -73,7 +73,10 @@ function execute(trick) {
       const point=new Vector3(i ? -x : x,0,z).multiplyScalar(p.shoe).applyQuaternion(shoe.quaternion);
       leading=Math.max(leading,sign*(shoe.position.x+point.x));
     }
-    near(innerBolt-leading,.030,.0001);
+    if (trick>=4) {
+      assert.ok(innerBolt-leading>.045 && shoe.position.x>0,`${id}: set the guide back on the nose half`);
+      near(p.feet[1].x,preset(1).feet[1].x);
+    } else near(innerBolt-leading,.030,.0001);
   }
   if (trick>=2) checkCatch(run,id);
   if (trick===2) checkKick(run,id);
@@ -942,11 +945,11 @@ function checkArms(m) {
   };
   const down=wristHeights(0), raised=wristHeights(m.snap+130);
   assert.ok(down.every((y,i)=>y<-.2 && raised[i]>y+.03),`${tricks[m.trick]}: open both arms from below the shoulders`);
-  const flip=m.trick===2 || m.trick===3;
-  if (flip || m.trick===1) {
+  const spinning=m.trick>=2;
+  if (m.trick) {
     const previous=[new Vector3(),new Vector3()], reach=new Vector3();
     const takeoff=[0,0], flight=[0,0], off=m.snap+m.popWidth;
-    for (let t=0;t<=(flip ? m.land : off);t++) {
+    for (let t=0;t<=(spinning ? m.land : off);t++) {
       const {articulation:p}=m.poseAt(joints,m.at(t),t);
       for (const [i,arm] of p.arms.entries()) {
         reach.copy(arm.upper).multiplyScalar(p.humerus).addScaledVector(arm.fore,p.forearm);
@@ -954,13 +957,13 @@ function checkArms(m) {
           const arc=reach.angleTo(previous[i]);
           const turn=t<=off ? takeoff : flight;
           turn[i]+=arc;
-          if (flip) assert.ok(arc*1000<16,`${tricks[m.trick]}: hand whips around shoulder at ${t} ms`);
+          if (spinning) assert.ok(arc*1000<16,`${tricks[m.trick]}: hand whips around shoulder at ${t} ms`);
         }
         previous[i].copy(reach);
       }
     }
     assert.ok(takeoff.every(angle=>angle<.8*Math.PI),`${tricks[m.trick]}: windmill on takeoff`);
-    if (flip) assert.ok(flight.every(angle=>angle<.75*Math.PI),`${tricks[m.trick]}: windmill through flick and catch`);
+    if (spinning) assert.ok(flight.every(angle=>angle<.75*Math.PI),`${tricks[m.trick]}: windmill through rotation and catch`);
   }
   if (m.trick===1) {
     const off=m.snap+m.popWidth, start=m.at(0);

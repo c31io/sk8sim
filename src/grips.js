@@ -169,8 +169,10 @@ export function gripPlan(model) {
     }
     const ankle = new Quaternion();
     const first=pose(), firstAnchor=new Vector3();
-    const leave=snap+model.overlap-(shove ? 1 : 0);
-    const lead=shove ? 1.05 : bone || trick===3 ? .88 : kick ? .77 : .79;
+    // The farther-back shove guide starts rolling toward the nose
+    // during the last part of unloading, not after pressure has vanished.
+    const leave=snap+model.overlap-(shove ? 4 : 0);
+    const lead=bone || trick===3 ? .88 : kick ? .77 : .79;
     const take=sliding ? pose() : null;
     if (sliding) {
       contact(first,at(strike),strike);
@@ -231,7 +233,9 @@ export function gripPlan(model) {
       // steadily into the short shove stroke.
       const a=shove ? Math.max(0,(time-snap-14)/(strike-snap-14)) : smooth(u);
       const v=Math.max(0,(time-leave)/(strike-leave));
-      const travel=v*mix(lead,1,v);
+      // Blend a constant-speed crossing with smoothstep to ease both
+      // ends without stopping the foot at the rising pocket.
+      const travel=shove ? v+.24*v*(1-v)*(2*v-1) : v*mix(lead,1,v);
       if (time<=leave) planted(out,frame,foot.x,foot.z,initial,true);
       else out.position.lerpVectors(take.position,first.position,travel);
       out.quaternion.slerpQuaternions(start.quaternion,first.quaternion,a);

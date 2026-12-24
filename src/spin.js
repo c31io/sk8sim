@@ -26,6 +26,9 @@ function slip(p,u,f) {
 // stay fixed. The two return times come from interception on every trial.
 export function spinFlight(trick,seed,evaluate) {
   const shove=trick>=4, sign=trick===2 || trick===5 ? -1 : 1;
+  // The board lands heel-side on FS, toe-side on BS. Its target is
+  // independent of how far off center the rear shoe starts the scoop.
+  const landingOffset=shove ? -sign*.025 : 0;
   const commands={...seed}, controls=[];
   function vary(key,scale,lo=-8,hi=8) {
     const value=key==='forward' ? seed.guide*seed.forward : seed[key];
@@ -89,7 +92,7 @@ export function spinFlight(trick,seed,evaluate) {
     at(land-1,f);
     r.push((m.roll-(shove ? 0 : sign*2*Math.PI))/.018,m.pitch/.015,
       (m.yaw-(shove ? sign*Math.PI : 0))/(shove ? .002 : .004),f.lx/.009,f.ly/(shove ? .009 : .09),f.lz/.16,
-      (f.x-f.riderX)/.002,(f.z-f.riderZ-(shove ? settings.feet[1].z : 0))/.003,
+      (f.x-f.riderX)/.002,(f.z-f.riderZ-landingOffset)/.003,
       (f.vx-f.riderVx)/.16,(f.vz-f.riderVz)/(shove ? .025 : .045),(m.obstacle.clearance-.018)/.003);
     if (shove) {
       // Leave enough bend to absorb the landing. Interpolate the last

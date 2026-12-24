@@ -67,7 +67,7 @@ export function takeoff(weight,impulse,share,lead,peak,trick,support) {
   if (bias) {
     // The scoop has a later crest. Putting the entire correction on
     // the guide early would wind up the torso before the pop.
-    const power=trick===1 ? 4.5 : trick>=4 ? 6 : 3;
+    const power=trick===1 ? 4.5 : trick>=4 ? 10 : 3;
     const count=2*snap;
     let remaining=2*bias*(weight*(snap+overlap/2)+extra);
     // If a shoe unloads at an extreme slider setting, move the
