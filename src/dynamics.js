@@ -95,43 +95,67 @@ export async function dynamics(bytes) {
   const {at,gripDirection}=boardSamples(raw);
   // Two planted shoes leave one undetermined force: equal and opposite
   // traction along the line joining the pressure points. It produces
-  // exactly zero resultant AND zero couple on each body. Resolve it from
-  // the fitted hips before inverse dynamics, with no change to the flight.
+  // exactly zero resultant AND zero couple on each body. On landing the
+  // baseline already includes braking, steering and the balance response.
   function distribute(model) {
     const f={}, feet=[0,1].map(()=>({position:new Vector3(),quaternion:new Quaternion()}));
-    const span=new Vector3(), arm=new Vector3(), force=new Vector3(), slope=new Vector3();
-    for (let t=0;t<model.snap+model.overlap && t<=model.finish;t++) {
-      at(t,f);
-      if (!f.left || !f.right) continue;
+    const span=new Vector3(), point=new Vector3(), arm=new Vector3(), force=new Vector3(), slope=new Vector3();
+    let moment,stiffness;
+    // Minimize the sum of squared contact moments |r × (F ± k d)|².
+    // Include the whole loaded chain when absorbing and standing up.
+    function joint(center,sign) {
+      arm.subVectors(point,center);
+      slope.crossVectors(arm,span);
+      moment+=sign*slope.dot(arm.cross(force));
+      stiffness+=slope.lengthSq();
+    }
+    function resolve(t,landing) {
+      if (!f.left || !f.right) return;
       const {legs}=model.poseAt(feet,f,t);
       span.set(f.leftPointX-f.rightPointX,f.leftPointY-f.rightPointY,f.leftPointZ-f.rightPointZ);
-      // Minimize the sum of squared hip moments |r × (F ± k d)|².
-      // Reserve enough friction even for the shoe losing normal load.
-      let moment=0, stiffness=0, room=Infinity;
+      moment=stiffness=0;
+      let room=Infinity;
       for (let i=0;i<2;i++) {
         if (i) {
-          arm.set(f.rightPointX,f.y+f.rightPointY,f.rightPointZ);
+          point.set(f.rightPointX,f.y+f.rightPointY,f.rightPointZ);
           force.set(f.rightForceX,-f.right,f.rightForceZ);
         } else {
-          arm.set(f.leftPointX,f.y+f.leftPointY,f.leftPointZ);
+          point.set(f.leftPointX,f.y+f.leftPointY,f.leftPointZ);
           force.set(f.leftForceX,-f.left,f.leftForceZ);
         }
+        // Reserve enough friction even for the shoe losing normal load.
         room=Math.min(room,-.8*force.y-Math.hypot(force.x,force.z));
-        arm.sub(legs[i].hip);
-        slope.crossVectors(arm,span);
-        moment+=(i ? 1 : -1)*slope.dot(arm.cross(force));
-        stiffness+=slope.lengthSq();
+        const sign=i ? 1 : -1;
+        joint(legs[i].hip,sign);
+        if (landing) {
+          joint(legs[i].knee,sign);
+          joint(legs[i].ankle,sign);
+        }
       }
-      if (room<=0 || !stiffness) continue;
+      if (room<=0 || !stiffness) return;
       const cap=room/(Math.hypot(span.x,span.z)+.8*Math.abs(span.y));
       // Let the scoop take over without creating a second, opposing
       // cross-deck shove while the wheels are still loaded.
-      const u=model.trick>=4 ? Math.max(0,Math.min(1,(model.snap-t)/80)) : 1;
+      const u=!landing && model.trick>=4 ? Math.max(0,Math.min(1,(model.snap-t)/80)) : 1;
       span.multiplyScalar(u*u*(3-2*u)*Math.max(-cap,Math.min(cap,moment/stiffness)));
       const j=t*fields.length;
       raw[j+loads]-=span.y; raw[j+loads+1]+=span.y;
       raw[j+shear]+=span.x; raw[j+shear+1]+=span.z;
       raw[j+shear+2]-=span.x; raw[j+shear+3]-=span.z;
+    }
+    if (model.end) for (let t=0;t<model.snap+model.overlap && t<=model.finish;t++) {
+      at(t,f);
+      resolve(t,false);
+    }
+    if (!model.landing) return;
+    // The saved wheel-impact sample precedes the first absorption pulse.
+    for (let t=model.land+1;t<=model.finish;t++) {
+      at(t,f);
+      resolve(t,true);
+      for (let i=0;i<2;i++) {
+        const foot=model.landing.feet[i], load=raw[t*fields.length+loads+i];
+        if (load>foot.peak) { foot.peak=load; foot.time=t; }
+      }
     }
   }
   function integrate(pulses,duration,resume=0,trial=false,linear=false) {

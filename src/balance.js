@@ -439,7 +439,7 @@ export function balancePose(bind,legs) {
   // Penalize the perpendicular lever of the applied force at the rear
   // hip. Use the actual pressure point, not the illustrated boot center.
   // A bent leg can supply a finite moment; it is not a two-force strut.
-  const loadAxis=new Vector3(), pad=new Vector3();
+  const loadAxis=new Vector3(), pad=new Vector3(), acrossPush=new Vector3();
   let popLoad=0, lift=0;
   function scaleRows(first,end,weight) {
     for (let j=first;j<end;j++) {
@@ -662,7 +662,13 @@ export function balancePose(bind,legs) {
         legColumn(l,l.bend); legColumn(l,l.tilt); legColumn(l,l.twist); legColumn(l,l.flex,true);
         if (l.station) for (const p of l.station) {
           p.jac.fill(0);
-          if (l.freedom) delta.copy(p.axis).negate().toArray(p.jac,3*l.i);
+          if (l.freedom) {
+            delta.copy(p.axis).negate();
+            // A rim still touching the deck removes the normal component
+            // of a free station's displacement until it lifts clear.
+            if (l.support) delta.addScaledVector(contacts.normal,l.support*contacts.normal.dot(p.axis));
+            delta.toArray(p.jac,3*l.i);
+          }
         }
       }
       for (let i=0;i<2;i++) for (const p of steer[i]) {
@@ -705,6 +711,17 @@ export function balancePose(bind,legs) {
           for (const p of rear.chain) if (p!==rear.flex)
             p.jac[rows]=bone*along.crossVectors(p.axis,rear.shin).x;
           r[rows++]=bone*(rear.shin.x-.20*rear.rig.lower);
+        }
+        // Resist pushing sideways across the shoe. Project the toe axis
+        // onto the horizontal perpendicular to the measured scoop shear.
+        // The same residual works for a toe drive and a heel drag.
+        if (shove && acrossPush.lengthSq()) {
+          for (const p of params) p.jac[rows]=0;
+          delta.copy(Z).applyQuaternion(rear.foot);
+          r[rows]=delta.dot(acrossPush);
+          along.crossVectors(delta,acrossPush);
+          for (const p of rear.boot) p.jac[rows]=p.axis.dot(along);
+          rows++;
         }
         if (flip) rows=flickStyle(rows);
         rows=kneeSpacing(rows,ground);
@@ -752,10 +769,13 @@ export function balancePose(bind,legs) {
         l.reach={direction:l.thigh,joints:chain,weight:0};
         tracks.push(l.plane,l.reach,{orientation:l.foot,joints:l.boot,weight:flip ? .008 : .002});
       }
-      if (shove) tracks.push({orientation:l.foot,joints:l.boot,weight:.025,fineWeight:.12});
+      // Flexion alone misses the knee swinging across the body. Limit
+      // both the hinge swivel and thigh turn through a loaded pivot.
+      if (shove) tracks.push({direction:l.flex.axis,joints:shank,weight:.35,speed:9,brace:true},
+        {orientation:l.foot,joints:l.boot,weight:.025,fineWeight:.12});
       // Brace the long links through the two-foot scoop; the ankle
       // and clavicle must remain free to articulate relative to them.
-      tracks.push({orientation:l.upper,joints:chain,weight:shove ? .03 : .003,brace:shove},
+      tracks.push({orientation:l.upper,joints:chain,weight:shove ? .03 : .003,brace:shove,speed:shove ? 12 : 0},
         {orientation:l.lower,joints:shank,weight:shove ? .19 : .010,fineWeight:shove ? .22 : 0,brace:shove});
       const arm=armPose[l.i];
       tracks.push({orientation:arm.clavicle,joints:[arm.raise,arm.retract],weight:shove ? .14 : .012,speed:shove ? 26 : 0});
@@ -763,9 +783,9 @@ export function balancePose(bind,legs) {
       // Charge both links in world space. Otherwise the elbows can whip
       // through a flick or the arms can counter-swing with zero net spin.
       const speed=shove ? 10 : flip ? 12 : 0;
-      const weight=shove ? .16 : ollie ? .04 : flip ? .06 : .004;
+      const weight=shove ? .4 : ollie ? .04 : flip ? .06 : .004;
       tracks.push({direction:arm.upper,joints,weight,speed,brace:shove});
-      if (flip || shove || ollie) tracks.push({direction:arm.fore,joints,weight:shove ? .10 : flip ? .016 : .004,speed,brace:shove});
+      if (flip || shove || ollie) tracks.push({direction:arm.fore,joints,weight:shove ? .25 : flip ? .016 : .004,speed,brace:shove});
     }
     // On a continuous grip stroke the knee must track the rolling shoe.
     // Prefer moving the hips early over winding the shin to its stop and
@@ -835,7 +855,11 @@ export function balancePose(bind,legs) {
         }
       }
       const watch=(model.trick ? .81 : .94)*ease((t-model.snap)/Math.max(1,focus-model.snap))*(1-rise);
-      if ((watch || model.drag || kick) && deckY===undefined) deckY=model.at(t,frame).y;
+      if ((watch || model.drag || kick || shove) && deckY===undefined) deckY=model.at(t,frame).y;
+      // Use the shear itself, not a unit vector that persists at toe-off.
+      // A typical 50 N scoop carries a weight of .3 in the pose fit.
+      if (plan && scoop) acrossPush.set(frame.rightForceZ,0,-frame.rightForceX)
+        .multiplyScalar(t>=model.strike && t<toeOff ? .3/50 : 0);
       popLoad=0;
       lift=ollie ? .70*ease((t-model.snap+180)/140)*ease((model.strike+105-t)/115) : 0;
       // Keep both hands open through the catch. A scoop can still

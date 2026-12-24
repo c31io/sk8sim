@@ -10,7 +10,7 @@ const axes=[new Vector3(1,0,0),new Vector3(0,0,1),new Vector3(0,1,0)];
 // the scooping foot, and intercepting a rail doesn't lock its partner.
 export function contactPaths(model,links,variable,dt,feet,frame) {
   const {drag,grips,strike,settings:{shoe},trick}=model;
-  const heel=trick===3, flip=heel || trick===2;
+  const heel=trick===3, flip=heel || trick===2, shove=trick>=4;
   const deck=new Quaternion(), inverse=new Quaternion(), normal=new Vector3();
   const local=new Vector3(), lever=new Vector3();
   const strokes=drag && [...model.pulses,...model.returns].filter(p=>p.strike).sort((a,b)=>a.start-b.start);
@@ -43,7 +43,7 @@ export function contactPaths(model,links,variable,dt,feet,frame) {
     l.pivot=new Vector3();
   }
   function limits(t,body,soles,deckY,seed,planning) {
-    if (drag || flip) {
+    if (drag || flip || shove) {
       deck.set(frame.qx,frame.qy,frame.qz,frame.qw);
       inverse.copy(deck).invert();
       normal.copy(axes[2]).applyQuaternion(deck);
@@ -77,9 +77,11 @@ export function contactPaths(model,links,variable,dt,feet,frame) {
         const recover=heel ? 145 : 80;
         const lead=l.i ? 100 : 50;
         const load=heel ? ease((t-model.snap)/model.popWidth) : ease((t-model.snap+lead)/(lead+35));
-        // A braced scoop allows less than a degree of compliance at
-        // the guide toe. It is not a free swing at wheel release.
-        const pivot=flip ? (heel && !l.i ? .25 : 1) : trick>=4 && !l.i ? .02 : 0;
+        // Frontside swivels on the toe tip. Backside braces the
+        // forefoot until the tail rebounds, then rolls onto the ball.
+        let pivot=0;
+        if (flip) pivot=heel && !l.i ? .25 : 1;
+        if (shove) pivot=!l.i ? .25 : trick===4 ? .4 : .3*ease((t-strike+10)/55);
         l.rollRoom=pivot*load*ease(1+(g.free-t)/recover);
         if (l.rollRoom) {
           l.pad.copy(t>g.free ? g.releaseAnchor : g.anchor).multiplyScalar(ease(1+(g.free-t)/(recover-15)));
@@ -136,12 +138,12 @@ export function contactPaths(model,links,variable,dt,feet,frame) {
       } else l.ball.set(x.value,h.value,z.value).add(body.center);
     } else l.ball.copy(sole.position);
     if (l.rollRoom) l.ball.add(l.pivot).sub(lever.copy(l.pad).applyQuaternion(l.foot));
-    // Rolling the back ankle beside the kickflip's turned-out guide
-    // can seat the rim before the pressure pad. Close the unilateral
-    // gap on the same rigid shoe and differentiate about the loaded pad.
+    // A rolling contact can seat the rim before the pressure pad.
+    // Close the unilateral gap and differentiate about the loaded pad.
     l.support=0;
-    if (trick===2 && l.i && l.rollRoom && !l.freedom) {
-      const gap=rimClearance(l.ball,l.foot,inverse,deckY,-1,shoe,lever);
+    if (l.rollRoom && (shove || (trick===2 && l.i && !l.freedom))) {
+      // The turning rail can still touch the shoe just after toe-off.
+      const gap=rimClearance(l.ball,l.foot,inverse,deckY,l.i ? -1 : 1,shoe,lever,!!l.freedom);
       l.support=clamp((.0015-gap)/.002,0,1);
       if (l.support) {
         l.lever.copy(lever).applyQuaternion(deck).sub(local.copy(l.pad).applyQuaternion(l.foot));
@@ -230,5 +232,5 @@ export function contactPaths(model,links,variable,dt,feet,frame) {
       }
     };
   }
-  return {limits,project,derivative,clearRail,joins};
+  return {normal,limits,project,derivative,clearRail,joins};
 }

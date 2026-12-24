@@ -236,6 +236,28 @@ function checkShoveApproach(m,id) {
     previous=shear;
   }
   assert.ok(unloading && !previous,`${id}: release the rear toe before the catch`);
+  {
+    // A knee can whip inward while its flexion rate stays legal.
+    const last=[new Vector3(),new Vector3()], toe=new Vector3(), shear=new Vector3();
+    const toeOff=m.strike+m.pulses.find(p=>p.scoop).width;
+    let peak=0,alignment=0;
+    for (let t=m.snap;t<=toeOff;t++) {
+      const f=m.at(t), {legs,articulation}=m.poseAt(joints,f,t);
+      shear.set(f.rightForceX,0,f.rightForceZ);
+      if (t>=m.strike && shear.lengthSq()>peak) {
+        peak=shear.lengthSq();
+        toe.set(0,0,1).applyQuaternion(joints[rear].quaternion).setY(0);
+        alignment=sweep*toe.normalize().dot(shear.normalize());
+      }
+      assert.ok(legs[0].knee.x-legs[1].knee.x>.10,`${id}: knees collapse during scoop at ${t}`);
+      for (let i=0;i<2;i++) {
+        const axis=articulation.links[i].flex.axis;
+        if (t>m.snap) assert.ok(axis.angleTo(last[i])<.017,`${id}: knee plane snaps at ${t}`);
+        last[i].copy(axis);
+      }
+    }
+    assert.ok(alignment>Math.cos(15/deg),`${id}: scoop across the shoe instead of along it`);
+  }
   const legs=checkBody(m,m.catchTime).legs;
   assert.ok(Math.abs(legs[0].flex-legs[1].flex)*deg<10,`${id}: catch without forcing the guide leg straight`);
   for (let t=m.catchTime;t<=end;t++) {
@@ -363,7 +385,7 @@ near(demand.kneeTorque,0); near(demand.ankleTorque,0);
 near(demand.ankleForce,0); near(demand.ankleShear,0); near(demand.ankleCompression,0);
 for (const key of channels) {
   const options=preset(0);
-  options[key]=key.endsWith('Speed')?1:25;
+  options[key]=key.endsWith('Speed')?1:15;
   const stop=attempt(0,options);
   assert.equal(stop.joints.first.key,key);
   assert.ok(!stop.landing && stop.requested.landing);
@@ -1417,6 +1439,13 @@ for (const [trick,id] of tricks.entries()) {
   // Inspect the combined load: balance may shift it between the feet.
   const crest=m.land+Math.round(absorb/2);
   const peakFrame=m.at(crest), quarterLoad=m.at(m.land+Math.round(absorb/4));
+  // The board must push inward on the two legs, not only offer a
+  // vertical reaction. Include the hippie jump and steady roll-away.
+  for (const t of [crest,landing.rolling,m.finish]) {
+    const s=m.at(t);
+    assert.ok(s.leftForceX>0 && s.rightForceX<0,
+      `${id}: no opposing traction at ${t} ms`);
+  }
   near((quarterLoad.left+quarterLoad.right-weight)/(peakFrame.left+peakFrame.right-weight),Math.SQRT1_2,.02);
   let previousLoad=weight;
   const clear=m.at(m.land-10);
@@ -1430,6 +1459,7 @@ for (const [trick,id] of tricks.entries()) {
     assert.equal(Math.sign(foot.x),sign,`${id}: foot must stay on rider's side after yaw`);
     assert.ok(Math.abs(foot.z)<halfWidth(foot.x) && Math.abs(Math.abs(foot.x)-mount)<=outerBolt-mount,`${id}: not over bolts`);
     assert.ok(m.at(foot.time)[foot.side]>exit[foot.side],`${id}: no impact load`);
+    near(m.at(foot.time)[foot.side],foot.peak);
   }
   let impulse=0,impact=0,peakPush=0,peakTorque=0;
   const joint={};
@@ -1445,6 +1475,10 @@ for (const [trick,id] of tricks.entries()) {
     assert.ok(sample.clearance>0 && sample.noseLoad>=0 && sample.tailLoad>=0,`${id}: wheel contact at ${t}`);
     if (t>=m.land) {
       assert.ok(sample.clearance>=m.trucks.clearance,`${id}: unreported tighter clearance at ${t}`);
+      for (const side of ['left','right']) {
+        assert.ok(Math.hypot(sample[side+'ForceX'],sample[side+'ForceZ'])<=.8*sample[side]+1e-6,
+          `${id}: landing grip exceeds friction at ${t}`);
+      }
       const margin=supportMargin(sample);
       minSupport=Math.min(minSupport,margin);
       assert.ok(margin>=0,`${id}: unsupported at ${t} ms`);

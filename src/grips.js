@@ -142,7 +142,7 @@ export function gripPlan(model) {
         out.quaternion.multiply(rotation.setFromAxisAngle(lateral,(shove ? .96 : .52)*rise));
         // Roll over the toe pad instead of driving it through the wood
         // as the heel rises. The scoop continues from that same pivot.
-        anchor.set(0,0,shove ? shoe*.23*pad : shoe*.269*rise);
+        anchor.set(0,0,shove ? shoe*.26*pad : shoe*.269*rise);
         out.position.sub(shift.copy(anchor).applyQuaternion(out.quaternion));
       } else if (shove && time>=strike) {
         // Press the rising pocket with the outside forefoot, not the
@@ -184,6 +184,9 @@ export function gripPlan(model) {
     contact(from,release,off);
     // Once the guide lifts, the same toe contact rolls toward the bolts.
     const scooping=shove && foot.pop;
+    // Seed the foot along the shove, not the turning deck. A heel-side
+    // drag reverses the force, not the shoe. Preserve setup at zero spin.
+    const scoopHeading=scooping && rear.force[2] ? Math.atan(rear.force[0]/rear.force[2]) : initial;
     const free=scooping ? strike+rear.width : off;
     const unload=scooping ? at(free) : release;
     const startToe=anchor.z;
@@ -210,7 +213,7 @@ export function gripPlan(model) {
       // Turn the tail under the ankle. The backside sweep rolls back
       // onto the forefoot; frontside comes off the tip of the toe.
       const backside=trick===5;
-      planted(out,frame,x,z,initial-frame.yaw,true);
+      planted(out,frame,x,z,scoopHeading-frame.yaw,true);
       out.quaternion.multiply(rotation.setFromAxisAngle(lateral,backside ? .18 : .60));
       if (u<1) out.quaternion.slerp(rotation.multiplyQuaternions(board,first.quaternion),1-u);
       anchor.set(0,0,mix(startToe,(backside ? .08 : .269)*shoe,u));

@@ -38,7 +38,7 @@ export function preset(trick, shoe = .27) {
   const guideX=trick===0 ? mount : innerBolt-setback-shoe*leadingEdge(guideAngle);
   const feet = [
     {side:'left',pop:false,x:guideX,z:ballOffset[trick],angle:guideAngle},
-    trick ? {side:'right',pop:true,x:trick===1 || trick>=4 ? -.355 : -.34,z:rearOffset[trick],angle:5}
+    trick ? {side:'right',pop:true,x:trick===1 || trick>=4 ? -.355 : -.34,z:rearOffset[trick],angle:trick===4 ? -10 : 5}
           : {side:'right',pop:false,x:-guideX,z:ballOffset[trick],angle:guideAngle}
   ];
   const landing = feet.map(({side}) => ({side,x:.205,z:trick>=4 ? 0 : .025,angle:9}));
@@ -461,9 +461,6 @@ function rideAway(run,result,settings,drag,returns,catchTime) {
     run.at(t,last);
     if (noseTouch===null && last.noseLoad>0) noseTouch=t;
     if (tailTouch===null && last.tailLoad>0) tailTouch=t;
-    for (const foot of feet) {
-      if (last[foot.side]>foot.peak) { foot.peak=last[foot.side]; foot.time=t; }
-    }
     if (last.clearance<trucks.clearance) {
       trucks.clearance=last.clearance;
       trucks.time=t;
@@ -619,9 +616,9 @@ export async function loadModel(bytes,ollieSearch) {
     if (articulate) {
       Object.assign(model,takeoffPeaks(model));
       model.poseAt=bodyMotion({...model,refine});
-      if (refine && model.end) {
+      if (refine) {
         run.distribute(model);
-        Object.assign(model,takeoffPeaks(model));
+        if (model.end) Object.assign(model,takeoffPeaks(model));
       }
       if (record) model.frames=run.snapshot(model.finish);
     } else model.optimizer=run.optimizer;
