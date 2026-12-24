@@ -4,13 +4,17 @@
 
 Download the original `【明日方舟：终末地】祀_by_茶叶味香皂_cebfb4069aed02a58a7eaa8da0e18bd5.zip` from the author. The supported archive has SHA-256 `b91c996ff7b482ec1d18fda34c980992479fa7b89c8d08e5e8767625f05bce52`.
 
+Use Node.js with npm and LLVM’s `clang` and `wasm-ld` on `PATH`. The dev server and production build compile the board (C17) and the articulated rider (C++20) into `public/physics.wasm`. No Emscripten SDK or C++ runtime is required. After editing native sources, run `npm run wasm` and reload the page to restart the simulation worker.
+
 ```sh
 npm ci
 npm run skater -- "path/to/the/downloaded.zip"
 npm run dev
 ```
 
-Select **Skater**. The installer verifies the archive and extracts it into `.skater/`. The local Vite development and preview servers serve the files directly. **Legs** and **Feet** work without the download.
+Select **Skater**. The installer verifies the archive and extracts it into `.skater/`. The local Vite development and preview servers serve the files directly. For **Legs** and **Feet**, skip the installer. All three views use the same solved joint motion; the mesh is not required for the physics.
+
+Run `npm run verify` to build and check the simulation and browser. With the model installed, the physics checks also exercise the skinned rig.
 
 The Skater view uses [Warfarin Studio’s Si viewer](https://studio.warfarin.wiki/char?id=chr_0036_jsspsi) as its lighting reference (Shading, Rim lights and Shadows on). Keep the archive’s `other tex/` folder alongside `textures/` for the material maps. No network connection to the viewer is needed.
 

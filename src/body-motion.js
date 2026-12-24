@@ -1,97 +1,104 @@
-import { Quaternion, Vector3 } from 'three/webgpu';
-import { balanceMass, bodyFrame, legSolver, momentumSolver } from './legs.js';
-import { gripPlan } from './grips.js';
-import { planFlight } from './flight.js';
-import { skeleton } from './skeleton.js';
-import { upperPositions } from './centroid.js';
+import { Vector3 } from 'three/webgpu';
+import { outside, forefoot, toe, heel, rim } from './sole.js';
 import { obstacleClearance } from './obstacle.js';
+import { channels, jointSamples, jointStride } from './actuation.js';
+import { poseReader, poseStride } from './pose.js';
 
-const soles=()=>[0,1].map(()=>({position:new Vector3(),quaternion:new Quaternion()}));
+// The board and rider share linear memory. Send contact events once per
+// fit, not a JS object or a callback for every iteration at every knot.
+export function bodySolver(wasm,view) {
+  const input=view(wasm.bodyInputs(),64+2*wasm.capacity()*22);
+  let n=0;
+  for (const p of rim) { input[n++]=p.x; input[n++]=p.z; }
+  for (const p of [outside,forefoot,toe,heel]) { input[n++]=p.x; input[n++]=p.z; input[n++]=p.a; }
+  wasm.outline(rim.length);
 
-// One sampler for physics, inverse dynamics, the skeleton and the markers.
-// Only planning may use a reach estimate for an unsupported leg.
-export function bodyMotion(model) {
-  const {grips,anchors,supports}=gripPlan(model);
-  const {posture,constrain}=legSolver(model,supports);
-  const body=bodyFrame();
-  const grounded=model.end && model.strike<0 && !model.airborne;
-  const contacts=grips.map(({prior,...contact})=>contact);
-  function supported(out,feet,frame,time,plan) {
-    let pointToe=0;
+  function foot(p) {
+    input[n++]=p.x; input[n++]=p.z; input[n++]=p.angle; input[n++]=p.bank??0;
+    input[n++]=p.plant??-1; input[n++]=+!!p.pop;
+  }
+  function landing(p) {
+    input[n++]=+!!p;
+    if (!p) return;
+    input[n++]=p.hand??1; input[n++]=p.rolling??0; input[n++]=p.rise??0; input[n++]=p.plant??-1;
+    for (const f of p.feet) foot(f);
+  }
+  function strokes(list) {
+    input[n++]=list.length;
+    for (const p of list) {
+      input[n++]=p.start; input[n++]=p.width; input[n++]=p.slide??0; input[n++]=p.rise??0;
+      input[n++]=p.across??0; input[n++]=p.rollIn??0;
+      input.set(p.point,n); input.set(p.force,n+3); n+=6;
+      input[n++]=p.foot; input[n++]=+!!p.strike; input[n++]=+!!p.scoop;
+      input[n++]=+!!p.grip;
+      if (p.grip) foot(p.grip);
+    }
+  }
+  function seedSoles(feet,frame,t) {
+    wasm.seedSoles(t);
     for (let i=0;i<2;i++) {
-      const g=plan[i];
-      anchors[i].set(0,0,0);
-      const pose=grounded || time<=g.free ? g.launch : g.seat && time>=g.meet ? g.seat : g.prior;
-      pointToe=pose(feet[i],frame,time) ?? pointToe;
-    }
-    posture(out,feet,anchors,frame,time,pointToe);
-    // The reach estimate can yield at a joint stop. Once loaded, the
-    // grip is the boundary condition for the whole-body fit, not that estimate.
-    if (model.landing && time>=model.land) {
-      for (let i=0;i<2;i++) plan[i].seat(feet[i],frame,time);
+      feet[i].position.fromArray(input,7*i);
+      feet[i].quaternion.fromArray(input,7*i+3);
     }
   }
-  const flight=!grounded && planFlight(model,contacts,
-    (out,feet,frame,t)=>supported(out,feet,frame,t,grips),constrain,body,soles());
-  const nominal={}, translation=new Vector3();
-  function sample(out,feet,frame,time,project) {
-    // Free-flight joint coordinates belong to the solved COM frame.
-    // Changing the tracking origin must translate the whole chain, not
-    // feed a different ankle target into the contact projection.
-    const free=project && time>model.release && time<model.land && !frame.left && !frame.right;
-    const f=free ? model.at(time,nominal) : frame;
-    if (!flight || !flight(out,feet,f,time)) supported(out,feet,f,time,contacts);
-    if (project) {
-      if (free) {
-        translation.set(frame.riderX-frame.x,frame.riderY,frame.riderZ-frame.z).sub(out.center);
-      }
-      project(out,feet,time);
-      if (free && translation.lengthSq()) {
-        out.center.add(translation);
-        out.pelvis.add(translation);
-        out.articulation.root.add(translation);
-        for (const [i,l] of out.legs.entries()) {
-          feet[i].position.add(translation);
-          l.hip.add(translation); l.knee.add(translation); l.ankle.add(translation);
-          l.heel.add(translation); l.toe.add(translation);
-        }
+  const read=poseReader(false,true);
+  let sample;
+  function poseAt(feet,f,t,exchange=false) {
+    const ptr=wasm.inspectBody(t,exchange,f.riderX,f.riderY,f.riderZ);
+    sample??=view(ptr,poseStride+26);
+    return read(feet,sample,0,exchange);
+  }
+  // Inspect the balance target separately from the projected limbs.
+  poseAt.armPlan=t=>{
+    wasm.armPlan(t);
+    return {right:new Vector3().fromArray(input),left:new Vector3().fromArray(input,3),
+      across:new Vector3().fromArray(input,6),up:new Vector3().fromArray(input,9),
+      leftFore:new Vector3().fromArray(input,12),rightFore:new Vector3().fromArray(input,15)};
+  };
+  function fit(m,refine) {
+    const s=m.settings;
+    const header=[m.trick,m.end,m.lead,m.direction,m.finish,m.land,m.snap,m.strike,m.release,m.overlap,m.popWidth,
+      m.catchTime??-1,m.level??-1,m.height,m.riderMass,+refine,+m.airborne,
+      s.hand,s.shoe,s.spinScale,s.kneeSpeed,s.ankleSpeed,s.kneeTorque,s.ankleTorque];
+    input.set(header); n=header.length;
+    for (const f of m.feet) foot(f);
+    landing(m.landing); landing(m.drag);
+    strokes(m.pulses); strokes(m.returns);
+    wasm.planBody();
+    // Only the approach gaze uses estimated clearance. Final clearance
+    // is measured from the fitted shoes, which can pivot off the rail.
+    m.poseAt=seedSoles;
+    wasm.fitBody(obstacleClearance(m).time);
+    m.poseAt=poseAt;
+    if (refine && m.landing) {
+      const f={};
+      for (let t=m.land+1;t<=m.finish;t++) {
+        m.at(t,f);
+        for (const p of m.landing.feet) if (f[p.side]>p.peak) { p.peak=f[p.side]; p.time=t; }
       }
     }
-    balanceMass(out,feet,model.settings.shoe);
   }
-  // Difference simulation time, not playback frames, for deterministic
-  // momentum on pause, backward seeks and changes of playback speed.
-  let prev,next,scratch,momentum;
-  const other={};
-  function sampler(project) {
-    return (feet,frame,time,exchange=false)=>{
-      if (!exchange) {
-        sample(body,feet,frame,time,project);
-        return body;
+  function measure(m,record=false) {
+    const values=view(wasm.jointLoads(record),2*jointStride*(m.finish+1)).slice();
+    let first=null;
+    for (let i=0;i<values.length && !first;i+=jointStride) for (let j=0;j<channels.length;j++) {
+      const key=channels[j], demand=values[i+j], limit=m.settings[key];
+      if (demand>limit) {
+        const sample=i/jointStride;
+        first={time:Math.floor(sample/2),side:m.feet[sample%2].side,key,demand,limit};
+        break;
       }
-      if (!momentum) {
-        prev=bodyFrame(); next=bodyFrame(); scratch=soles();
-        momentum=momentumSolver(model.riderMass);
-      }
-      const start=Math.max(0,time-1), stop=Math.min(model.finish,time+1);
-      sample(prev,scratch,model.at(start,other),start,project);
-      if (project) upperPositions(prev.articulation,prev.center,prev.points);
-      sample(next,scratch,model.at(stop,other),stop,project);
-      if (project) upperPositions(next.articulation,next.center,next.points);
-      sample(body,feet,frame,time,project);
-      if (project) {
-        const {humerus,forearm}=body.articulation;
-        body.armFraction=humerus/(humerus+forearm);
-        upperPositions(body.articulation,body.center,body.points);
-      }
-      momentum(body,prev,next,(stop-start)/1000,frame);
-      return body;
-    };
+    }
+    m.joints=jointSamples(first,values);
+    if (record) m.poses=view(wasm.poses(),(m.finish+1)*poseStride).slice();
   }
-  const seed=sampler(null);
-  // Estimate gaze timing from the seed. Evaluate actual clearance only
-  // from the final skeleton, which can pivot the unloaded shoes.
-  const plan={...model,grips:contacts,poseAt:seed};
-  plan.obstacle=obstacleClearance(plan);
-  return sampler(skeleton(plan));
+  function collocate(contacts,dest) {
+    n=0;
+    for (const p of contacts) { input[n++]=p.foot; input[n++]=p.start; input[n++]=p.width; }
+    wasm.supportKnots(dest.byteOffset,contacts.length);
+  }
+  function canPlant(time,s,g,i,hand,bank=g.bank??0) {
+    return wasm.canPlant(time,s.hand,s.shoe,g.x,g.z,g.angle,i,hand,bank);
+  }
+  return {fit,measure,collocate,canPlant};
 }

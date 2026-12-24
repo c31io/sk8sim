@@ -5,11 +5,9 @@ import { loadModel, preset, tricks, supportMargin } from '../src/model.js';
 import { dynamics } from '../src/dynamics.js';
 import { inputs } from '../src/loads.js';
 import { checkMotionQuality } from './motion.js';
-import { channels, inverseDynamics } from '../src/actuation.js';
-import { activeEnergy, energyIntegrator, motionSample } from '../src/metabolism.js';
+import { channels } from '../src/actuation.js';
 import { axleX, boltOffset, halfWidth, innerBolt, mount, outerBolt, profile, railWidth } from '../src/geometry.js';
 import { Quaternion, Vector3 } from 'three/webgpu';
-import { armMotion } from '../src/arms.js';
 import { rim, forefoot, toe } from '../src/sole.js';
 import { steadyGrip } from '../src/pushes.js';
 import { stockStiffness, proofLoad, progression, wheelGap } from '../src/trucks.js';
@@ -391,7 +389,23 @@ near(profile(-outerBolt,0),0);
 
 // Stationary foot: an upward push ahead of the ankle opposes the foot's
 // weight moment. The shank is vertical so its weight adds no knee moment.
-const jointSolve=inverseDynamics(65,10);
+const {instance:{exports:lab}}=await WebAssembly.instantiate(bytes,{math:Math});
+lab.__wasm_call_ctors();
+const input=lab.bodyInputs(), scratch=new Float64Array(lab.memory.buffer,input,5*27+7);
+const {activeEnergy}=lab;
+function jointSolve(a,b,c,current,previous,out) {
+  let j=0;
+  for (const state of [a,b,c,current,previous]) {
+    for (const key of ['hip','knee','ankle','heel','toe','pressure','push','couple']) {
+      state[key].toArray(scratch,j);
+      j+=3;
+    }
+    scratch.set([state.flex,state.bend,state.bank],j);
+    j+=3;
+  }
+  lab.inverseDynamics(65,10,input,input+8*j);
+  for (const key of [...channels,'ankleForce','ankleCompression','ankleShear']) out[key]=scratch[j++];
+}
 const link={hip:new Vector3(.42,.43,0),knee:new Vector3(0,.43,0),ankle:new Vector3(),
   heel:new Vector3(-.05,0,0),toe:new Vector3(.21,0,0),pressure:new Vector3(.1,0,0),
   push:new Vector3(0,-500,0),couple:new Vector3(),flex:1,bend:.2,bank:.1};
@@ -460,7 +474,21 @@ near(activeEnergy(20,0,14,1),2*hold);
 const brake=activeEnergy(20,-5,14,.5);
 assert.ok(hold<brake && brake<activeEnergy(20,5,14,.5));
 {
-  const cost=energyIntegrator();
+  const joint=()=>({local:new Vector3(),rotation:new Quaternion(),moment:new Vector3()});
+  const motionSample=()=>({hip:joint(),ankle:joint(),shoulder:joint(),extension:0,elbow:0,flexion:0});
+  function cost(a,b) {
+    let j=0;
+    for (const {motion:m,flex} of [a,b]) {
+      scratch.set([flex,m.extension,m.elbow,m.flexion],j); j+=4;
+      for (const p of [m.hip,m.ankle,m.shoulder]) {
+        p.local.toArray(scratch,j);
+        p.rotation.toArray(scratch,j+3);
+        p.moment.toArray(scratch,j+7);
+        j+=10;
+      }
+    }
+    return lab.energyIntegrator(input);
+  }
   const start={motion:motionSample(),flex:1}, end={motion:motionSample(),flex:.99};
   for (const {motion} of [start,end]) {
     motion.extension=10;
@@ -1056,10 +1084,10 @@ function checkArms(m) {
     }
     near(drift/11,0,.1);
   }
-  const sample=armMotion(m), hand=m.settings.hand;
+  const hand=m.settings.hand;
   function seek(t) {
     const body=m.poseAt(joints,m.at(t),t,true);
-    const pose=sample(t,body);
+    const pose=m.poseAt.armPlan(t);
     for (const v of Object.values(pose)) near(v.length(),1);
     near(pose.across.dot(pose.up),0);
     if (t===0 || t===m.finish) {

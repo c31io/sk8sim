@@ -3,11 +3,9 @@ import { leadingEdge } from './sole.js';
 import { inputs } from './loads.js';
 import { ollieFlight } from './ollie.js';
 import { spinFlight } from './spin.js';
-import { bodyMotion } from './body-motion.js';
 import { obstacleClearance } from './obstacle.js';
 import { dynamics } from './dynamics.js';
-import { canPlant } from './legs.js';
-import { capacities, jointDemand } from './actuation.js';
+import { capacities } from './actuation.js';
 import { takeoff, snap, popWidth, overlap } from './takeoff.js';
 import { stockStiffness, steering } from './trucks.js';
 import { riderMass } from './anthropometry.js';
@@ -246,7 +244,7 @@ function reachable(p,[a,b,c]) {
   return dx*dx+dz*dz<=.55**2;
 }
 
-function meetShoe(push,p,time,strike,settings,shove) {
+function meetShoe(push,p,time,strike,settings,shove,rider) {
   const {point,foot}=push;
   const hand=shove ? -settings.hand : settings.hand;
   const grip=push.estimate ? gripPoint(settings,foot,hand,p,shove) : stancePoint(settings.landing[foot],foot,hand);
@@ -266,7 +264,7 @@ function meetShoe(push,p,time,strike,settings,shove) {
     grip.bank=Math.sign(point[2])*Math.min(spare,Math.atan(.006/lever));
   }
   point[1]=.024+profile(point[0],point[2]);
-  if (!reachable(p,point) || !canPlant(p,settings,grip,foot,hand)) return false;
+  if (!reachable(p,point) || !rider.canPlant(time,settings,grip,foot,hand)) return false;
   grip.plant=time;
   push.grip=grip;
   push.start=time-strike;
@@ -331,7 +329,7 @@ function intercept(run,result,config,settings) {
   const time=shove ? shoveEntry(result,first,settings.shoe) : flipEntry(result,first,second);
   if (time===null) return null;
   const f=run.at(time);
-  if (f.gap<.035 || !meetShoe(first,f,time,strike,settings,shove)) return null;
+  if (f.gap<.035 || !meetShoe(first,f,time,strike,settings,shove,run.rider)) return null;
   const pulses=[...config.pulses,first];
   run.integrate(pulses,run.duration);
   // The rear foot can settle when the truck reaches the narrower pad
@@ -347,7 +345,7 @@ function intercept(run,result,config,settings) {
       if (f.lx*second.point[2]>=0) break;
       if (Math.sin(f.roll)*second.point[2]>.006) continue;
     }
-    if (meetShoe(second,f,t,strike,settings,shove)) {
+    if (meetShoe(second,f,t,strike,settings,shove,run.rider)) {
       pulses.push(second);
       // No overlapping pressure points on one sole. The remaining
       // angular momentum and both normal loads determine deck tilt.
@@ -456,7 +454,7 @@ function rideAway(run,result,settings,drag,returns,catchTime) {
     pose.time=land;
     return pose;
   });
-  if (feet.some((f,i)=>Math.abs(f.z)>=halfWidth(f.x) || !canPlant(contact,settings,f,i,hand,0))) return null;
+  if (feet.some((f,i)=>Math.abs(f.z)>=halfWidth(f.x) || !run.rider.canPlant(land,settings,f,i,hand,0))) return null;
   // One half-sine on top of body weight, shared equally. The N midpoint
   // samples sum to csc(pi/(2N)); normalize the discrete stopping impulse.
   const rise=850, duration=absorb+rise+150+(settings.extraRide ?? 0);
@@ -632,7 +630,6 @@ export async function loadModel(bytes,ollieSearch) {
         const config=experiment(solve,trick,baseline,commands);
         if (!commands.landing) for (const stroke of config.returns) stroke.estimate=true;
         const model=assemble(config,baseline,articulate);
-        if (articulate) model.joints=jointDemand(model);
         model.obstacle=obstacleClearance(model);
         return model;
       });
@@ -653,11 +650,9 @@ export async function loadModel(bytes,ollieSearch) {
       drag,gripDirection:run.gripDirection};
     if (articulate) {
       Object.assign(model,takeoffPeaks(model));
-      model.poseAt=bodyMotion({...model,refine});
-      if (refine) {
-        run.distribute(model);
-        if (model.end) Object.assign(model,takeoffPeaks(model));
-      }
+      run.rider.fit(model,refine);
+      if (refine && model.end) Object.assign(model,takeoffPeaks(model));
+      if (refine || trick>=2) run.rider.measure(model,record);
       if (record) model.frames=run.snapshot(model.finish);
     } else model.optimizer=run.optimizer;
     return model;
@@ -672,7 +667,6 @@ export async function loadModel(bytes,ollieSearch) {
     const config=experiment(solve,trick,settings,commands);
     if (trick===1) planOllie(config,settings);
     const model=assemble(config,settings,true,record,true);
-    model.joints=jointDemand(model,record);
     model.obstacle??=obstacleClearance(model);
     return enforceLimits(model);
   };

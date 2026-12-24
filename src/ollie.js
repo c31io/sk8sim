@@ -1,6 +1,5 @@
 import { axleX, boltOffset, innerBolt, mount, outerBolt, profile, railWidth } from './geometry.js';
 import { leadingEdge, outside } from './sole.js';
-import { collocate } from './actuation.js';
 import { thigh, shin, halfPelvis } from './anthropometry.js';
 
 const g=9.81;
@@ -214,8 +213,8 @@ export function ollieFlight(run,settings,articulate,{gridMs=50,minimumLoad=5}={}
   refit: while (active.length) {
     let fit=optimize(active);
     for (let block=0;block<2;block++) {
-      const body=articulate(fit.contacts);
-      collocate(body,fit.contacts,optimizer.supports);
+      articulate(fit.contacts);
+      optimizer.collocate(fit.contacts,optimizer.supports);
       fit=optimize(active,fit.x);
       if (fit.contacts.some(p=>-p.force[1]<minimumLoad)) {
         active=fit.contacts.filter(p=>-p.force[1]>=minimumLoad);

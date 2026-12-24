@@ -1,0 +1,378 @@
+#pragma once
+#include "core.h"
+#include "projection.h"
+#include "arms.h"
+#include "centroid.h"
+
+namespace rider {
+namespace projection {
+// Project a smoothed trajectory, not the previous displayed pose. A seek
+// gets the same bend plane as playback, and the projection at display
+// time preserves the mass and contacts even between knots.
+// Resolve the extension into the strike on the 5 ms half-step of
+// the inverse-dynamics stencil, including when the trucks are leaned.
+constexpr int dt=5;
+static int last,n;
+static const Stroke* scoop;
+static double toeOff,focus,meet,maxFold,guideFlight,toeRelease;
+static bool catchSupport,heelCatch;
+static Body fitBody;
+static Sole fitFeet[2];
+static double seed[maxParams];
+static double* coarse;
+static double saved[((maxTime+dt-1)/dt+1)*maxParams];
+
+template<class... P> static List<Param*,7> joints(P&... p) {
+    List<Param*,7> result{};
+    (result.push(&p),...);
+    return result;
+}
+
+static Track& track(Q& orientation,const List<Param*,7>& chain,double weight,double speed=0,bool brace=false) {
+    return tracks.push({&orientation,nullptr,chain,weight,speed,0,brace});
+}
+static Track& track(V& direction,const List<Param*,7>& chain,double weight,double speed=0,bool brace=false) {
+    return tracks.push({nullptr,&direction,chain,weight,speed,0,brace});
+}
+
+static void initTracks() {
+    // Stabilize the moving links, not just the angle corrections. The
+    // pelvis carries the tail socket and the chest carries the gaze.
+    tracks.clear();
+    open.axis.copy(Y); swivel.axis.copy(Y);
+    track(pelvis,joints(tuck,open,hike),shove ? 2.4 : ollie ? .010 : flip ? .015 : .006,ollie ? 24 : 0);
+    track(chest,joints(swivel,hinge,bank),shove ? .13 : ollie ? .012 : .006);
+    for (Link& l:links) {
+        l.flex.rate=.00094*dt*model.settings.kneeSpeed;
+        // The two ankle coordinates share one angular-speed budget.
+        l.tilt.rate=l.bend.rate=.0008*dt*model.settings.ankleSpeed;
+        auto shank=l.chain;
+        --shank.length;
+        List<Param*,7> boot{};
+        for (Param* p:l.boot) boot.push(p);
+        if (ollie || flip) {
+            l.plane=&track(l.flex.axis,shank,0);
+            l.reach=&track(l.thigh,l.chain,0);
+            track(l.foot,boot,flip ? .008 : .002);
+        }
+        // Flexion alone misses the knee swinging across the body. Limit
+        // both the hinge swivel and thigh turn through a loaded pivot.
+        if (shove) {
+            track(l.flex.axis,shank,.35,9,true);
+            track(l.foot,boot,.025).fineWeight=.12;
+        }
+        // Brace the long links through the two-foot scoop; the ankle
+        // and clavicle must remain free to articulate relative to them.
+        track(l.upper,l.chain,shove ? .03 : .003,shove ? 12 : 0,shove);
+        track(l.lower,shank,shove ? .19 : .010,0,shove).fineWeight=shove ? .22 : 0;
+        Arm& arm=armPose[l.i];
+        track(arm.clavicle,joints(arm.raise,arm.retract),shove ? .14 : .012,shove ? 26 : 0);
+        auto rotations=joints(arm.swing,arm.reach);
+        for (Param& p:steer[l.i]) rotations.push(&p);
+        // Charge both links in world space. Otherwise the elbows can whip
+        // through a flick or the arms can counter-swing with zero net spin.
+        const double speed=shove ? 10 : flip ? 12 : 0;
+        const double weight=shove ? .45 : ollie ? .04 : flip ? .06 : .004;
+        track(arm.upper,rotations,weight,speed,shove);
+        if (flip || shove || ollie) track(arm.fore,rotations,shove ? .25 : flip ? .016 : .004,speed,shove);
+    }
+    // On a continuous grip stroke the knee must track the rolling shoe.
+    // Prefer moving the hips early over winding the shin to its stop and
+    // forcing the pelvis to turn abruptly when both contacts lock.
+    for (Link& l:links) l.twist.weight=model.drag ? .06 : .18;
+}
+
+static void initSchedule() {
+    travel.setFromAxisAngle(Y,model.direction*pi/2);
+    ollie=model.trick==1 && model.strike>0;
+    flip=(model.trick==2 || model.trick==3) && model.strike>0;
+    kick=flip && model.trick==2;
+    kickWidth=abs(model.feet[0].x-model.feet[1].x)+.04;
+    shove=model.trick>=4;
+    scoop=nullptr;
+    if (shove) for (const Stroke& p:model.pulses) if (p.scoop) { scoop=&p; break; }
+    toeOff=scoop ? model.strike+scoop->width : -1;
+    last=(model.finish+dt-1)/dt;
+    fitBody={}; fitFeet[0]={}; fitFeet[1]={};
+    contact::init();
+    n=params.length;
+    initTracks();
+    // Keep the obstacle in view on approach. As the board comes up,
+    // let the head cover most of the angle and the eyes do the rest.
+    focus=min(model.focus,(model.release+model.land)/2);
+    meet=model.catchTime<0 ? model.land : model.catchTime;
+    maxFold=meet+(model.drag ? model.returns[0].width/2 : 0);
+    const Grip& guide=model.grips[0];
+    guideFlight=guide.meet-guide.free;
+    catchSupport=(shove || (flip && !kick)) && model.catchTime>=0 && model.landing;
+    heelCatch=catchSupport && flip;
+    toeRelease=max(guide.free,model.grips[1].free);
+    if (catchSupport) for (Link& l:links) {
+        // Reach is specified from the hips, even on a reversed deck.
+        const double yaw=(l.i ? -1 : 1)*model.landing->feet[l.i].angle*rad;
+        l.across.set(cos(yaw),0,-sin(yaw));
+    }
+}
+
+static void poseAt(double t,Body& body,Sole* soles,const Frame& frame,const double* initial,double* out=nullptr,int start=0) {
+    // Popping down and sweeping the tail are one loaded action.
+    // Keep flexion in reserve throughout, not just after rebound.
+    links[1].flex.low=(t>=model.snap && t<=toeOff ? 40 : 5)*rad;
+    // The loaded stance already sets the pelvis heading from both
+    // feet. Don't counter-turn the waist (and tail) to accommodate
+    // the open shoulders. Free that correction as the rider unloads.
+    open.high=26*rad*ease((t-model.snap+100)/100);
+    open.low=-open.high;
+    const Landing* landing=model.landing;
+    const double rise=landing ? ease((t-landing->rolling)/landing->rise) : 0;
+    if (catchSupport) for (Link& l:links) {
+        const Grip& g=model.grips[l.i];
+        // The heel is still driving out during the first half of its
+        // flight. A scoop is already returning as the rear toe lets go.
+        const double phase=(t-toeRelease)/(g.meet-toeRelease);
+        const double recovery=ease(heelCatch ? 2*phase-1 : phase);
+        l.tracking=(heelCatch ? 1.4 : .42)*recovery*recovery*(1-rise);
+    }
+    if (shove) for (Param* p:armControls) {
+        const double room=1-.90*rise;
+        p->high=(p==&swing ? 58 : p==&reach ? 40 : 35)*rad*room;
+        p->low=-(p==&swing ? 18 : p==&reach ? 40 : 35)*rad*room;
+    }
+    const double sweep=kick && guideFlight>0 ? (t-model.release)/guideFlight : 0;
+    if (ollie || flip) {
+        // In flight, penalize sweeping the knee around the hip and
+        // changing its hinge direction independently of flexion.
+        const double flight=flip ? .5 : ease((t-model.release)/80)*ease((model.land-t)/80);
+        // The knee can swivel at high speed without changing flexion.
+        // Dampen the actual hinge direction through release, then ease
+        // that cost away as the guide leg reaches its airborne heading.
+        for (Link& l:links) {
+            const double heading=kick && !l.i ? .06+.68*(1-ease(3.8*sweep)) : ollie ? .40 : .06;
+            l.plane->weight=(refining && ollie ? .04*(1-flight) : 0)+flight*heading;
+            // Carry the thigh smoothly through the heel-to-guide load
+            // transfer when refining the much shorter contact intervals.
+            l.reach->weight=(ollie ? .145 : refining && heelCatch ? .16 : .08)*flight;
+        }
+        coordination=flip ? 0 : .16*ease((t-model.release)/160)*ease((model.land-t)/100);
+        const double distance=abs(t-model.strike);
+        // Use the same terminal reach rate on approach and rebound.
+        // Open the cone faster farther from impact so the popping knee
+        // can start extending without a last-instant straightening burst.
+        const double curvature=flip ? 180 : t<model.strike ? 175 : 290;
+        const double d=max(0,distance-1);
+        extension=max(0,1-d*(1+(flip ? d : distance)/curvature)/(flip ? 180 : 160));
+        bone=model.drag ? 1-ease((abs(t-maxFold)-5)/105) : 0;
+    }
+    if (flip) {
+        // Free the pelvis to rise during the drive, but don't cue the
+        // guide knee to turn with it. Start that sweep at board release.
+        const Grip& guide=model.grips[0];
+        ready=1-ease((t-model.snap+180)/120);
+        braced=1-ease((t-model.snap)/(model.release-model.snap+30));
+        followThrough=ease((t-guide.free)/180);
+        const double turn=kick ? ease(3*sweep) : ease((t-model.strike+170)/145);
+        flick=turn*ease((guide.meet-t-95)/155);
+        if (guide.kick) {
+            const double through=guide.free+.25*guideFlight;
+            pointToe=ease(1+(t-model.strike)/120)*ease(1+(through-t)/100);
+        }
+    }
+    const double watch=(model.trick ? .81 : .94)*ease((t-model.snap)/max(1,focus-model.snap))*(1-rise);
+    // Use the shear itself, not a unit vector that persists at toe-off.
+    if (planning && scoop) acrossPush.set(frame.rightForceZ,0,-frame.rightForceX)
+        .multiplyScalar(t>=model.strike && t<toeOff ? .35/50 : 0);
+    popLoad=0;
+    lift=ollie ? .70*ease((t-model.snap+180)/140)*ease((model.strike+105-t)/115) : 0;
+    // Keep both hands open through the catch. A scoop can still
+    // counter the deck's yaw without driving one hand back down.
+    const double armRise=ease((t-model.snap+175)/270);
+    lowArm=flip ? -.35+.31*armRise : -.37+.28*armRise;
+    highArm=flip ? -.31+.43*armRise : -.28+.41*armRise;
+    const double hold=ease((model.land-t)/150);
+    openingWeight=model.end ? hold*(refining ? 1 : shove ? .3 : flip ? .2 : .13) : 0;
+    if (planning && model.end && t<model.snap+model.popWidth && t<model.strike && frame.right>0) {
+        pad.set(frame.rightPointX,frame.y+frame.rightPointY,frame.rightPointZ);
+        loadAxis.set(-frame.rightForceX/frame.right,1,-frame.rightForceZ/frame.right);
+        popLoad=.12*frame.right/1000*ease((t-model.snap+60)/70);
+    }
+    contact::limits(t,body,soles,frame.y,initial,!refining && (planning || out),frame);
+    const double free=model.trick==1 ? 0 : clamp(min((t-model.release)/65,
+        flip ? ease((meet-t-60)/80) : ease((meet-t)/70)),0,1);
+    const double ground=clamp(max((model.snap-t)/100,(t-model.land)/70),0,1);
+    solve(body,soles,armMotion(t,body),free,ground,watch,rise,frame.y,initial,out,start);
+}
+
+static const Frame& prepare(double t) {
+    const Frame& frame=model.at(t);
+    seedAt(fitBody,fitFeet,frame,t);
+    return frame;
+}
+
+static void fit(bool raised) {
+    overhead=raised;
+    for (Link& l:links) l.flex.weight=.5;
+    trajectory::init(last,dt,model.strike);
+    coarse=trajectory::path;
+    planning=true;
+    for (int i=0;i<8;i++) armControls[i]->weight=mobility[i];
+    // Lower damping as the contacts close. A single step spans the
+    // entire trajectory, including both sides of takeoff and touchdown.
+    for (pass=0;pass<32;pass++) {
+        const double weight=.0002*pow(ease((pass-9)/18.0),3);
+        for (int i=0;i<=last;i++) {
+            const double t=min(i*dt,model.finish);
+            const Frame& frame=prepare(t);
+            double* knot=coarse+i*n;
+            poseAt(t,fitBody,fitFeet,frame,pass ? knot : nullptr,knot,i*n);
+            centroid(i*n,frame,fitBody.center,t,weight);
+            if (pass && pass<5 && t==i*dt) poseEffort(pose,frame,i,coarse,(i-1)*n,dt,footOffset);
+        }
+        const double decay=pow(.7,pass);
+        trajectory::advance(.036*decay+.0003,.002*decay+.00004);
+    }
+    planning=false;
+    // Keep the rate-limited hinge close to its fitted angle when
+    // closing the last millimetres of contact between samples.
+    for (Link& l:links) {
+        l.flex.weight=.03;
+        if (kick) for (Param* p:l.boot) p->weight=.08;
+        if (kick || model.trick>=4) {
+            l.tilt.weight=.02;
+            l.bend.weight=.04;
+        }
+    }
+    for (int i=0;i<8;i++) armControls[i]->weight=mobility[i]*.12;
+    for (int i=0;i<=last;i++) {
+        const double t=min(i*dt,model.finish);
+        const Frame& frame=prepare(t);
+        double* knot=coarse+i*n;
+        poseAt(t,fitBody,fitFeet,frame,knot,knot);
+    }
+}
+
+static void sample(Body& body,Sole* soles,double time,const Frame& frame) {
+    const double s=min(time/dt,last);
+    const int i=int(floor(s)), j=i<last ? i+1 : last;
+    const double u=s-i;
+    const int a=(i ? i-1 : 0)*n, b=(j<last ? j+1 : last)*n;
+    const bool cubic=time>model.release+dt && time<model.land-dt;
+    for (int k=0;k<n;k++) {
+        const double x=coarse[i*n+k], y=coarse[j*n+k];
+        seed[k]=cubic ? x+(y-x)*u*u*(3-2*u)+.5*u*(1-u)*((1-u)*(y-coarse[a+k])-u*(coarse[b+k]-x))
+            : x*(1-s+i)+y*(s-i);
+    }
+    contact::join(time,coarse,seed);
+    poseAt(time,body,soles,frame,seed);
+}
+
+// A nearest-point solve has two disconnected routes around a knee.
+// Check between knots too, and choose one route for the whole motion.
+static double penetration() {
+    double worst=0;
+    for (double t=model.release;t<meet;t+=dt/2.0) {
+        const Frame& frame=prepare(t);
+        sample(fitBody,fitFeet,t,frame);
+        for (int i=0;i<2;i++) {
+            clearArm(i,6);
+            worst=max(worst,-r[6]);
+        }
+    }
+    return worst;
+}
+
+// The next trajectory uses the same workspace. Retain only the knots
+// needed to compare routes or sample the selected route on a finer mesh.
+static void saveCoarse() {
+    if (coarse!=saved) __builtin_memcpy(saved,coarse,(last+1)*n*sizeof(double));
+    coarse=saved;
+}
+
+static void fitMotion() {
+    fit(false);
+    contact::joins(n);
+    const double gap=penetration();
+    if (gap>.009) {
+        saveCoarse();
+        fit(true);
+        if (penetration()>=gap) coarse=saved;
+    }
+    // The shooting model only needs the coarse collocation stencil.
+    if (!model.refine) return;
+    // Interpolation and closure at a non-knot strike can change angular
+    // momentum. Re-solve on the inverse-dynamics grid with the already
+    // joined stations fixed, not a second independent fit per frame.
+    for (Track& track:tracks) {
+        if (track.fineWeight) track.weight=track.fineWeight;
+        // Preserve the link accelerations through the transfer even
+        // when the pressure handoff falls between planning knots.
+        if (ollie && track.orientation) track.weight*=2;
+        // A short heel-to-guide transfer mustn't move the correction
+        // into a jerk at the spine or the shoulder sockets.
+        if (heelCatch && (track.orientation==&chest || track.orientation==&armPose[0].clavicle ||
+            track.orientation==&armPose[1].clavicle)) track.weight=.06;
+        if (ollie || flip) for (Arm& arm:armPose) {
+            if (track.direction==&arm.upper || track.direction==&arm.fore) {
+                track.weight=.02;
+                track.speed=flip ? 14 : 24;
+                break;
+            }
+        }
+    }
+    saveCoarse();
+    trajectory::init(model.finish,1,model.strike);
+    double* dense=trajectory::path;
+    for (int t=0;t<=model.finish;t++) {
+        const Frame& frame=prepare(t);
+        sample(fitBody,fitFeet,t,frame);
+        for (const Param* p:params) dense[t*n+p->index]=p->value;
+    }
+    for (Link& l:links) {
+        l.flex.weight=.5;
+        l.flex.rate/=dt; l.tilt.rate/=dt; l.bend.rate/=dt;
+    }
+    planning=true;
+    refining=true;
+    const int iterations=shove ? 24 : kick ? 14 : ollie || heelCatch ? 12 : 5;
+    const double momentumWeight=shove ? .06 : heelCatch ? .02 : .005;
+    for (int j=0;j<iterations;j++) {
+        for (int t=0;t<=model.finish;t++) {
+            const Frame& frame=prepare(t);
+            poseAt(t,fitBody,fitFeet,frame,dense+t*n,dense+t*n,t*n);
+            centroid(t*n,frame,fitBody.center,t,momentumWeight);
+        }
+        trajectory::advance(.003,.01);
+    }
+    planning=false;
+    refining=false;
+    for (Link& l:links) {
+        l.flex.weight=.009;
+        l.tilt.weight=.01;
+        l.bend.weight=.012;
+    }
+}
+} // namespace projection
+
+void initBalance() {
+    projection::init();
+    projection::initSchedule();
+    projection::fitMotion();
+}
+
+void projectBody(Body& body,Sole* soles,double t) {
+    const Frame& frame=model.at(t);
+    if (model.refine) projection::poseAt(t,body,soles,frame,trajectory::path+round(t)*params.length);
+    else projection::sample(body,soles,t,frame);
+    body.pelvis.copy(pose.root);
+    for (const Link& l:pose.links) {
+        Leg& leg=body.legs[l.i];
+        leg.hip.copy(pose.root).add(l.offset);
+        leg.knee.copy(leg.hip).add(l.thigh);
+        leg.ankle.copy(leg.knee).add(l.shin);
+        leg.flex=l.flex.value; leg.bank=-l.tilt.value; leg.bend=l.bend.value;
+        leg.heel.copy(leg.ankle);
+        leg.toe.copy(l.rig.toe).applyQuaternion(l.foot).add(leg.ankle);
+        soles[l.i].position.copy(l.ball);
+        soles[l.i].quaternion.copy(l.foot);
+    }
+}
+} // namespace rider

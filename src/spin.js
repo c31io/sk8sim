@@ -1,5 +1,4 @@
 import { Quaternion, Vector3 } from 'three/webgpu';
-import { collocate } from './actuation.js';
 import { profile } from './geometry.js';
 
 const phases=[.1,.5,.9]; // same support knots as collocate()
@@ -88,7 +87,7 @@ export function spinFlight(trick,seed,evaluate) {
   const first=body.pulses.findIndex(p=>p.strike);
   const strokes=body.pulses.slice(first).concat(body.returns);
   const origin=phases.length*first;
-  collocate(body,strokes,optimizer.supports.subarray(origin*optimizer.supportSize));
+  optimizer.collocate(strokes,optimizer.supports.subarray(origin*optimizer.supportSize));
   // Squared normalized moment plus squared normalized joint power. Freeze
   // the measured 1 ms speeds in this local model; trial moments still vary
   // with both the contact wrench and the projected posture.

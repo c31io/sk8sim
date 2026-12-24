@@ -1,9 +1,20 @@
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
 
 mkdirSync('public', { recursive: true });
-execFileSync('clang', [
-  '--target=wasm32', '-std=c17', '-Wall', '-Wextra', '-Werror', '-O3',
-  '-ffreestanding', '-nostdlib', '-Wl,--no-entry', '-Wl,--strip-all',
-  'src/physics.c', '-o', 'public/physics.wasm',
-], { stdio: 'inherit' });
+const temp=mkdtempSync(join(tmpdir(),'sk8sim-'));
+const flags=['--target=wasm32','-Wall','-Wextra','-Werror','-O3','-mbulk-memory','-ffreestanding','-nostdlib'];
+function clang(...args) {
+  execFileSync('clang',[...flags,...args],{stdio:'inherit'});
+}
+try {
+  const board=join(temp,'physics.o');
+  clang('-std=c17','-c','src/physics.c','-o',board);
+  clang('-std=c++20','-fno-exceptions','-fno-rtti','-fno-threadsafe-statics',
+    '-Wl,--no-entry','-Wl,--strip-all','-Wl,--export=__wasm_call_ctors','-Wl,-z,stack-size=524288',
+    board,'src/body.cpp','-o','public/physics.wasm');
+} finally {
+  rmSync(temp,{recursive:true,force:true});
+}
