@@ -64,7 +64,7 @@ static void initTracks() {
         // Brace the long links through the two-foot scoop; the ankle
         // and clavicle must remain free to articulate relative to them.
         track(l.upper,l.chain,shove ? .03 : .003,shove ? 12 : 0,shove);
-        track(l.lower,shank,shove ? .19 : .010,0,shove).fineWeight=shove ? .22 : 0;
+        track(l.lower,shank,shove ? .19 : .010,0,shove).fineWeight=shove ? .22 : flip && !kick ? .03 : 0;
         Arm& arm=armPose[l.i];
         track(arm.clavicle,joints(arm.raise,arm.retract),shove ? .14 : .012,shove ? 26 : 0);
         auto rotations=joints(arm.swing,arm.reach);
@@ -131,7 +131,7 @@ static void poseAt(double t,Body& body,Sole* soles,const Frame& frame,const doub
         // flight. A scoop is already returning as the rear toe lets go.
         const double phase=(t-toeRelease)/(g.meet-toeRelease);
         const double recovery=ease(heelCatch ? 2*phase-1 : phase);
-        l.tracking=(heelCatch ? 1.4 : .42)*recovery*recovery*(1-rise);
+        l.tracking=(heelCatch ? 1.7 : .42)*recovery*recovery*(1-rise);
         // Slow the rear boot as the heel catch approaches without
         // welding its orientation to the incoming grip in mid-air.
         if (heelCatch && refining && l.i) {
@@ -312,13 +312,13 @@ static void fitMotion() {
         // Preserve the link accelerations through the transfer even
         // when the pressure handoff falls between planning knots.
         if (ollie && track.orientation) track.weight*=2;
-        // A short heel-to-guide transfer mustn't move the correction
-        // into a jerk at the spine or the shoulder sockets.
-        if (heelCatch && (track.orientation==&pelvis || track.orientation==&chest || track.orientation==&armPose[0].clavicle ||
-            track.orientation==&armPose[1].clavicle)) track.weight=.06;
+        // Don't transfer a corrected shin rotation into a whip of the
+        // trunk or arms during the pop and heel-to-guide handoff.
+        if (heelCatch && (track.orientation==&pelvis || track.orientation==&chest ||
+            track.orientation==&armPose[0].clavicle || track.orientation==&armPose[1].clavicle)) track.weight=.16;
         if (ollie || flip) for (Arm& arm:armPose) {
             if (track.direction==&arm.upper || track.direction==&arm.fore) {
-                track.weight=.02;
+                track.weight=heelCatch ? .06 : .02;
                 track.speed=flip ? 14 : 24;
                 break;
             }
@@ -344,7 +344,10 @@ static void fitMotion() {
         for (int t=0;t<=model.finish;t++) {
             const Frame& frame=prepare(t);
             poseAt(t,fitBody,fitFeet,frame,dense+t*n,dense+t*n,t*n);
-            centroid(t*n,frame,fitBody.center,t,momentumWeight);
+            // Match the extra push-off resistance with tighter momentum
+            // closure, easing back to the landing cost as both feet seat.
+            const double transfer=heelCatch ? .01*ease((model.land-t)/150) : 0;
+            centroid(t*n,frame,fitBody.center,t,momentumWeight+transfer);
         }
         trajectory::advance(.003,.01);
     }

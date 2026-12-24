@@ -35,7 +35,8 @@ V loadAxis,pad,acrossPush;
 // Two ankle positions, two arm/leg and two arm/head gaps, two hip and
 // two shoulder envelopes, two pop lever components, knee separation,
 // two rail clearances, two knee tracking rows, four free-sole tilt
-// components and up to four style rows. Pop and recovery don't overlap.
+// components, five style rows and two pop alignment rows. Pop and
+// recovery don't overlap.
 double r[maxRows], A[maxRows][maxRows+1];
 
 void angle(Param& p,double low,double high,double weight) {
@@ -389,7 +390,7 @@ int shoulderLimit(int i,int row) {
     const Arm& arm=armPose[i];
     V normal=X,along{};
     normal.applyQuaternion(chest).multiplyScalar(arm.side);
-    double gap=humerus*arm.upper.dot(normal)-(kick || shove ? .014 : 0);
+    double gap=humerus*arm.upper.dot(normal)-(flip || shove ? .014 : 0);
     if (gap>=0) return row;
     clearRow(row);
     along.crossVectors(arm.upper,normal).multiplyScalar(humerus);
@@ -399,6 +400,7 @@ int shoulderLimit(int i,int row) {
     swivel.jac[row]=-along.y;
     r[row]=gap;
     if (shove) scaleRows(row,row+1,4);
+    else if (flip && !kick) scaleRows(row,row+1,2);
     return row+1;
 }
 // Soft directions in the travel frame. They act on the actual femur
@@ -485,11 +487,26 @@ int flickStyle(int row) {
         row=guideHeading(row,lead,flickPlane,-1,.75*flick);
         return direction(row,lead,lead.shin,X,-.48+.64*followThrough,.56*flick);
     }
+    // The ankle and knee hinge axes differ by axial twist and bank,
+    // not plantarflexion. Resist both on the extending pop leg. The
+    // guide still needs to bank onto its outside edge for the heel.
+    if (extension) {
+        const double weight=.95*extension;
+        Param* axes[]={&rear.twist,&rear.tilt};
+        for (Param* p:axes) {
+            clearRow(row);
+            p->jac[row]=weight;
+            r[row++]=weight*p->value;
+        }
+    }
     // Open both knees into the heel stroke, the guide leading. As
     // the foot passes the knee it is the shin that reaches forward.
     row=direction(row,lead,lead.shin,X,.26,.9*flick*followThrough);
     row=direction(row,lead,lead.thigh,X,.125,.8*flick);
     row=direction(row,rear,rear.thigh,X,.075,.40*flick);
+    // Keep a small forward knee lead as the leg opens. Otherwise the
+    // solver can satisfy both axes by turning the whole leg back.
+    if (rear.thigh.x<.03) row=direction(row,rear,rear.thigh,X,.03,6*flick*extension);
     // Near extension, the rear thigh barely moves when the knee
     // swivels. Couple the two hinge axes through the outgoing flick,
     // leaving their common turn free.

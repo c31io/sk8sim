@@ -90,6 +90,15 @@ function execute(trick) {
       shoe(1-pop)>pressure(1-pop) && pressure(1-pop)>0,`${id}: stagger the balls and counterload the heel side`);
     // The drive impulses balance across the deck, not each instant of the push.
     near(pressure(0),-pressure(1));
+    // Compare the hinge axes in 3D. Projecting the toe onto the floor
+    // confuses plantarflexion with a change of heading at full reach.
+    const ankleAxis=new Vector3();
+    for (let t=run.snap;t<=Math.ceil(run.strike);t++) {
+      const link=checkBody(run,t).articulation.links[pop];
+      ankleAxis.set(-1,0,0).applyQuaternion(link.foot);
+      const misalignment=ankleAxis.angleTo(link.flex.axis)*deg;
+      assert.ok(misalignment<18,`${id}: rear knee and ankle diverged ${misalignment}° at ${t} ms`);
+    }
     // As the rear leg tucks and opens for the catch, the knee should
     // sweep back once, not dart toward the nose and reverse. Measure
     // in the rider's frame so travel and board drift cancel out.
