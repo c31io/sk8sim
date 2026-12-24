@@ -228,11 +228,11 @@ export function momentumPlots(model,{x,bands,ticks}) {
     let svg=bands+ticks;
     for (const n of [-1,0,1]) {
       const y=58-50*n;
-      svg+=`<path d="M37 ${y}H322" stroke="${n?'#e2e4ee':'#b2b7c8'}"/><text x="30" y="${y+4}" text-anchor="end">${limit*n}</text>`;
+      svg+=`<path d="M37 ${y}H322" stroke="${n?'var(--line)':'#aaa'}"/><text x="30" y="${y+4}" text-anchor="end">${limit*n}</text>`;
     }
     svg+=`<g class="traces" transform="translate(0 58) scale(1 ${-50/limit})">`;
     for (let j=0;j<3;j++) svg+=`<path d="${lines[3*i+j]}" vector-effect="non-scaling-stroke"/>`;
-    svg+='</g><path class="moment-cursor" d="M0 5V111" stroke="#55546a" stroke-dasharray="3 2"/>';
+    svg+='</g><path class="moment-cursor" d="M0 5V111" stroke="var(--ink)" stroke-dasharray="3 2"/>';
     panel.innerHTML=`<div><strong>${name}</strong><span class="axes"><b></b><b></b><b></b></span></div>
       <svg role="img" aria-label="${name} angular momentum over elapsed milliseconds" viewBox="0 0 340 136">${svg}</svg>`;
     return {cursor:panel.querySelector('.moment-cursor'),values:panel.querySelectorAll('b')};

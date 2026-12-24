@@ -13,7 +13,7 @@ import { proofLoad, stockStiffness, steering } from './trucks.js';
 const $ = selector => document.querySelector(selector);
 const icons = {UserRound, Info, Footprints, Maximize, Orbit, Play, Pause, RotateCcw,
   ArrowUpFromLine, ChevronDown, SlidersHorizontal, Activity, ListOrdered, X, Box};
-const colors = ['#6b4af3','#e76823','#242637'];
+const colors = ['#6042da','#c84d10','#191919'];
 const descriptions = ['Jump clear while the board keeps rolling', 'Pop and level the board in the air',
   'Toe flick forward and down · heel-side roll', 'Heel flick forward and down · toe-side roll',
   'Rear foot heel-side · 180° frontside', 'Rear foot toe-side · 180° backside'];
@@ -184,9 +184,9 @@ function drawEffort(model) {
   const step=unit*Math.max(1,Math.ceil((high-low)/(4*unit)));
   const min=Math.floor(low/step)*step, max=Math.max(min+step,Math.ceil(high/step)*step);
   const y = n => 111 - (n-min)*100/(max-min);
-  let svg = transfer ? `<rect x="${x(snap)}" y="6" width="${x(snap+transfer)-x(snap)}" height="105" fill="#e7e1ff"/>` : '';
+  let svg = transfer ? `<rect x="${x(snap)}" y="6" width="${x(snap+transfer)-x(snap)}" height="105" fill="var(--transfer)"/>` : '';
   for (const {start,end} of compressed) {
-    svg+=`<rect x="${x(start)}" y="6" width="${x(end)-x(start)}" height="105" fill="#eef1f6"/>`;
+    svg+=`<rect x="${x(start)}" y="6" width="${x(end)-x(start)}" height="105" fill="var(--wash)"/>`;
   }
   const bands=svg;
   let labelEdge=0;
@@ -205,10 +205,10 @@ function drawEffort(model) {
   if (caught<land) label(caught,recovery);
   if (rolling>land) {
     label((land+rolling)/2,'Landing');
-    svg+=`<path d="M${x(land)} 5V111" stroke="#858ba2" stroke-dasharray="2 3"/>`;
+    svg+=`<path d="M${x(land)} 5V111" stroke="#858585" stroke-dasharray="2 3"/>`;
   }
   for (let n=min;n<=max;n+=step) {
-    svg += `<path d="M37 ${y(n)}H322" stroke="${n?'#e2e4ee':'#b2b7c8'}" stroke-dasharray="${n?'3 3':'none'}"/><text x="29" y="${y(n)+4}" text-anchor="end">${n}</text>`;
+    svg += `<path d="M37 ${y(n)}H322" stroke="${n?'var(--line)':'#aaa'}" stroke-dasharray="${n?'3 3':'none'}"/><text x="29" y="${y(n)+4}" text-anchor="end">${n}</text>`;
   }
   const tick=t=>`<text x="${x(t)}" y="130" text-anchor="middle">${t}</text>`;
   let ticks=tick(0);
@@ -231,7 +231,7 @@ function drawEffort(model) {
     svg+=`<path d="${path}" fill="none" stroke="${colors[i]}" stroke-width="${i===2?1.7:2.2}" stroke-linejoin="round" stroke-dasharray="${i===1?'5 3':'none'}"/>`;
   });
   if (!finish) svg+=`<circle cx="${x(0)}" cy="${y(values[1]+values[2])}" r="3" fill="${colors[2]}"/>`;
-  $('#chart').innerHTML = `<svg role="img" aria-label="Downward foot force in newtons over elapsed milliseconds" viewBox="0 -13 340 149">${svg}<path id="cursor" d="M0 5V111" stroke="#55546a" stroke-dasharray="3 2"/></svg>`;
+  $('#chart').innerHTML = `<svg role="img" aria-label="Downward foot force in newtons over elapsed milliseconds" viewBox="0 -13 340 149">${svg}<path id="cursor" d="M0 5V111" stroke="var(--ink)" stroke-dasharray="3 2"/></svg>`;
   const cursor = $('#cursor');
   return {x,bands,ticks,seek(t,f) {
     cursor.setAttribute('transform',`translate(${x(t)},0)`);
