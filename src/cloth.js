@@ -286,7 +286,11 @@ export function clothMotion(bones,locks,model,poseBody) {
       // Carry the free length clear of the ground through compression.
       // Let it settle into its bind curve as the rider stands.
       const rise=model.landing ? Math.min(1,Math.max(0,(t-model.landing.rolling)/model.landing.rise)) : 0;
-      tailFrame.multiply(turn.setFromAxisAngle(lateral,.52*(1-rise*rise*(3-2*rise))));
+      // Elevation is in the vertical plane behind the stance. Using
+      // the hiked hip axis for it swings the tip across the skater.
+      direction.set(0,0,-1).applyQuaternion(tailFrame);
+      const pitch=Math.asin(Math.max(-1,Math.min(1,direction.y)));
+      tailFrame.copy(orientation).multiply(turn.setFromAxisAngle(lateral,pitch+.52*(1-rise*rise*(3-2*rise))));
       for (const {root,anchor} of panels) root.getWorldPosition(anchor).add(offset);
     }
     for (const strip of panels) advance(strip,sample);

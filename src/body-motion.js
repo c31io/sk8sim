@@ -3,6 +3,7 @@ import { balanceMass, bodyFrame, legSolver, momentumSolver } from './legs.js';
 import { gripPlan } from './grips.js';
 import { planFlight } from './flight.js';
 import { skeleton } from './skeleton.js';
+import { upperPositions } from './centroid.js';
 import { obstacleClearance } from './obstacle.js';
 
 const soles=()=>[0,1].map(()=>({position:new Vector3(),quaternion:new Quaternion()}));
@@ -74,8 +75,15 @@ export function bodyMotion(model) {
       }
       const start=Math.max(0,time-1), stop=Math.min(model.finish,time+1);
       sample(prev,scratch,model.at(start,other),start,project);
+      if (project) upperPositions(prev.articulation,prev.center,prev.points);
       sample(next,scratch,model.at(stop,other),stop,project);
+      if (project) upperPositions(next.articulation,next.center,next.points);
       sample(body,feet,frame,time,project);
+      if (project) {
+        const {humerus,forearm}=body.articulation;
+        body.armFraction=humerus/(humerus+forearm);
+        upperPositions(body.articulation,body.center,body.points);
+      }
       momentum(body,prev,next,(stop-start)/1000,frame);
       return body;
     };

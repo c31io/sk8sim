@@ -1,3 +1,4 @@
+import { Quaternion, Vector3 } from 'three/webgpu';
 import { contactHull, panels } from './geometry.js';
 import { shooting } from './shooting.js';
 import { steering, progression, axleInertia, dampingRatio, stockStiffness, wheelGap } from './trucks.js';
@@ -7,7 +8,7 @@ const fields = ['x','y','z','qx','qy','qz','qw','vx','vy','vz','lx','ly','lz',
   'leftPointX','leftPointY','leftPointZ','rightPointX','rightPointY','rightPointZ',
   'leftForceX','leftForceZ','rightForceX','rightForceZ',
   'riderX','riderY','riderZ','riderVx','riderVy','riderVz','riderLx','riderLy','riderLz',
-  'tailLean','tailRate','noseLean','noseRate','tailLoad','noseLoad','maxLean','groundX','groundY','groundZ',
+  'tailLean','tailRate','noseLean','noseRate','tailLoad','noseLoad','maxLean',
   'leftTwist','rightTwist'];
 
 const loads = fields.indexOf('left');
@@ -67,6 +68,45 @@ export async function dynamics(bytes) {
   panels(view(wasm.airfoil(),64*7));
   contactHull(view(wasm.probes(),18*4));
   const {at,gripDirection}=boardSamples(raw);
+  // Two planted shoes leave one undetermined force: equal and opposite
+  // traction along the line joining the pressure points. It produces
+  // exactly zero resultant AND zero couple on each body. Resolve it from
+  // the fitted hips before inverse dynamics, with no change to the flight.
+  function distribute(model) {
+    const f={}, feet=[0,1].map(()=>({position:new Vector3(),quaternion:new Quaternion()}));
+    const span=new Vector3(), arm=new Vector3(), force=new Vector3(), slope=new Vector3();
+    for (let t=model.snap;t<model.snap+model.overlap && t<=model.finish;t++) {
+      at(t,f);
+      if (!f.left || !f.right) continue;
+      const {legs}=model.poseAt(feet,f,t);
+      span.set(f.leftPointX-f.rightPointX,f.leftPointY-f.rightPointY,f.leftPointZ-f.rightPointZ);
+      // Minimize the sum of squared hip moments |r × (F ± k d)|².
+      // Reserve enough friction even for the shoe losing normal load.
+      let moment=0, stiffness=0, room=Infinity;
+      for (let i=0;i<2;i++) {
+        if (i) {
+          arm.set(f.rightPointX,f.y+f.rightPointY,f.rightPointZ);
+          force.set(f.rightForceX,-f.right,f.rightForceZ);
+        } else {
+          arm.set(f.leftPointX,f.y+f.leftPointY,f.leftPointZ);
+          force.set(f.leftForceX,-f.left,f.leftForceZ);
+        }
+        room=Math.min(room,-.8*force.y-Math.hypot(force.x,force.z));
+        arm.sub(legs[i].hip);
+        slope.crossVectors(arm,span);
+        moment+=(i ? 1 : -1)*slope.dot(arm.cross(force));
+        stiffness+=slope.lengthSq();
+      }
+      if (room<=0 || !stiffness) continue;
+      const cap=room/(Math.hypot(span.x,span.z)+.8*Math.abs(span.y));
+      const u=Math.min(1,(t-model.snap)/8);
+      span.multiplyScalar(u*u*(3-2*u)*Math.max(-cap,Math.min(cap,moment/stiffness)));
+      const j=t*fields.length;
+      raw[j+loads]-=span.y; raw[j+loads+1]+=span.y;
+      raw[j+shear]+=span.x; raw[j+shear+1]+=span.z;
+      raw[j+shear+2]-=span.x; raw[j+shear+3]-=span.z;
+    }
+  }
   function integrate(pulses,duration,resume=0,trial=false,linear=false) {
     pulses.forEach(({start,width,point,force,foot=0,strike=false,flat=false,curve,scoop,passive,slide=0,rise=0,across=0,brakeRadius=0},i) => {
       if (curve) {
@@ -87,7 +127,7 @@ export async function dynamics(bytes) {
     const damping=2*dampingRatio*Math.sqrt(stiffness*axleInertia);
     initial.set([...position,...velocity,...momentum,...orientation,rolling,restitution,gravity,...wind,density,riderMass,gripUntil,...riderOffset,
       stiffness,progression,axleInertia,damping,steering,carve]);
-    return {strike:integrate(pulses,duration),at,raw,duration,integrate,gripDirection,optimizer,
+    return {strike:integrate(pulses,duration),at,raw,duration,integrate,gripDirection,optimizer,distribute,
       snapshot:finish=>raw.slice(0,(finish+1)*fields.length),
       flight:(contacts,end,linear)=>integrate(contacts,end,0,true,linear)};
   };

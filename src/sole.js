@@ -29,7 +29,7 @@ const relative=new Quaternion();
 function separation(p) {
   return p.y-profile(p.x,p.z)-.006;
 }
-export function rimClearance(position,rotation,inverse,deckY,scale,length,lever,finite=false) {
+export function rimClearance(position,rotation,inverse,deckY,scale,length,lever,finite=false,blend=0) {
   origin.copy(position);
   origin.y-=deckY;
   origin.applyQuaternion(inverse);
@@ -54,7 +54,14 @@ export function rimClearance(position,rotation,inverse,deckY,scale,length,lever,
     }
     if (candidate) {
       const d=separation(candidate);
-      if (d<gap) {
+      // A free sole approaching the grip can rock from heel to toe in
+      // one sample. Round the minimum conservatively and differentiate
+      // the same blend for the contact lever. Loaded contacts stay exact.
+      if (blend && Math.abs(d-gap)<blend) {
+        const w=.5+.5*(gap-d)/blend;
+        lever.multiplyScalar(1-w).addScaledVector(candidate,w).addScaledVector(origin,-w);
+        gap-=blend*w*w;
+      } else if (d<gap) {
         gap=d;
         if (lever) lever.subVectors(candidate,origin);
       }

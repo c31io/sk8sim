@@ -101,7 +101,7 @@ export function spinFlight(trick,seed,evaluate) {
       r.push(f.pitch/.008,f.roll/.02,(f.pitch+.002)/.0008);
     }
     at(catchTime,f);
-    r.push(f.vy/(shove ? .008 : .32),f.pitch/(shove ? .008 : .11));
+    r.push(f.vy/(shove ? .008 : .32),f.pitch/(shove ? .002 : .11));
     if (shove) {
       r.push(f.roll/.01);
       // Keep the free turn and the front-foot catch in the same plane.
@@ -110,7 +110,7 @@ export function spinFlight(trick,seed,evaluate) {
         r.push(f.pitch/.08,f.roll/.08);
       }
       at(stop,f);
-      r.push(Math.sin(f.yaw)/.004,f.pitch/.016,f.roll/.016);
+      r.push(Math.sin(f.yaw)/.004,f.pitch/.002,f.roll/.003);
     }
     let knot=origin, index=0;
     for (let i=first;i<m.pulses.length+returns.length;i++) {
@@ -133,6 +133,6 @@ export function spinFlight(trick,seed,evaluate) {
     }
     rows=r.length;
   }
-  optimizer.shoot(controls,residual,shove ? 8 : 3);
+  optimizer.shoot(controls,residual,shove ? 16 : 3);
   return commands;
 }

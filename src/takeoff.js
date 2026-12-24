@@ -26,7 +26,7 @@ function unload(u) {
   return u>=1 ? 0 : 1-u**5*(6-5*u);
 }
 
-export function takeoff(weight,impulse,share,lead,peak,trick) {
+export function takeoff(weight,impulse,share,lead,peak,trick,support) {
   const transfer=snap+overlap, release=popWidth-overlap;
   const duration=trick ? snap+popWidth : transfer;
   // A shove retains a small fraction of toe pressure into the rebound.
@@ -37,16 +37,60 @@ export function takeoff(weight,impulse,share,lead,peak,trick) {
   const rear=!trick ? jumpRear : trick===1 ? ollie : trick>=4 ? shove : flip;
   const front=new Float64Array(2*(duration+follow)), back=new Float64Array(front.length);
   const frontShare=lead ? 1-share : share;
+  // Unload the standing bias as active extension builds. Account for
+  // its exact midpoint-sampled area in the impulse split below.
+  const preload=weight*((lead ? 1-support : support)-.5);
+  const engage=80;
   for (let i=0;i<2*transfer;i++) {
     const t=i*.5+.25, blend=t<snap ? 0 : ease((t-snap)/overlap);
-    front[i]=(weight+extra*guide(t))*frontShare*(1-blend);
-    back[i]=(weight+extra*rear(t))*(1-frontShare)*(1-blend)+peak*blend;
+    const a=guide(t), b=rear(t);
+    const staticLoad=t<engage ? preload*(1-ease(t/engage)) : 0;
+    front[i]=(weight+extra*a)*.5*(1-blend)+staticLoad;
+    back[i]=(weight+extra*b)*.5*(1-blend)+peak*blend-staticLoad;
+    // Bring the two drives closer in time for the straight ollie.
+    // The profiles have equal areas: neither lift nor share changes.
+    if (trick===1) {
+      const change=.2*extra*(a-b)*.5*(1-blend);
+      front[i]-=change;
+      back[i]+=change;
+    }
   }
   for (let i=2*transfer;i<back.length;i++) {
     const t=i*.5+.25-transfer;
     let kick=unload(t/release);
     if (follow) kick+=fraction*(unload(t/(release+follow))-kick);
     back[i]=peak*kick;
+  }
+  // Redistribute the shared impulse while BOTH shoes bear load. No
+  // change to total lift, snap, or the single-support part of the push.
+  const bias=frontShare-.5-preload*engage*.5/(weight*(snap+overlap/2)+extra);
+  if (bias) {
+    // The scoop has a later crest. Putting the entire correction on
+    // the guide early would wind up the torso before the pop.
+    const power=trick===1 ? 4.5 : trick>=4 ? 6 : 3;
+    const count=2*snap;
+    let remaining=2*bias*(weight*(snap+overlap/2)+extra);
+    // If a shoe unloads at an extreme slider setting, move the
+    // unassigned impulse to samples that still have both contacts.
+    const source=bias>0 ? back : front;
+    while (Math.abs(remaining)>1e-7) {
+      let area=0;
+      for (let j=0;j<count;j++) if (source[j]) {
+        const u=(j+.5)/count;
+        area+=(front[j]+back[j])*u**power*(1-u)**2;
+      }
+      if (!area) break;
+      const impulse=remaining;
+      remaining=0;
+      for (let j=0;j<count;j++) if (source[j]) {
+        const u=(j+.5)/count;
+        const transfer=impulse*(front[j]+back[j])*u**power*(1-u)**2/area;
+        const move=Math.min(back[j],Math.max(-front[j],transfer));
+        front[j]+=move;
+        back[j]-=move;
+        remaining+=transfer-move;
+      }
+    }
   }
   return lead ? [back,front] : [front,back];
 }

@@ -1,5 +1,6 @@
 import { Quaternion, Vector3 } from 'three/webgpu';
 import { profile } from './geometry.js';
+import { upperPoints, massArms } from './centroid.js';
 import { thigh, shin, halfPelvis } from './anthropometry.js';
 
 // Segment mass fractions are per leg; the rest includes the pelvis,
@@ -46,7 +47,7 @@ function leg() {
 
 export function bodyFrame() {
   return {center:vec(),pelvis:vec(),legs:[leg(),leg()],upper:vec(),
-    legP:vec(),upperP:vec(),legL:vec(),upperL:vec(),upperSpin:vec()};
+    legP:vec(),upperP:vec(),legL:vec(),upperL:vec(),upperSpin:vec(),points:upperPoints()};
 }
 
 // Solve in shoe coordinates. The knee lies on the intersection circle of
@@ -421,6 +422,7 @@ export function canPlant(f,settings,grip,i,headingHand,bank=grip.bank??0) {
 // Endpoint velocities are relative to the COM, not the tracking camera.
 export function momentumSolver(mass) {
   const a=vec(),b=vec(),va=vec(),vb=vec(),tmp=vec(),cross=vec();
+  const weights=upperPoints();
   return (body,prev,next,dt,f)=>{
     const {legP,upperP,legL,upperL,upperSpin}=body;
     legP.set(0,0,0); legL.set(0,0,0);
@@ -439,8 +441,19 @@ export function momentumSolver(mass) {
       link(i,'knee','ankle',shinShare);
       link(i,'heel','toe',footShare);
     }
-    upperL.set(f.riderLx,f.riderLy,f.riderLz).sub(legL);
-    upperSpin.copy(upperL).add(cross.crossVectors(tmp.subVectors(body.upper,body.center),legP));
+    if (body.articulation) {
+      // Independent measurement, not the angular impulse left over
+      // after subtracting the legs. Samples own their endpoint data.
+      massArms(weights,body.points,body.armFraction);
+      upperL.set(0,0,0);
+      for (let i=0;i<weights.length;i++) {
+        va.subVectors(next.points[i],prev.points[i]);
+        upperL.addScaledVector(cross.crossVectors(weights[i],va),mass/dt);
+      }
+    }
+    // Desired spin for the arm planner, not a measurement of the arms.
+    upperSpin.set(f.riderLx,f.riderLy,f.riderLz).sub(legL)
+      .add(cross.crossVectors(tmp.subVectors(body.upper,body.center),legP));
     tmp.set(f.riderVx,f.riderVy,f.riderVz).multiplyScalar(mass);
     legP.addScaledVector(tmp,1-upperShare);
     upperP.subVectors(tmp,legP);

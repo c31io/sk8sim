@@ -39,7 +39,7 @@ export function preset(trick, shoe = .27) {
           : {side:'right',pop:false,x:-guideX,z:ballOffset[trick],angle:guideAngle}
   ];
   const landing = feet.map(({side}) => ({side,x:.205,z:trick>=4 ? 0 : .025,angle:9}));
-  return {...capacities,feet,landing,hand:1,shoe,share:.5,popScale:1,travelScale:1,spinScale:1,guideScale:1,
+  return {...capacities,feet,landing,hand:1,shoe,share:null,popScale:1,travelScale:1,spinScale:1,guideScale:1,
     catchScale:1,air:true,wind:0,crosswind:0,stiffness:stockStiffness,carve:0};
 }
 
@@ -61,8 +61,9 @@ function gripPoint(settings,i,hand,f,shove) {
   return foot;
 }
 
-function experiment(trick,settings,commands=inputs(trick)) {
-  const {feet,share,popScale,spinScale,guideScale,air,wind,crosswind,catchScale}=settings;
+function experiment(solve,trick,settings,commands=inputs(trick)) {
+  const {feet,popScale,spinScale,guideScale,air,wind,crosswind,catchScale}=settings;
+  const share=settings.share ?? .5;
   const pop = feet.findIndex(f => f.pop);
   const end = pop<0 ? 0 : Math.sign(feet[pop].x);
   const pulses = [];
@@ -81,16 +82,40 @@ function experiment(trick,settings,commands=inputs(trick)) {
   const jumpImpulse=riderMass*obstacleSpeed[trick];
   const force=pop<0 ? 0 : commands.snapForce*popScale;
   const lead=0;
-  const loads=takeoff(weight,jumpImpulse,share,lead,force,trick);
-  for (const [foot,curve] of loads.entries()) {
-    const {z,pop}=feet[foot];
+  for (const [foot,{z,pop}] of feet.entries()) {
     const x=feet[foot].x-(pop && end<0 ? tailPressure[trick] : 0);
     // On the heel setup, load the back toes opposite the guide midsole.
     // Equal drive impulses balance across the deck over the shared push.
     const offset=trick===3 ? (pop ? .04-commands.balance : commands.balance-.07) :
       pop ? -rearOffset[trick] : -ballOffset[trick];
     const center=Math.max(-.09,Math.min(.09,z+offset));
-    pulses.push({foot,start:0,width:curve.length/2,point:[x,.024+profile(x,center),center],force:[0,-1,0],curve});
+    pulses.push({foot,start:0,width:1,point:[x,.024+profile(x,center),center],force:[0,0,0],flat:true});
+  }
+  const front=pulses[0].point, rear=pulses[1].point;
+  const cx=(feet[0].x+feet[1].x)/2+(trick===1 ? .040 : 0);
+  const span=front[0]-rear[0];
+  const riderOffset=[cx,.018+crouch[trick],0];
+  const setup={riderMass,riderOffset,gripUntil:snap,velocity:[3.6,0,0],stiffness:settings.stiffness,
+    carve:settings.carve,wind:[wind,0,crosswind],density:air ? 1.225 : 0};
+  // A standing rider supports weight at the pressure points, not at
+  // the ball markers. Include the torque from rolling traction: a
+  // transfer dN changes the pitch moment by span*dN. Probe only the
+  // first half-step, before the drive or the carve has started.
+  let support=(cx-rear[0])/span;
+  for (let pass=0;pass<2;pass++) {
+    pulses[0].force[1]=-weight*support;
+    pulses[1].force[1]=-weight*(1-support);
+    riderOffset[2]=rear[2]+support*(front[2]-rear[2]);
+    const initial=solve({...setup,pulses,duration:0}).at(0);
+    support=Math.min(1,Math.max(0,support-2000*initial.riderLz/(span*weight)));
+  }
+  riderOffset[2]=rear[2]+support*(front[2]-rear[2]);
+  const loads=takeoff(weight,jumpImpulse,share,lead,force,trick,support);
+  for (const p of pulses) {
+    p.curve=loads[p.foot];
+    p.width=p.curve.length/2;
+    p.force[1]=-1;
+    p.flat=false;
   }
   // Transfer momentum while the shoe is still loaded, never during free
   // flight. The sign follows travel, not the end being popped. A hippie
@@ -140,12 +165,8 @@ function experiment(trick,settings,commands=inputs(trick)) {
         commands.front*catchScale,0,commands.frontSide*catchScale);
     }
   }
-  return {trick,pulses,returns,direction:1,end,lead,jumpImpulse,travel,snap,overlap,popWidth:pop<0 ? overlap : popWidth,duration:snap+1110,
-    // In a loaded squat the hips sit low but the trunk still carries
-    // most of the mass. Measure the start from the deck center.
-    riderMass,riderOffset:[(feet[0].x+feet[1].x)/2,.018+crouch[trick],(pulses[0].point[2]+pulses[1].point[2])/2],
-    gripUntil:snap,velocity:[3.6,0,0],stiffness:settings.stiffness,carve:settings.carve,
-    wind:[wind,0,crosswind],density:air ? 1.225 : 0};
+  return {trick,pulses,returns,direction:1,end,lead,jumpImpulse,travel,snap,overlap,share,popWidth:pop<0 ? overlap : popWidth,duration:snap+1110,
+    ...setup};
 }
 
 function analyze(run,config) {
@@ -495,6 +516,39 @@ function enforceLimits(plan) {
 
 export async function loadModel(bytes,ollieSearch) {
   const solve = await dynamics(bytes);
+  // Shoot the reference drive before fitting the airborne contacts.
+  // A transfer dJ changes pitch momentum by (xFront-xRear)*dJ.
+  // The ollie has a distinct release before the guide starts to drag.
+  // Cancel the pitch impulse there, not after the leveling stroke.
+  const drive=new Map();
+  function referenceDrive(trick) {
+    if (drive.has(trick)) return drive.get(trick);
+    const p=preset(trick);
+    p.share=.5;
+    const ollie=trick===1, stop=ollie ? snap+popWidth : snap+240;
+    for (let pass=0;pass<(ollie ? 4 : 2);pass++) {
+      const c=experiment(solve,trick,p), run=solve({...c,duration:stop});
+      const [a,b]=c.pulses;
+      let impulse=0;
+      for (let j=0;j<2*(snap+overlap);j++) impulse+=a.curve[j]+b.curve[j];
+      impulse=(impulse-(inputs(trick).snapForce??0)*overlap)/2000;
+      let leverage=(a.point[0]-b.point[0])*impulse;
+      let budget=run.at(stop).riderLz;
+      if (!ollie) {
+        // Overlapping strokes have no isolated pop endpoint. Weight
+        // the flight more heavily than the higher-inertia approach.
+        const f={}, approach=.20;
+        let integrated=0;
+        for (let t=0;t<stop;t++) integrated+=run.at(t,f).riderLz;
+        const flight=2000*Math.max(0,f.riderVy)/9.81;
+        budget=approach*integrated+(flight+(1-approach)*stop)*f.riderLz;
+        leverage*=stop+flight-approach*snap*4/7;
+      }
+      p.share=Math.min(.70,Math.max(.30,p.share-budget/leverage));
+    }
+    drive.set(trick,p.share);
+    return p.share;
+  }
   // Fit a reference effort, then perturb it open-loop just like the other
   // experiments. Don't silently rescue a disabled pop, guide or catch.
   let reference,stance;
@@ -516,10 +570,10 @@ export async function loadModel(bytes,ollieSearch) {
     const {shoe,landing}=settings;
     const key=[shoe,...landing.flatMap(p=>[p.x,p.z,p.angle])].join('/');
     if (key!==stance) {
-      const baseline={...preset(1,shoe),landing};
-      const launch=solve({...experiment(1,baseline),duration:snap+110});
+      const baseline={...preset(1,shoe),landing,share:referenceDrive(1)};
+      const launch=solve({...experiment(solve,1,baseline),duration:snap+110});
       reference=ollieFlight(launch,baseline,contacts=>{
-        const trial=experiment(1,baseline);
+        const trial=experiment(solve,1,baseline);
         applyContacts(trial,contacts,baseline);
         return assemble(trial,baseline);
       },ollieSearch);
@@ -533,8 +587,9 @@ export async function loadModel(bytes,ollieSearch) {
   function spinning(trick) {
     if (!spinPlans.has(trick)) {
       const baseline=preset(trick);
+      baseline.share=referenceDrive(trick);
       const fit=spinFlight(trick,inputs(trick),(commands,articulate=false)=>{
-        const model=assemble(experiment(trick,baseline,commands),baseline,articulate);
+        const model=assemble(experiment(solve,trick,baseline,commands),baseline,articulate);
         if (articulate) model.joints=jointDemand(model);
         model.obstacle=obstacleClearance(model);
         return model;
@@ -543,7 +598,7 @@ export async function loadModel(bytes,ollieSearch) {
     }
     return spinPlans.get(trick);
   }
-  function assemble(config,settings,articulate=true,record) {
+  function assemble(config,settings,articulate=true,record,refine=false) {
     const {trick}=config;
     const run=solve(config);
     let result=analyze(run,config);
@@ -556,15 +611,22 @@ export async function loadModel(bytes,ollieSearch) {
       drag,gripDirection:run.gripDirection};
     if (articulate) {
       Object.assign(model,takeoffPeaks(model));
-      model.poseAt=bodyMotion(model);
+      model.poseAt=bodyMotion({...model,refine});
+      // A scoop reserves transverse traction for after wheel release;
+      // its bent leg does not impose the straight thrust constraint.
+      if (refine && model.end && trick<4) {
+        run.distribute(model);
+        Object.assign(model,takeoffPeaks(model));
+      }
       if (record) model.frames=run.snapshot(model.finish);
     } else model.optimizer=run.optimizer;
     return model;
   }
   return (trick,settings=preset(trick),record) => {
-    const config=experiment(trick,settings,trick>=2 ? spinning(trick) : inputs(trick));
+    if (settings.share===null) settings={...settings,share:referenceDrive(trick)};
+    const config=experiment(solve,trick,settings,trick>=2 ? spinning(trick) : inputs(trick));
     if (trick===1) planOllie(config,settings);
-    const model=assemble(config,settings,true,record);
+    const model=assemble(config,settings,true,record,true);
     model.joints=jointDemand(model,record);
     model.obstacle??=obstacleClearance(model);
     return enforceLimits(model);

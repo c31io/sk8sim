@@ -2,11 +2,12 @@ import { Quaternion, Vector3 } from 'three/webgpu';
 import { bodyFrame, momentumSolver } from './legs.js';
 import { boardSamples } from './dynamics.js';
 import { jointSamples } from './actuation.js';
+import { upperPositions } from './centroid.js';
 
 // The solver reuses these vectors and quaternions. Bind their layout once,
 // then record the very samples used for inverse dynamics, not a second fit.
 function positions(body) {
-  return [body.center,...body.legs.flatMap(l=>[l.hip,l.knee,l.ankle,l.heel,l.toe])];
+  return [body.center,...body.legs.flatMap(l=>[l.hip,l.knee,l.ankle,l.heel,l.toe]),...body.points];
 }
 function layout(body,feet) {
   const a=body.articulation;
@@ -20,12 +21,15 @@ function layout(body,feet) {
 }
 
 export function recordRun(simulate,trick,settings) {
-  let channels,stride,poses;
+  let channels,stride,poses,armFraction;
   const model=simulate(trick,settings,(body,feet,t,finish)=>{
     if (!t) {
+      const {humerus,forearm}=body.articulation;
+      armFraction=humerus/(humerus+forearm);
       ({channels,stride}=layout(body,feet));
       poses=new Float64Array((finish+1)*stride);
     }
+    upperPositions(body.articulation,body.center,body.points);
     let offset=t*stride;
     for (const v of channels) {
       v.toArray(poses,offset);
@@ -40,12 +44,13 @@ export function recordRun(simulate,trick,settings) {
   // A stopped attempt and its requested motion share the same tables.
   function header({at,poseAt,gripDirection,requested,joints,frames,...data}) { return data; }
   const {frames,joints:{first,values}}=model;
-  return {frames,poses,first,values,run:header(model),requested:model.requested && header(model.requested)};
+  return {frames,poses,first,values,armFraction,run:header(model),requested:model.requested && header(model.requested)};
 }
 
-export function playback({run,requested,frames,poses,values,first}) {
+export function playback({run,requested,frames,poses,values,first,armFraction}) {
   const board=boardSamples(frames), joints=jointSamples(first,values);
   const body=bodyFrame(), prev=bodyFrame(), next=bodyFrame();
+  body.armFraction=armFraction;
   const before=positions(prev), after=positions(next), momentum=momentumSolver(run.riderMass);
   const feet=[0,1].map(()=>({position:new Vector3()}));
   body.articulation={root:body.pelvis,chest:new Quaternion(),pelvis:new Quaternion(),neck:new Quaternion(),

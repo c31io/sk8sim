@@ -22,7 +22,7 @@ try {
   assert.equal(await page.locator('canvas').getAttribute('data-backend'), 'webgpu', errors.join('\n'));
   await page.evaluate(() => document.fonts.ready);
   const stage = page.locator('.stage');
-  const settled=()=>page.locator('#tricks[aria-busy]').waitFor({state:'detached'});
+  const settled=()=>page.locator('#tricks[aria-busy]').waitFor({state:'detached',timeout:45000});
   const click=async name=>{
     await page.getByRole('button',{name,exact:true}).click();
     await settled();
@@ -59,6 +59,7 @@ try {
   assert.equal(await liveWork(),0);
   const support=await liveForce();
   assert.ok(Math.abs(support[2]-40*9.81)<1,'support body weight before driving');
+  assert.ok(support[0]>support[1],'kickflip accounts for the offset tail pressure and rolling grip');
   assert.deepEqual(await page.locator('#pushes text:visible').allTextContents(),[`L ${support[0]} N`,`R ${support[1]} N`]);
   assert.equal(await capacity.innerText(),'Within joint limits');
   assert.equal(await page.locator('#sequence').getByText('Roll away').count(),1);
@@ -215,6 +216,7 @@ try {
   await stage.screenshot({path:'.playwright/slide.png'});
   const flightTime=Number(await page.inputValue('#time'))+80;
   await page.fill('#time',String(flightTime));
+  const flightShoes=await pixels();
   const airborneWork=await liveWork(), flickWork=await phaseWork('Flick');
   assert.notEqual(flickWork[0],0,'the guide foot works during the flick');
   assert.deepEqual(await liveForce(),[0,0,0]);
@@ -271,8 +273,12 @@ try {
     'hide small momentum without hiding the centers');
   assert.ok(await rider.isVisible() && await board.isVisible());
   await page.fill('#time',String(flightTime));
-  assert.equal(await page.locator('#rider-overlay :is(.rider-l,.board-l):visible').count(),2);
+  assert.ok(await page.locator('#rider-overlay .board-l').isVisible());
+  assert.ok(await page.locator('#rider-overlay .rider-l').isHidden(),'balanced rider during free spin');
   assert.equal(await spinLength(),flipping,'restore the same vector after seeking');
+  await page.fill('#time','230');
+  assert.ok(await page.locator('#rider-overlay .rider-l').isVisible(),'front drive builds pitch momentum');
+  await page.fill('#time',String(flightTime));
   // The optional PMX is local-only. A slow first load must not switch
   // back over a more recent selection or restart the active trick.
   await click('Skater');
@@ -372,8 +378,12 @@ try {
   assert.ok(await stats.isHidden() && await rider.isHidden());
   await click('3D');
   assert.equal(await page.locator('#pushes text:visible').count(),0);
+  assert.deepEqual(await pixels(),flightShoes,'restore both shoes after switching displays');
+  // The rear sole turns edge-on to the 3D camera during the flick.
+  await click('Top');
   const clear=await pixels();
   assert.ok(clear.purple>800 && clear.orange>800,'both shoes stay visible as the deck flips');
+  await click('3D');
   await phase('Catch');
   assert.match(await page.locator('#pushes text:visible').textContent(),/^R/);
   await stage.screenshot({path:'.playwright/catch.png'});
@@ -411,6 +421,10 @@ try {
   await click('Energy');
   assert.equal(await energy.getByRole('rowheader',{name:'Catch'}).count(),0,'no catch work for a missed catch');
   await click('Ollie');
+  await page.fill('#time','0');
+  const [frontLoad,rearLoad,totalLoad]=await liveForce();
+  assert.ok(frontLoad>.60*totalLoad && rearLoad>.30*totalLoad,'ollie starts loaded toward the guide');
+  await stage.screenshot({path:'.playwright/ollie-support.png'});
   await phase('Strike');
   await stage.screenshot({path:'.playwright/ollie-drag.png'});
   const driveLabels=async ()=>(await page.locator('#pushes text:visible').allTextContents()).map(label=>parseFloat(label.slice(1)));
@@ -573,13 +587,17 @@ try {
   await click('Reset inputs');
   await click('Energy');
   await click('Hippie jump');
+  await click('Foot setup');
+  await click('Landing');
+  await adjust(page.getByRole('slider',{name:'Left · across'}),'Home');
   await click('Inputs & air');
   const spring=page.getByRole('slider',{name:'Bushing stiffness'});
   const stock=await spring.inputValue();
   await adjust(spring,'Home');
-  assert.ok(await page.locator('#bite').isVisible(),'very soft setup should bite');
+  assert.ok(await page.locator('#bite').isVisible(),'off-center landing on very soft trucks should bite');
   assert.equal(await page.inputValue('#time'),await page.locator('#time').getAttribute('max'));
   assert.equal(await page.locator('#sequence').getByText('Roll away').count(),0);
+  await click('Reset inputs');
   await click('Find softest landing setup');
   await page.waitForSelector('#fit-status:text(\"Softest tested\")');
   await settled();
@@ -597,15 +615,22 @@ try {
   const truckValue=id=>page.locator(id).innerText().then(parseFloat);
   assert.ok(await truckValue('#nose-steer')*await truckValue('#tail-steer')<0,'trucks steer oppositely');
   await player.screenshot({path:'.playwright/carve.png'});
+  // Inspect steering beyond the joint limit only in diagnostic mode.
+  assert.match(await capacity.innerText(),/^Stopped · (left|right) (ankle|knee) (speed|torque)/);
+  await page.check('#preview');
+  await settled();
+  assert.match(await capacity.innerText(),/^Requested only/);
   await phase('Bone');
   const carvedOffset=(await page.locator('#description').innerText()).match(/(\d+) mm (toe|heel) side of COM/);
-  // At full lean the lighter rider travels slightly farther toe-side
-  // than the board. The relative offset reverses, not the world travel.
-  assert.ok(carvedOffset && Number(carvedOffset[1])<Number(boneOffset[1]) && carvedOffset[2]==='heel');
+  // The rider travels with the board, then overtakes it at touchdown.
+  assert.ok(carvedOffset && Number(carvedOffset[1])<50 && carvedOffset[2]==='toe');
   assert.ok(await truckValue('#side-travel')>90,'board travel is distinct from the bone relative to the rider');
-  await phase('Wheel contact');
+  await phase('Landing');
+  assert.match(await page.locator('#description').innerText(),/heel side of COM/);
   assert.ok(await truckValue('#side-travel')>80,'carve carries sideways into wheel contact');
   await page.screenshot({path:'.playwright/steering.png',fullPage:true});
+  await page.uncheck('#preview');
+  await settled();
   await click('Reset inputs');
   await click('Energy');
   await click('Hippie jump');

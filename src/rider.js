@@ -50,7 +50,8 @@ function jointReadout() {
     <tbody>
       <tr><th scope="row">Legs</th><td></td><td></td><td></td></tr>
       <tr><th scope="row" class="upper">Upper body</th><td></td><td></td><td></td></tr>
-      <tr><th scope="row" class="total">Skater</th><td></td><td></td><td></td></tr>
+      <tr><th scope="row" class="total">From motion</th><td></td><td></td><td></td></tr>
+      <tr><th scope="row">From forces</th><td></td><td></td><td></td></tr>
     </tbody>
   </table>
   <table id="ankle-peaks" aria-label="Peak ankle loads">
@@ -60,7 +61,7 @@ function jointReadout() {
   </div>`;
   const [flex,bend,bank,...loads]=panel.querySelectorAll(':scope > table tbody tr');
   const [force,compression,shear]=loads.slice(channels.length);
-  const [legs,upper,total]=panel.querySelectorAll('#momentum tbody tr');
+  const [legs,upper,total,external]=panel.querySelectorAll('#momentum tbody tr');
   const state={};
   function value(cell,text) {
     if (cell.textContent!==String(text)) cell.textContent=text;
@@ -92,7 +93,8 @@ function jointReadout() {
     const {legL,upperL}=body;
     momentum(legs,legL.x,legL.y,legL.z);
     momentum(upper,upperL.x,upperL.y,upperL.z);
-    momentum(total,f.riderLx,f.riderLy,f.riderLz);
+    momentum(total,legL.x+upperL.x,legL.y+upperL.y,legL.z+upperL.z);
+    momentum(external,f.riderLx,f.riderLy,f.riderLz);
   };
 }
 

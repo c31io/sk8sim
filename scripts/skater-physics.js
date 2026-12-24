@@ -84,6 +84,12 @@ export async function checkSkater(attempt) {
   let minimum=Infinity;
   const arm=new Ray(), closest=new Vector3(), onLeg=new Vector3(), segment=new Line3();
   let armGap=Infinity;
+  const skull=new Vector3();
+  let headGap=Infinity;
+  function checkHead(a,b) {
+    segment.set(a,b).closestPointToPoint(skull,true,closest);
+    headGap=Math.min(headGap,closest.distanceTo(skull)-.140);
+  }
   function checkArm(a,b,hip,knee,ankle) {
     arm.origin.copy(a);
     arm.direction.subVectors(b,a).normalize();
@@ -288,6 +294,15 @@ export async function checkSkater(attempt) {
       assert.ok(tip.getWorldPosition(p).y>.27,`${tricks[k]}: tail ornament too close to ground at ${t} ms`);
       rig.bones.get('頭').getWorldQuaternion(rotation);
       const scalp=rig.bones.get('頭').getWorldPosition(offset);
+      // Use the displayed head rotation and the actual bent wrist and
+      // fingertip, independently of the solver's extended forearm proxy.
+      skull.set(0,.028,0).applyQuaternion(rotation).add(scalp);
+      for (const {a,b,c,d} of armLinks) {
+        checkHead(a,b);
+        checkHead(b,c);
+        checkHead(c,d);
+      }
+      assert.ok(headGap>=0,`${sample}: arm or hand penetrates the head by ${-headGap} m`);
       relativeTurn.copy(rotation).invert();
       for (const lock of locks) {
         lock.bone.getWorldQuaternion(bend).premultiply(relativeTurn);
@@ -453,6 +468,7 @@ export async function checkSkater(attempt) {
   assert.ok(handGap>=0,`hand penetrates fabric by ${-handGap} m`);
   console.log(`Minimum sampled hand/fabric clearance: ${(1000*handGap).toFixed(2)} mm.`);
   console.log(`Minimum sampled arm/leg clearance: ${(1000*armGap).toFixed(2)} mm.`);
+  console.log(`Minimum sampled arm/head clearance: ${(1000*headGap).toFixed(2)} mm.`);
   assert.ok(minimum>=0,`dress penetrates the thigh by ${-minimum} m`);
   console.log(`Minimum sampled native dress clearance: ${(minimum*1000).toFixed(2)} mm.`);
   assert.ok(worstCOM<.0001,`native COM drift: ${worstCOM} m`);

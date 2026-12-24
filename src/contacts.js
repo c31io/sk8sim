@@ -57,6 +57,16 @@ export function contactPaths(model,links,variable,dt,feet,frame) {
         slack=Math.max(slack,Math.min(t-off,(on-t)*(95/rollIn)));
       l.freedom=ease(slack/95);
       if (drag) {
+        // A planted rear toe is a pivot, not a welded shoe. Transfer
+        // to the free station after the loaded ankle reaches extension.
+        if (l.i) {
+          const unload=ease((l.off-t)/30);
+          l.rollRoom=.32*ease((t-model.snap+60)/62)*unload;
+          if (l.rollRoom) {
+            l.pad.copy(g.anchor).multiplyScalar(unload);
+            l.pivot.copy(l.pad).applyQuaternion(quaternion);
+          }
+        }
         const active=t>=l.off-2*dt && t<=drag.plant+2*dt;
         local.copy(position); local.y-=deckY; local.applyQuaternion(inverse);
         local.y=active && (!seed || !l.freedom) ? rimClearance(position,quaternion,inverse,deckY,l.i?-1:1,shoe) : 0;
@@ -67,7 +77,10 @@ export function contactPaths(model,links,variable,dt,feet,frame) {
         const recover=heel ? 145 : 80;
         const lead=l.i ? 100 : 50;
         const load=heel ? ease((t-model.snap)/model.popWidth) : ease((t-model.snap+lead)/(lead+35));
-        l.rollRoom=flip ? load*ease(1+(g.free-t)/recover) : 0;
+        // A braced scoop allows less than a degree of compliance at
+        // the guide toe. It is not a free swing at wheel release.
+        const pivot=flip ? (heel && !l.i ? .25 : 1) : trick>=4 && !l.i ? .02 : 0;
+        l.rollRoom=pivot*load*ease(1+(g.free-t)/recover);
         if (l.rollRoom) {
           l.pad.copy(t>g.free ? g.releaseAnchor : g.anchor).multiplyScalar(ease(1+(g.free-t)/(recover-15)));
           l.pivot.copy(l.pad).applyQuaternion(quaternion);
@@ -115,7 +128,7 @@ export function contactPaths(model,links,variable,dt,feet,frame) {
       if (drag) {
         local.set(x.value,0,z.value).applyQuaternion(deck);
         local.y+=deckY;
-        const gap=rimClearance(local,l.foot,inverse,deckY,l.i?-1:1,shoe,l.lever);
+        const gap=rimClearance(local,l.foot,inverse,deckY,l.i?-1:1,shoe,l.lever,false,.0006);
         l.lever.applyQuaternion(deck);
         l.ball.copy(local).addScaledVector(normal,h.value-gap);
       } else l.ball.set(x.value,h.value,z.value).add(body.center);
@@ -142,20 +155,21 @@ export function contactPaths(model,links,variable,dt,feet,frame) {
     if (drag && l.freedom) out.addScaledVector(normal,-lever.crossVectors(axis,l.lever).dot(normal));
   }
 
-  // During the first quarter turn the rising rail can reach the free
-  // pop shoe, even when its ball has already cleared the deck. Linearize
+  // During the first quarter turn the rising rail can reach either
+  // free shoe, even when its ball has already cleared the deck. Linearize
   // clearance at the nearest rim point about the current shoe pivot.
   function clearRail(l,row,r,params) {
     if (!flip || !l.freedom || Math.abs(frame.roll)>Math.PI/2) return row;
-    const gap=rimClearance(l.ball,l.foot,inverse,frame.y,-1,shoe,lever,true)-.004*l.freedom;
+    const gap=rimClearance(l.ball,l.foot,inverse,frame.y,l.i?-1:1,shoe,lever,true)-.008*l.freedom;
     if (gap>=0) return row;
     lever.applyQuaternion(deck);
     if (l.rollRoom) lever.sub(local.copy(l.pad).applyQuaternion(l.foot));
     lever.cross(normal);
     for (const p of params) p.jac[row]=0;
-    for (const p of l.station) p.jac[row]=p.axis.dot(normal);
-    for (const p of l.boot) p.jac[row]=p.axis.dot(lever);
-    r[row]=gap;
+    const weight=6;
+    for (const p of l.station) p.jac[row]=weight*p.axis.dot(normal);
+    for (const p of l.boot) p.jac[row]=weight*p.axis.dot(lever);
+    r[row]=weight*gap;
     return row+1;
   }
 
@@ -193,7 +207,7 @@ export function contactPaths(model,links,variable,dt,feet,frame) {
       if (hi-lo<2*dt) edges.push({...a,width:hi-lo,end:b});
       else {
         const mid=Math.round((lo+hi)/(2*dt));
-        const left=Math.min(mid,Math.ceil(lo/dt)+(lo<model.release ? 1 : 3));
+        const left=Math.min(mid,Math.ceil(lo/dt)+(lo<model.release ? 2 : 3));
         const right=Math.max(mid,Math.floor(hi/dt)-(hi<model.release ? 1 : 3));
         edges.push({...a,width:left*dt-lo,knot:left},{...b,width:right*dt-hi,knot:right});
       }

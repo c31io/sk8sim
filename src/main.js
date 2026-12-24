@@ -451,6 +451,7 @@ async function init() {
     createView($('canvas'), name => selectCamera(views.indexOf(name))),
   ]);
   const panel=$('#rider-panel');
+  const defaultShares=[];
   let model, curve, phase, momenta, frame = 0, ms = 0, previous, landed=false, canEditLanding=false;
   const slider = $('#time');
   const sample={};
@@ -551,7 +552,9 @@ async function init() {
     }
     const stiffness=slider('#bushings','Bushing stiffness',settings,'stiffness',' N·m/rad',1,5,400,5);
     $('#stock').onclick=()=>{stiffness.value=stockStiffness;stiffness.oninput();};
-    slider('#push-inputs','Left drive share',settings,'share','%',100,30,70);
+    defaultShares[trick]??=(model??initial).share;
+    settings.share??=defaultShares[trick];
+    slider('#push-inputs','Left drive share',settings,'share','%',100,30,70,.1);
     slider('#push-inputs','Along-track push',settings,'travelScale','%',100,0,140);
     if (trick) {
       slider('#push-inputs','Pop scale',settings,'popScale','%',100,0,140);

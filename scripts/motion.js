@@ -30,11 +30,18 @@ function record(peak,value,name,time) {
 export function motionSummary(model) {
   const {release,land,finish,landing}=model;
   const flight=limits(false), loaded=limits(true);
-  // Only a stencil straddling this shoe's actual plant gets the impact
-  // allowance in flight. Neither a force pulse ending nor the opposite
-  // shoe catching the board is permission for the free limb to snap.
+  // The wheels can leave the ground while BOTH shoes are still driving
+  // the board. End the loaded phase at the first free shoe. A single
+  // late contact never grants the other limb the impact allowance.
+  let doubleSupport=release;
+  const frame={};
+  while (doubleSupport<land) {
+    model.at(doubleSupport,frame);
+    if (!frame.left || !frame.right) break;
+    doubleSupport++;
+  }
   function envelope(start,end,plant) {
-    return start<release || end>=land || (start<plant && plant<end) ? loaded : flight;
+    return start<doubleSupport || end>=land || (start<plant && plant<end) ? loaded : flight;
   }
 
   // Short-arc log in parent coordinates. Keep the sign and axis: neither

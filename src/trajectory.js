@@ -70,8 +70,18 @@ export function trajectory(params,last,tracks,dt,strike) {
           velocity.set(turn.x,turn.y,turn.z).multiplyScalar(turn.w<0 ? -2 : 2);
         }
         if (weight) {
+          if (track.speed) {
+            const limit=track.speed*dt*.001, speed=velocity.length();
+            if (speed>limit) {
+              change.copy(velocity).multiplyScalar(1-limit/speed);
+              row(start,size,change,rate,20*rateScale);
+            }
+          }
           row(start,size,velocity,rate,weight*rateScale);
-          if (start>=2*n) row(start,0,change.subVectors(velocity,lastVelocity),acceleration,weight*accelerationScale);
+          if (start>=2*n) {
+            const drive=track.brace && start*dt/n<strike+160;
+            row(start,0,change.subVectors(velocity,lastVelocity),acceleration,(drive ? 14 : 1)*weight*accelerationScale);
+          }
         }
         lastVelocity.copy(velocity);
       }
@@ -85,6 +95,17 @@ export function trajectory(params,last,tracks,dt,strike) {
     };
   }
   const rotations=tracks.map(rotation);
+  // A vector residual coupling consecutive poses fits inside the same
+  // band as the acceleration stencils. Its Jacobian spans every chain.
+  function couple(start,jac,error,weight) {
+    for (let j=0;j<jac.length;j++) {
+      const a=jac[j], i=start+j;
+      if (!a.lengthSq() || low[i]===high[i]) continue;
+      rhs[i]-=weight*a.dot(error);
+      const base=i*stride+j;
+      for (let k=0;k<=j;k++) matrix[base-k]+=weight*a.dot(jac[k]);
+    }
+  }
   function advance(tension,damping) {
     for (let i=0;i<count;i++) {
       const p=params[i%n], base=stride*i;
@@ -99,7 +120,15 @@ export function trajectory(params,last,tracks,dt,strike) {
         const speed=d/(p.rate/1.3);
         k*=coupled ? 1+22*Math.min(3,speed**6) : 1+9*Math.min(1,speed**4);
       }
-      rhs[i]-=k*d; rhs[i-n]+=k*d;
+      let gradient=k*d;
+      // On the final millisecond mesh charge only the overspeed,
+      // reserving some of the joint range for contact projection.
+      if (dt===1 && p.rate && Math.abs(d)>.84*p.rate) {
+        const stiffness=1000*rateScale;
+        gradient+=stiffness*(d-Math.sign(d)*.84*p.rate);
+        k+=stiffness;
+      }
+      rhs[i]-=gradient; rhs[i-n]+=gradient;
       matrix[base]+=k; matrix[base-n*stride]+=k;
       matrix[base+n]-=k;
       // Minimum change of slide velocity. A free station has no position
@@ -183,5 +212,5 @@ export function trajectory(params,last,tracks,dt,strike) {
       rhs[i]=d;
     }
   }
-  return {path,linearize,advance};
+  return {path,linearize,couple,advance};
 }
