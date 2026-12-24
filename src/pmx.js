@@ -4,6 +4,7 @@ import { attribute, bool, cameraProjectionMatrix, lightTargetDirection, luminanc
   smoothstep, texture, vec3, vec4 } from 'three/tsl';
 import { height } from './anthropometry.js';
 import { studioShading } from './shading.js';
+import {rigUrl} from './rig-version.js';
 
 const root='/.skater/';
 // Sole to crown in the bind pose, excluding hair and head ornaments.
@@ -236,7 +237,7 @@ function outline(mesh,materials,key,faceInk,clothInk,hairGroup) {
 export async function loadSkin(safetyPants,key) {
   // Only the local dev and preview servers mount the original author files.
   const local=['127.0.0.1','localhost','[::1]'].includes(location.hostname);
-  const response=await fetch(local ? root+'祀.pmx' : '/api/skater',{cache:'no-store'});
+  const response=local ? await fetch(root+'祀.pmx',{cache:'no-store'}) : await fetch(rigUrl);
   if (response.status===404 || response.headers.get('content-type')?.includes('text/html')) {
     if (!local) throw new Error('The Skater runtime is unavailable on this deployment.');
     throw Object.assign(new Error('Missing local model'),{code:'MODEL_MISSING'});

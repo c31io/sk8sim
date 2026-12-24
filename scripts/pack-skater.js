@@ -5,6 +5,7 @@ import {uniform} from 'three/tsl';
 import {strToU8,zipSync} from 'fflate';
 import {bindSkeleton,dressMesh,hairJoint,skin} from '../src/pmx.js';
 import {layout,unpackRig} from '../src/runtime-rig.js';
+import {rigFile} from '../src/rig-version.js';
 
 // Like the rig regression suite, resolve the parser's extensionless imports with Vite.
 const server=await createServer({configFile:false,server:{middlewareMode:true,hmr:false,watch:null},
@@ -56,13 +57,13 @@ for (const name of ['index',...Object.keys(layout)]) {
   const attr=name==='index' ? decoded.geometry.index : decoded.geometry.attributes[name];
   if (!Buffer.from(attr.array.buffer).equals(files[name])) throw new Error('Round-trip failed: '+name);
 }
-await writeFile('.skater/si-v1.sk8rig',packed);
-console.log(`祀 by 茶叶味香皂 · ${Object.keys(images).length} maps · ${packed.length} bytes · .skater/si-v1.sk8rig`);
+await writeFile('.skater/'+rigFile,packed);
+console.log(`祀 by 茶叶味香皂 · ${Object.keys(images).length} maps · ${packed.length} bytes · .skater/${rigFile}`);
 if (process.argv.includes('--upload')) {
   const token=process.env.BLOB_READ_WRITE_TOKEN;
   if (!token) throw new Error('Set BLOB_READ_WRITE_TOKEN in .env.local. See SKATER.md.');
   const {put,get}=await import('@vercel/blob');
-  const path='skater/si-v1.sk8rig';
+  const path='skater/'+rigFile;
   await put(path,Buffer.from(packed),{access:'private',token,addRandomSuffix:false,
     contentType:'application/octet-stream',multipart:true});
   const check=await get(path,{access:'private',token,useCache:false});

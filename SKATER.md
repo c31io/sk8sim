@@ -28,6 +28,8 @@ Visitors select **Skater** without signing in. The server reads one fixed runtim
 
 If the runtime already exists, connect its existing private Blob store to the Vercel project for Production and redeploy. The function uses the connected store’s server credentials. No viewer password or client-side token is needed. Feet and Legs work without storage.
 
+Browsers can cache a successful `/api/skater?v=1` response for one year, subject to eviction. The unversioned endpoint and errors remain uncached. For a replacement rig, increment `rigVersion` in `src/rig-version.js` before packing. Upload and verify the new file before deploying the change. This updates the browser URL and private Blob path together. Keep the previous file for rollbacks. The version inside the binary manifest describes the file format and can stay the same.
+
 For a new store:
 
 1. Install the model locally as above. Run `npm run skater:pack` to create `.skater/si-v1.sk8rig`. The packer checks the binary geometry against the render buffers. It includes joint pivots, hair limits, material settings, shader maps and the author's credit. It omits the PMX file, morphs, unrelated dynamics and unused maps.
