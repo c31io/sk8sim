@@ -139,6 +139,7 @@ export function obstacleClearance(model) {
       if (rod && right>=-.06 && left<=2*mid*step+.06) {
         span=Math.max(span,.12+Math.max(Math.abs(lateral),Math.abs(pz)));
       }
+      if (right < -r || left > 2*mid*step+r) continue;
       const low=Math.max(0,Math.ceil((left-r)/step));
       const high=Math.min(2*mid,Math.floor((right+r)/step));
       if (low>high) continue;
@@ -173,7 +174,7 @@ export function obstacleClearance(model) {
     at(time,f);
     // Skip the approach and roll-away once both bodies are out of reach.
     if (time && time!==finish && Math.abs(direction*f.x-center)>mid*step+.5 &&
-        Math.abs(direction*f.riderX-center)>mid*step+1.1) {
+        (!poseAt || Math.abs(direction*f.riderX-center)>mid*step+1.1)) {
       last=-1;
       continue;
     }

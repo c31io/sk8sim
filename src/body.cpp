@@ -16,7 +16,7 @@ namespace rider {
 // Reserve the banded solve in BSS. Only the active prefix is touched;
 // growing linear memory would invalidate the board integration views.
 double* trajectoryStorage(int doubles) {
-    constexpr int capacity=2*(maxTime+1)*maxParams*(2*maxParams+7);
+    constexpr int capacity=(maxTime+1)*maxParams*(2*(2*maxParams+trajectory::maxJoints)+trajectory::lanes-1);
     static double workspace[capacity];
     if (doubles>capacity) __builtin_trap();
     return workspace;

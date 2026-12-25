@@ -3,22 +3,34 @@ import { contactHull, panels } from './geometry.js';
 import { shooting } from './shooting.js';
 import { steering, progression, axleInertia, dampingRatio, stockStiffness, wheelGap } from './trucks.js';
 
-const fields = ['x','y','z','qx','qy','qz','qw','vx','vy','vz','lx','ly','lz',
-  'left','right','gap','contact','normalImpulse','airX','airY','airZ','torqueX','torqueY','torqueZ',
-  'leftPointX','leftPointY','leftPointZ','rightPointX','rightPointY','rightPointZ',
-  'leftForceX','leftForceZ','rightForceX','rightForceZ',
-  'riderX','riderY','riderZ','riderVx','riderVy','riderVz','riderLx','riderLy','riderLz',
-  'tailLean','tailRate','noseLean','noseRate','tailLoad','noseLoad','maxLean',
-  'leftTwist','rightTwist'];
-
-const loads = fields.indexOf('left');
-const shear = fields.indexOf('leftForceX');
+// Frame in physics.c; gripDirection reads just the load and shear pairs.
+const frameStride=52, loads=13, shear=30;
 
 // Live WASM views and transferred recordings have the same frame layout.
 export function boardSamples(raw,goofy=false) {
   function at(ms, out = {}) {
-    const offset = Math.round(ms)*fields.length;
-    for (let i=0;i<fields.length;i++) out[fields[i]]=raw[offset+i];
+    // Fixed property stores keep the same reusable frame fast across the
+    // millions of reads in the catch search and obstacle sweeps.
+    let j=Math.round(ms)*frameStride;
+    out.x=raw[j++]; out.y=raw[j++]; out.z=raw[j++];
+    out.qx=raw[j++]; out.qy=raw[j++]; out.qz=raw[j++]; out.qw=raw[j++];
+    out.vx=raw[j++]; out.vy=raw[j++]; out.vz=raw[j++];
+    out.lx=raw[j++]; out.ly=raw[j++]; out.lz=raw[j++];
+    out.left=raw[j++]; out.right=raw[j++];
+    out.gap=raw[j++]; out.contact=raw[j++]; out.normalImpulse=raw[j++];
+    out.airX=raw[j++]; out.airY=raw[j++]; out.airZ=raw[j++];
+    out.torqueX=raw[j++]; out.torqueY=raw[j++]; out.torqueZ=raw[j++];
+    out.leftPointX=raw[j++]; out.leftPointY=raw[j++]; out.leftPointZ=raw[j++];
+    out.rightPointX=raw[j++]; out.rightPointY=raw[j++]; out.rightPointZ=raw[j++];
+    out.leftForceX=raw[j++]; out.leftForceZ=raw[j++];
+    out.rightForceX=raw[j++]; out.rightForceZ=raw[j++];
+    out.riderX=raw[j++]; out.riderY=raw[j++]; out.riderZ=raw[j++];
+    out.riderVx=raw[j++]; out.riderVy=raw[j++]; out.riderVz=raw[j++];
+    out.riderLx=raw[j++]; out.riderLy=raw[j++]; out.riderLz=raw[j++];
+    out.tailLean=raw[j++]; out.tailRate=raw[j++];
+    out.noseLean=raw[j++]; out.noseRate=raw[j++];
+    out.tailLoad=raw[j++]; out.noseLoad=raw[j++]; out.maxLean=raw[j++];
+    out.leftTwist=raw[j++]; out.rightTwist=raw[j++];
     if (goofy) {
       // Reflect across the track. Angular quantities are axial vectors:
       // flip X and Y, not Z. The nose still travels along +X.
@@ -54,7 +66,7 @@ export function boardSamples(raw,goofy=false) {
     let lx=0,ly=0,lz=0,rx=0,ry=0,rz=0;
     for (let i=Math.max(first,t-radius);i<=stop;i++) {
       const w=weights[Math.abs(i-t)];
-      const base=i*fields.length;
+      const base=i*frameStride;
       ly+=raw[base+loads]*w;
       ry+=raw[base+loads+1]*w;
       lx+=raw[base+shear]*w;
@@ -85,7 +97,7 @@ export async function dynamics(bytes) {
   const wasm = instance.exports;
   wasm.__wasm_call_ctors();
   const view = (address,length) => new Float64Array(wasm.memory.buffer,address,length);
-  const raw = view(wasm.samples(),3201*fields.length);
+  const raw = view(wasm.samples(),3201*frameStride);
   const curves=[0,1].map(i=>view(wasm.curve(i),3200));
   const initial = view(wasm.state(),32);
   const stride=15;
@@ -96,7 +108,7 @@ export async function dynamics(bytes) {
   panels(view(wasm.airfoil(),64*7));
   contactHull(view(wasm.probes(),18*4));
   const {at,gripDirection}=boardSamples(raw);
-  function integrate(pulses,duration,resume=0,trial=false,linear=false) {
+  function pack(pulses) {
     pulses.forEach(({start,width,point,force,foot=0,strike=false,flat=false,curve,scoop,passive,slide=0,rise=0,across=0,brakeRadius=0},i) => {
       if (curve) {
         if (curve.length!==2*width) throw new RangeError('Expected two force samples per millisecond');
@@ -105,19 +117,27 @@ export async function dynamics(bytes) {
       const shape=passive ? 4 : scoop ? 3 : curve ? 2 : +flat;
       commands.set([start,width,...point,...force,foot,+strike,shape,slide,rise,across,brakeRadius],i*stride);
     });
-    if (trial) return wasm.flight(pulses.length,duration,linear);
-    const strike = wasm.simulate(pulses.length,duration,resume);
+    return pulses.length;
+  }
+  function integrate(pulses,duration,resume=0,from=-1,through=0) {
+    const strike = wasm.simulate(pack(pulses),duration,resume,from,through);
     if (strike === -2) throw new RangeError(`Expected at most ${wasm.capacity()} pulses and 3200 ms`);
     return strike;
   }
   return function run({position=[0,.064,0], velocity=[3.6,0,0], momentum=[0,0,0], orientation=[0,0,0,1],
     rolling=.014, restitution=.46, gravity=9.81, wind=[0,0,0], density=1.225, pulses=[], duration=1100,
-    riderMass=0,gripUntil=0,riderOffset=[0,.568,0],stiffness=stockStiffness,carve=0,transfer=0}) {
+    riderMass=0,gripUntil=0,riderOffset=[0,.568,0],stiffness=stockStiffness,carve=0,transfer=0},search=false) {
     const damping=2*dampingRatio*Math.sqrt(stiffness*axleInertia);
     initial.set([...position,...velocity,...momentum,...orientation,rolling,restitution,gravity,...wind,density,riderMass,gripUntil,...riderOffset,
       stiffness,progression,axleInertia,damping,steering,carve,transfer]);
-    return {strike:integrate(pulses,duration),at,raw,duration,integrate,gripDirection,optimizer,rider,
-      snapshot:finish=>raw.slice(0,(finish+1)*fields.length),
-      flight:(contacts,end,linear)=>integrate(contacts,end,0,true,linear)};
+    function replay(commands,time,through) {
+      return integrate(commands,duration,0,search ? time : -1,through);
+    }
+    const strike=replay(pulses,0);
+    return {strike,at,raw,duration,integrate,gripDirection,optimizer,rider,
+      relaunch:commands=>replay(commands,Math.floor(strike)),
+      catchAt:replay,
+      snapshot:finish=>raw.slice(0,(finish+1)*frameStride),
+      flight:(contacts,end,linear)=>wasm.flight(pack(contacts),end,linear)};
   };
 }

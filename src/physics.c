@@ -355,10 +355,23 @@ static void balance(Body *b,Axes a,Rider *r,Shoe shoes[2],V shear,double blend) 
     }
 }
 
+// Spin shooting changes only the impulses at and after strike. Save the
+// state entering each whole millisecond, including the previous half-step's
+// wheel and grip impulses. Reconstructing COM from a deck sample would round
+// it a second time and perturb the finite differences.
+typedef struct {
+    Body board;
+    Rider rider;
+    Trucks trucks;
+    Grip grip;
+    double strike,forward,sideways;
+} Checkpoint;
+static Checkpoint checkpoints[3201];
+
 // A frame stores pose before drift and momenta after the contact solve. Resume
 // there, without applying the touchdown reaction twice or flattening the board.
-static double integrate(int count,int end,int resume,int trial) {
-    if (count<0 || count>maxPulses || end<resume || end>3200 || resume<0) return -2;
+static double integrate(int count,int end,int resume,int trial,int from,int through) {
+    if (count<0 || count>maxPulses || end<resume || end>3200 || resume<0 || from>end) return -2;
     Body b={initial.p,initial.v,initial.L,initial.q};
     Rider rider={add(initial.p,initial.riderOffset),initial.v,{0}};
     Grip grip={.vx=initial.v.x,.vz=initial.v.z};
@@ -383,7 +396,26 @@ static double integrate(int count,int end,int resume,int trial) {
         rider=f.rider;
         rider.p=add(rider.p,mul(rider.v,dt));
     }
-    for (int step=trial ? hit+1 : resume ? resume*2+1 : 0;step<=end*2;step++) {
+    int start=trial ? hit+1 : resume ? resume*2+1 : 0;
+    if (from>0) {
+        const Checkpoint *c=&checkpoints[from];
+        b=c->board;
+        rider=c->rider;
+        trucks=c->trucks;
+        grip=c->grip;
+        strike=c->strike;
+        forward=c->forward;
+        sideways=c->sideways;
+        tailHalf=trucks.tailLoad;
+        noseHalf=trucks.noseLoad;
+        gripHalf=(V){grip.impulse,0,grip.side};
+        start=2*from;
+    }
+    // Replays start either just before strike or at an airborne catch.
+    int airborne=strike>=0;
+    for (int step=start;step<=end*2;step++) {
+        if (from>=0 && !(step%2))
+            checkpoints[step/2]=(Checkpoint){b,rider,trucks,grip,strike,forward,sideways};
         double ms=step*.5;
         Axes a=axes(b.q);
         V position=add(b.p,mul(a.y,deck));
@@ -566,6 +598,12 @@ static double integrate(int count,int end,int resume,int trial) {
                 sub(shoes[0].point,offset),sub(shoes[1].point,offset),
                 push[0].x,push[0].z,push[1].x,push[1].z,rider,trucks,twist[0],twist[1]};
             trucks.maxLean=0;
+            // Board-only shots end at the same sampled impact as analyze().
+            // The first shoe alone still needs the full second-shoe window.
+            if (from>=0 && strike>=0 && ms>strike && ms>=initial.gripUntil) {
+                if (airborne && ms>=through && (gap<=.00001 || trucks.noseLoad>0 || trucks.tailLoad>0)) break;
+                if (gap>.008) airborne=1;
+            }
         }
         moveTrucks(&trucks);
         if (initial.riderMass>0) rider.p=add(rider.p,mul(rider.v,dt));
@@ -575,12 +613,12 @@ static double integrate(int count,int end,int resume,int trial) {
     return strike;
 }
 
-EXPORT(simulate) double simulate(int count,int end,int resume) {
-    return integrate(count,end,resume,0);
+EXPORT(simulate) double simulate(int count,int end,int resume,int from,int through) {
+    return integrate(count,end,resume,0,from,through);
 }
 
 EXPORT(flight) void flight(int count,int end,int linear) {
-    integrate(count,end,0,linear ? 2 : 1);
+    integrate(count,end,0,linear ? 2 : 1,-1,0);
 }
 
 #include "shooting.h"

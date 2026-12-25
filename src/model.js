@@ -62,24 +62,12 @@ function gripPoint(settings,i,hand,f,shove) {
   return foot;
 }
 
-function experiment(solve,trick,settings,commands=inputs(trick)) {
-  const {feet,popScale,spinScale,guideScale,air,wind,crosswind,catchScale}=settings;
+function driveSetup(solve,trick,settings,commands) {
+  const {feet,popScale,air,wind,crosswind}=settings;
   const share=settings.share ?? .5;
   const pop = feet.findIndex(f => f.pop);
   const end = pop<0 ? 0 : Math.sign(feet[pop].x);
   const pulses = [];
-  const returns = [];
-  function airbornePush(list,foot,start,width,x,z,down,forward,lateral,slide=0,across=0) {
-    const peak=Math.PI*500/width;
-    // Straight chord of the curved kick, including the toe rolling across it.
-    const from=profile(x-slide/2,z-across/2);
-    const rise=slide || across ? profile(x+slide/2,z+across/2)-from : 0;
-    const height=across ? from+rise/2 : profile(x,z);
-    const push={foot,start,width,point:[x,.024+height,z],strike:true,slide,rise,across,
-      force:[-end*forward*peak,-down*peak,lateral*peak]};
-    list.push(push);
-    return push;
-  }
   const jumpImpulse=riderMass*obstacleSpeed[trick];
   const force=pop<0 ? 0 : commands.snapForce*popScale;
   const lead=0;
@@ -133,6 +121,26 @@ function experiment(solve,trick,settings,commands=inputs(trick)) {
     const fraction=pop>=0 ? 1 : i===0 ? share : 1-share;
     pulses.push({foot:i,start:snap,width:duration,point:pulses[i].point,force:[peak*fraction,0,0]});
   }
+  return {trick,pulses,returns:[],direction:1,end,lead,jumpImpulse,travel,snap,overlap,share,popWidth:pop<0 ? overlap : popWidth,duration:snap+1110,
+    ...setup};
+}
+
+function experiment(solve,trick,settings,commands=inputs(trick),drive) {
+  const config=drive ? {...drive,pulses:drive.pulses.slice(),returns:[]} : driveSetup(solve,trick,settings,commands);
+  const {pulses,returns,end}=config;
+  const {feet,spinScale,guideScale,catchScale}=settings;
+  const pop=feet.findIndex(f=>f.pop);
+  function airbornePush(list,foot,start,width,x,z,down,forward,lateral,slide=0,across=0) {
+    const peak=Math.PI*500/width;
+    // Straight chord of the curved kick, including the toe rolling across it.
+    const from=profile(x-slide/2,z-across/2);
+    const rise=slide || across ? profile(x+slide/2,z+across/2)-from : 0;
+    const height=across ? from+rise/2 : profile(x,z);
+    const push={foot,start,width,point:[x,.024+height,z],strike:true,slide,rise,across,
+      force:[-end*forward*peak,-down*peak,lateral*peak]};
+    list.push(push);
+    return push;
+  }
   if (pop>=0 && trick!==1) {
     const guide=feet[1-pop];
     const padRadius=.175*settings.shoe;
@@ -185,8 +193,7 @@ function experiment(solve,trick,settings,commands=inputs(trick)) {
       }
     }
   }
-  return {trick,pulses,returns,direction:1,end,lead,jumpImpulse,travel,snap,overlap,share,popWidth:pop<0 ? overlap : popWidth,duration:snap+1110,
-    ...setup};
+  return config;
 }
 
 function analyze(run,config) {
@@ -331,7 +338,7 @@ function intercept(run,result,config,settings) {
   const f=run.at(time);
   if (f.gap<.035 || !meetShoe(first,f,time,strike,settings,shove,run.rider)) return null;
   const pulses=[...config.pulses,first];
-  run.integrate(pulses,run.duration);
+  run.catchAt(pulses,time,land);
   // The rear foot can settle when the truck reaches the narrower pad
   // under the ball. Do not schedule a second stroke off the front pulse.
   // On flips the second shoe waits for the low rail to rise.
@@ -362,7 +369,7 @@ function intercept(run,result,config,settings) {
         p.point[1]=.024+profile(grip.x,limit);
         pulses.push(p);
       }
-      run.integrate(pulses,run.duration);
+      run.catchAt(pulses,t);
       return time;
     }
     break;
@@ -625,11 +632,18 @@ export async function loadModel(bytes,ollieSearch) {
       // Start near the mounts. Only the first, unarticulated pass uses
       // the drift estimate. All subsequent trials supply both stations.
       baseline.landing=baseline.feet.map(({side})=>({side,x:.205,z:trick>=4 ? 0 : .025,angle:9}));
-      const fit=spinFlight(trick,inputs(trick),(commands,articulate=false)=>{
+      const seed=inputs(trick), drive=driveSetup(solve,trick,baseline,seed);
+      let search;
+      const fit=spinFlight(trick,seed,(commands,articulate=false)=>{
         if (commands.landing) baseline.landing=commands.landing;
-        const config=experiment(solve,trick,baseline,commands);
+        const config=experiment(solve,trick,baseline,commands,drive);
         if (!commands.landing) for (const stroke of config.returns) stroke.estimate=true;
-        const model=assemble(config,baseline,articulate);
+        // All shooting controls act after wood strike. Reuse that drive
+        // only within this fit; roll-away replaces the live board inputs.
+        if (articulate) search=undefined;
+        else if (search) search.relaunch(config.pulses);
+        else search=solve(config,true);
+        const model=assemble(config,baseline,{articulate,run:search});
         model.obstacle=obstacleClearance(model);
         return model;
       });
@@ -637,9 +651,8 @@ export async function loadModel(bytes,ollieSearch) {
     }
     return spinPlans.get(trick);
   }
-  function assemble(config,settings,articulate=true,record,refine=false) {
+  function assemble(config,settings,{articulate=true,record,refine=false,run=solve(config)}={}) {
     const {trick}=config;
-    const run=solve(config);
     let result=analyze(run,config);
     const catchTime=intercept(run,result,config,settings);
     if (catchTime!==null) result=analyze(run,config);
@@ -666,7 +679,7 @@ export async function loadModel(bytes,ollieSearch) {
     }
     const config=experiment(solve,trick,settings,commands);
     if (trick===1) planOllie(config,settings);
-    const model=assemble(config,settings,true,record,true);
+    const model=assemble(config,settings,{record,refine:true});
     model.obstacle??=obstacleClearance(model);
     return enforceLimits(model);
   };

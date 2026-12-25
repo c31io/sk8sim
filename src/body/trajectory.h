@@ -6,6 +6,15 @@ namespace rider::trajectory {
 // parameters that rotate that link couple across the two-knot band.
 constexpr int capacity=(maxTime+1)*maxParams;
 constexpr int maxJoints=sizeof(tracks[0].joints.data)/sizeof(Param*);
+// Four independent f64x2 accumulators per column update. Unaligned
+// groups can straddle the last nonzero, so pad each factor column.
+constexpr int lanes=8;
+using Block=double __attribute__((vector_size(lanes*sizeof(double))));
+static Block load(const double* p) {
+    Block v;
+    __builtin_memcpy(&v,p,sizeof(v));
+    return v;
+}
 static int n,count,dt,slideStart,span,stride;
 static bool coupled;
 static double strike,rateScale,accelerationScale;
@@ -111,7 +120,7 @@ void init(int last,int interval,double impact=__builtin_nan("")) {
         rotations[i].init(tracks[i]);
     }
     stride=span+1;
-    matrix=trajectoryStorage(2*count*stride);
+    matrix=trajectoryStorage(count*(2*stride+lanes-1));
     band=matrix+count*stride;
     // linearize overwrites every normal-equation row and its bounds before
     // use. Each active-set sweep replaces band and step in their entirety.
@@ -155,32 +164,69 @@ void couple(int start,const V* jac,const V& error,double weight) {
     }
 }
 
-// In-place band Cholesky with reciprocal diagonal and forward solve.
+// Factor only the free variables. Store L by column so that successive
+// rows of the same dot product update can use SIMD. Keep the original
+// reduction order: newest first for off-diagonals, oldest first for the
+// diagonal and forward substitution.
 static void solve() {
+    static int freeIndex[capacity],end[capacity];
+    const int pitch=stride+lanes-1;
+    int size=0;
     for (int i=0;i<count;i++) {
-        if (held[i] || low[i]==high[i]) continue;
-        double* row=band+i*stride;
-        const int width=i<span ? i : span;
-        double diag=row[0],b=step[i];
-        for (int d=width;d>0;d--) {
-            if (held[i-d] || low[i-d]==high[i-d]) continue;
-            double v=row[d];
-            const double* prev=row-d*stride;
-            for (int j=d+1;j<=width;j++) v-=row[j]*prev[j-d];
-            v*=prev[0];
-            row[d]=v;
-            diag-=v*v;
-            b-=v*step[i-d];
+        if (!held[i] && low[i]!=high[i]) {
+            freeIndex[size]=i;
+            band[size*pitch]=matrix[i*stride];
+            ++size;
+            continue;
         }
-        row[0]=1/sqrt(diag);
-        step[i]=b*row[0];
+        const double d=(held[i]==1 ? high[i] : low[i])-path[i];
+        const double* row=matrix+i*stride;
+        if (d) {
+            for (int j=1;j<=span && j<=i;j++) step[i-j]-=d*row[j];
+            for (int j=1;j<=span && i+j<count;j++) step[i+j]-=d*row[(stride+1)*j];
+        }
     }
-    for (int i=count-1;i>=0;i--) {
-        const double* row=band+i*stride;
-        const int width=i<span ? i : span;
-        const double d=step[i]*row[0];
-        for (int j=1;j<=width;j++) step[i-j]-=d*row[j];
-        step[i]=d;
+    for (int i=0;i<count;i++) if (held[i] || low[i]==high[i])
+        step[i]=(held[i]==1 ? high[i] : low[i])-path[i];
+
+    int last=0;
+    for (int i=0;i<size;i++) {
+        const int x=freeIndex[i];
+        double* col=band+i*pitch;
+        const double inv=1/sqrt(col[0]);
+        const double b=step[x]*inv;
+        step[x]=b;
+        // Fill can extend a column only as far as a previous column
+        // reaches. Trim the untouched tail of the two-knot stencil.
+        for (int j=i+1;j<size && freeIndex[j]-x<=span;j++) {
+            const int y=freeIndex[j];
+            col[j-i]=matrix[y*stride+y-x];
+            if (col[j-i] && j>last) last=j;
+        }
+        if (last<i) last=i;
+        end[i]=last;
+        __builtin_memset(col+(last-i+1),0,(lanes-1)*sizeof(double));
+        for (int d=1;d<=last-i;d+=lanes) {
+            Block values=load(col+d);
+            for (int k=i-1;k>=0 && end[k]>=i+d;k--) {
+                const double* prev=band+k*pitch+(i-k);
+                values-=load(prev+d)*prev[0];
+            }
+            values*=inv;
+            __builtin_memcpy(col+d,&values,sizeof(values));
+        }
+        col[0]=inv;
+        for (int j=i+1;j<=last;j++) {
+            const double v=col[j-i];
+            band[j*pitch]-=v*v;
+            step[freeIndex[j]]-=v*b;
+        }
+    }
+    for (int i=size-1;i>=0;i--) {
+        const double* col=band+i*pitch;
+        double b=step[freeIndex[i]];
+        for (int j=end[i];j>i;j--) b-=col[j-i]*step[freeIndex[j]];
+        step[freeIndex[i]]=b*col[0];
     }
 }
 
@@ -231,23 +277,7 @@ void advance(double tension,double damping) {
         }
     }
     for (int sweep=0;sweep<2;sweep++) {
-        __builtin_memcpy(band,matrix,count*stride*sizeof(double));
         __builtin_memcpy(step,rhs,count*sizeof(double));
-        for (int i=0;i<count;i++) {
-            if (!held[i] && low[i]!=high[i]) continue;
-            const double d=(held[i]==1 ? high[i] : low[i])-path[i];
-            const int base=stride*i;
-            for (int j=1;j<=span && j<=i;j++) {
-                step[i-j]-=d*band[base+j];
-                band[base+j]=0;
-            }
-            for (int j=1;j<=span && i+j<count;j++) {
-                step[i+j]-=d*band[base+(stride+1)*j];
-                band[base+(stride+1)*j]=0;
-            }
-            band[base]=1;
-            step[i]=d;
-        }
         solve();
         bool changed=false;
         for (int i=0;i<count;i++) {

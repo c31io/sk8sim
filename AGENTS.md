@@ -13,6 +13,8 @@ Start with the relevant **Model notes** in `index.html` for assumptions, control
 
 ## Production deployment
 
+- Never push to any remote unless the user explicitly requests a push. A request to commit alone is not permission to push.
+
 - [sk8sim.c31.io](https://sk8sim.c31.io/) runs on Vercel from `c31io/sk8sim` on GitHub. Treat pushes to `main` as production releases. Namecheap manages DNS for `c31.io`. The `sk8sim` CNAME points to `6947c06e603dc1c5.vercel-dns-017.com`. If reconnecting, confirm the target in Vercel under **Settings → Domains**.
 - Use the repository root and the Vite preset. Leave dashboard overrides off. `vercel.json` installs `clang` and `lld` with `dnf`, runs `npm ci`, then `npm run build` to compile WASM and publish `dist/`.
 - **Skater** loads on demand through `api/skater.js`. The existing private Vercel Blob store must be connected to Production. The endpoint serves the processed rig publicly without sign-in. Keep the original PMX, packed rig and `.env.local` out of Git and deployment uploads. Keep Blob credentials server-side.

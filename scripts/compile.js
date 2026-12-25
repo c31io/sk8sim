@@ -12,7 +12,7 @@ function clang(...args) {
 try {
   const board=join(temp,'physics.o');
   clang('-std=c17','-c','src/physics.c','-o',board);
-  clang('-std=c++20','-fno-exceptions','-fno-rtti','-fno-threadsafe-statics',
+  clang('-std=c++20','-msimd128','-fno-exceptions','-fno-rtti','-fno-threadsafe-statics',
     '-Wl,--no-entry','-Wl,--strip-all','-Wl,--export=__wasm_call_ctors','-Wl,-z,stack-size=524288',
     board,'src/body.cpp','-o','public/physics.wasm');
 } finally {
