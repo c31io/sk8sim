@@ -583,12 +583,22 @@ try {
   assert.match(await page.locator('#description').innerText(),/heel side of COM/);
   await click('Foot setup');
   await click('Landing');
+  // The readout rounds the fitted grip to 1 mm. Arrow keys start from
+  // the nearest slider step, and an edit overrides the fit exactly.
+  async function initialGrip(slider,reported) {
+    const value=Number(await slider.inputValue());
+    const step=Number(await slider.getAttribute('step'));
+    assert.ok(Math.abs(value-reported)<=step/2,'slider should start at the nearest step to the fitted grip');
+    return {value,step};
+  }
   const catchSlider=page.getByRole('slider',{name:'Left · tail'});
+  const frontGrip=await initialGrip(catchSlider,originalGrip);
   await catchSlider.press('ArrowLeft');
   await adjust(catchSlider,'ArrowLeft');
+  const editedGrip=Number(await catchSlider.inputValue());
+  assert.equal(editedGrip,frontGrip.value-2*frontGrip.step);
   await phase('Catch');
-  const editedGrip=await caughtAt();
-  assert.equal(editedGrip,originalGrip-10);
+  assert.equal(await caughtAt(),editedGrip);
   await phase('Landing');
   assert.ok((await page.locator('#description').innerText()).includes(`L: ${editedGrip} mm toward tail`));
   await click('Energy');
@@ -605,12 +615,17 @@ try {
   const touchdown = Number(await page.inputValue('#time'));
   assert.ok(touchdown>300 && touchdown<Number(await page.locator('#time').getAttribute('max')));
   const landingSlider=page.getByRole('slider',{name:'Right · tail'});
-  assert.equal(await landingSlider.inputValue(),'205');
+  const rearLanding=async()=>Number((await page.locator('#description').innerText()).match(/R: ([0-9]+) mm toward tail/)[1]);
+  const rearGrip=await initialGrip(landingSlider,await rearLanding());
+  // A different catch can shift impact between trucks within the same millisecond.
+  const impactLoads=()=>page.locator('#nose-load, #tail-load').allTextContents();
+  const originalLoads=await impactLoads();
   await adjust(landingSlider,'ArrowRight');
-  const editedTouch=Number(await page.inputValue('#time'));
-  assert.notEqual(editedTouch,touchdown,'the new rear grip should change flight');
-  const reported=Number((await page.locator('#description').innerText()).match(/R: ([0-9]+) mm toward tail/)[1]);
-  assert.notEqual(reported,Number(await landingSlider.inputValue()));
+  assert.equal(await page.locator('#sequence .active span').innerText(),'Landing');
+  assert.notDeepEqual(await impactLoads(),originalLoads,'the new rear grip should change the landing loads');
+  const reported=await rearLanding();
+  assert.equal(reported,rearGrip.value+rearGrip.step);
+  assert.equal(reported,Number(await landingSlider.inputValue()));
   await click('Energy');
   assert.ok((await page.locator('#estimates').innerText()).includes(`${reported/10} cm toward tail`));
   await click('Foot setup');
