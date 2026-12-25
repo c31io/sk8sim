@@ -21,6 +21,9 @@ header { background:white; border-bottom:1px solid var(--line); }
 .subtitle { color:var(--muted); font-size:11px; font-weight:650; letter-spacing:.13em; text-transform:uppercase; }
 .skater { margin-left:auto; gap:9px; font-size:13px; font-weight:550; font-variant-numeric:tabular-nums; }
 .skater b { color:#8f9091; }
+.github { display:grid; place-items:center; width:38px; height:38px; color:inherit; border-radius:2px; }
+.github .lucide { width:22px; height:22px; }
+.github:hover { background:var(--signal); }
 #notes { padding:10px 16px; background:linear-gradient(90deg,#191919 60%,transparent),repeating-linear-gradient(135deg,#191919 0 3px,#292929 3px 4px); color:white; font-size:13px; }
 #notes .lucide { color:var(--signal); }
 #notes:hover { background:#383838; }
@@ -328,8 +331,17 @@ dialog p { font-size:14px; margin-top:12px; }
   footer { flex-wrap:wrap; font-size:11px; }
   footer span:last-child { width:100%; }
 }
+@media (max-width:430px) {
+  .head { display:grid; grid-template-columns:1fr auto auto; gap:0 10px; align-content:center; }
+  .logo,.skater { grid-column:1; }
+  .skater { margin-left:0; font-size:11px; }
+  .skater .lucide { display:none; }
+  .github,#notes { grid-row:1/3; }
+  .github { grid-column:2; }
+  #notes { grid-column:3; }
+}
 @media (max-width:390px) {
-  .skater .lucide,#notes .lucide,.drag .lucide { display:none; }
+  #notes .lucide,.drag .lucide { display:none; }
   #tricks button { font-size:11px; }
   .estimate, #work-table { font-size:11px; }
 }

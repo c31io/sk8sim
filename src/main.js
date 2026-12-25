@@ -1,6 +1,6 @@
 import '@fontsource-variable/inter';
 import './style.css';
-import { createIcons, UserRound, Info, Footprints, Maximize, Orbit, Play, Pause, RotateCcw, VolumeX, Volume2,
+import { createIcons, UserRound, Github, Info, Footprints, Maximize, Orbit, Play, Pause, RotateCcw, VolumeX, Volume2,
   ArrowUpFromLine, Crosshair, ChevronDown, SlidersHorizontal, Activity, ListOrdered, X, Box } from 'lucide';
 import { preset, tricks } from './model.js';
 import { simulations } from './simulations.js';
@@ -13,7 +13,7 @@ import { channels } from './actuation.js';
 import { proofLoad, stockStiffness, steering } from './trucks.js';
 
 const $ = selector => document.querySelector(selector);
-const icons = {UserRound, Info, Footprints, Maximize, Orbit, Play, Pause, RotateCcw, VolumeX, Volume2,
+const icons = {UserRound, Github, Info, Footprints, Maximize, Orbit, Play, Pause, RotateCcw, VolumeX, Volume2,
   ArrowUpFromLine, Crosshair, ChevronDown, SlidersHorizontal, Activity, ListOrdered, X, Box};
 const colors = ['var(--left)','var(--right)','var(--ink)'];
 const descriptions = ['Jump clear while the board keeps rolling', 'Pop and level the board in the air',
