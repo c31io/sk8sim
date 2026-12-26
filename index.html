@@ -126,7 +126,7 @@
             </div>
             <button id="fit">Find softest landing setup</button>
             <p id="fit-status" role="status"></p>
-            <p>Tests both trucks at the same stiffness, in 5 N·m/rad steps. Requires a supported roll-away and 1 mm of landing clearance.</p>
+            <p>Tests both trucks at the same stiffness, in 5 N·m/rad steps. Automatically solves with your current inputs at the softest setting that supports roll-away with 1 mm of landing clearance.</p>
             <h3>Joint limits · per leg</h3>
             <div id="capacity-controls"></div>
             <h3>Push inputs</h3>
@@ -136,7 +136,11 @@
             <label class="check"><input type="checkbox" id="air" checked> Air · 1.225 kg/m³</label>
             <div id="wind"></div>
           </div>
-          <button id="revert" hidden>Reset inputs</button>
+          <div class="actions">
+            <button id="revert">Reset inputs</button>
+            <span id="solve-status" role="status"></span>
+            <button id="solve" disabled>Solve</button>
+          </div>
         </section>
       </aside>
     </div>
@@ -148,6 +152,7 @@
     <form method="dialog"><button title="Close" aria-label="Close"><i data-lucide="x"></i></button></form>
     <h2 id="notes-title">Model notes</h2>
     <p>These are approximate inputs for one possible trajectory, not measured technique or coaching advice. The skater is 155 cm and 40 kg. The board travels nose first on smooth ground. Regular leads with the left foot. Goofy leads with the right, mirroring the same motion and loads. Foot edits follow the front and back roles.</p>
+    <p>Edit Foot setup or Inputs &amp; air, then select Solve to apply the changes together. Until then, playback and measurements show the last solved run. Reset inputs leaves changes pending. Switching tricks keeps pending edits with their trick. Find softest landing setup automatically applies all pending edits and updates playback if it finds a supported landing.</p>
     <h3>Rider views</h3>
     <p>Skater uses the model’s original skeleton. The hips, spine and limbs move together to keep the estimated center of mass on the path set by the forces. The mass distribution is an estimate, not a measurement of the mesh. The arms open on takeoff, rise beside the chest as the knees absorb the landing and relax as the rider stands. The tail follows the waist. Sleeves and ribbons respond to motion, gravity and airflow. Their motion is visual only and adds no forces to the rider. Legs shows the simulated joints as colored links. Feet shows just the shoes and board. Use the footprints button to hide the shoes for a board-only view.</p>
     <h3>Skater dynamics</h3>

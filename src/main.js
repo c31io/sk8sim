@@ -436,13 +436,12 @@ async function init() {
     goofy=Boolean(i);
     present(recording,'#stance');
   })(0);
-  const times=new Float64Array(tricks.length), setups=[];
+  const times=new Float64Array(tricks.length), setups=[], drafts=[];
   const nav=$('#tricks'), loading=$('#loading');
   const selectTrick=buttonGroup('#tricks',tricks,changeTrick,pictogram);
   const selectPose = buttons('#poses',['Takeoff','Landing'],i=>skip(i ? model.land : 0));
   buttons('#panes',['Energy','Foot setup','Inputs & air'],i=>{
     ['#energy','#placement','#drives'].forEach((id,j)=>$(id).hidden=i!==j);
-    $('#revert').hidden=i===0;
     if(i===1) {
       setDisplay('Feet');
       skip(landed ? model.land : 0);
@@ -515,10 +514,11 @@ async function init() {
   function changeTrick(target) {
     // Preserve local foot and impulse edits. A size change needs a new
     // stance; the shared rider and environment inputs always travel along.
-    const saved=setups[target];
-    const next=saved?.shoe===settings.shoe ? {...saved} : preset(target,settings.shoe);
-    for (const key of [...channels,'stiffness','carve','air','wind','crosswind']) next[key]=settings[key];
-    setup(null,target,next);
+    if (target===trick) return;
+    const saved=setups[target], applied=setups[trick];
+    const next=saved?.shoe===applied.shoe ? {...saved} : preset(target,applied.shoe);
+    for (const key of [...channels,'stiffness','carve','air','wind','crosswind']) next[key]=applied[key];
+    setup(target,next);
   }
   function controls(positionsOnly=false) {
     $('#positions').replaceChildren();
@@ -543,7 +543,7 @@ async function init() {
         }
         object[key]=value;
         show();
-        setup(group);
+        edited(group);
       };
       show();
       $(group).append(label);
@@ -590,25 +590,38 @@ async function init() {
     slider('#wind','Crosswind',settings,'crosswind',' m/s',1,-15,15,.5);
     $('#wind').hidden=!settings.air;
   }
-  $('#air').onchange=e=>{ settings.air=e.target.checked; $('#wind').hidden=!settings.air; setup(); };
+  const solve=$('#solve'), solveStatus=$('#solve-status');
+  function updateActions() {
+    const busy=nav.hasAttribute('aria-busy');
+    fit.disabled=busy;
+    solve.disabled=busy || !drafts[trick];
+    solveStatus.textContent=busy ? 'Solving…' : drafts[trick] ? 'Pending edits' : '';
+  }
+  function edited(group) {
+    drafts[trick]={settings,group};
+    fitStatus.textContent='';
+    updateActions();
+  }
+  solve.onclick=()=>setup(trick,structuredClone(settings),drafts[trick]);
+  $('#air').onchange=e=>{ settings.air=e.target.checked; $('#wind').hidden=!settings.air; edited(); };
   $('#revert').onclick=()=>{
     settings=preset(trick);
     controls();
-    setup();
+    edited();
   };
   // Test the same inputs, in ascending order: changing the stiffness can
   // change the pop and catch, so successful landings are not monotonic.
   const fit=$('#fit'), fitStatus=$('#fit-status');
   let request=0;
   fit.onclick=async()=>{
-    const original=request;
+    const original=++request, draft=drafts[trick];
     fit.disabled=true;
     fitStatus.textContent='Testing landings…';
     const candidate={...settings};
     for (let k=5;k<=400;k+=5) {
       candidate.stiffness=k;
       const run=await simulate(trick,candidate,true);
-      if (request!==original) return;
+      if (request!==original || draft!==drafts[trick]) return;
       const roll=trick===2 ? -2 : trick===3 ? 2 : 0;
       const yaw=trick<4 ? 0 : trick===4 ? 1 : -1;
       if (run.landing && run.balanceLost===undefined && run.trucks.bite===null && run.trucks.clearance>=.001 &&
@@ -616,6 +629,7 @@ async function init() {
         const slider=$('#bushings input');
         slider.value=k;
         slider.oninput();
+        solve.click();
         fitStatus.textContent=`Softest tested for this run: ${k} N·m/rad.`;
         return;
       }
@@ -626,43 +640,43 @@ async function init() {
     }
   };
   const preview=$('#preview'), capacity=$('#capacity');
-  preview.onchange=()=>setup();
-  capacity.onclick=async()=>{
+  preview.onchange=()=>present(recording);
+  capacity.onclick=()=>{
     const t=model.joints.first.time;
     if (!preview.checked) {
       preview.checked=true;
-      if (!await setup()) return;
+      present(recording);
     }
     setDisplay('Legs');
     skip(t);
   };
-  async function setup(group,target=trick,inputs=settings) {
+  async function setup(target,inputs,draft) {
     const id=++request;
-    fit.disabled=true;
     fitStatus.textContent='';
     nav.setAttribute('aria-busy','true');
+    updateActions();
     showSolve(target);
     try {
       const bounded=await simulate(target,inputs);
-      if (id!==request) return false;
+      if (id!==request) return;
       const switching=target!==trick;
+      setups[target]=inputs;
+      // Edits made while the worker was running belong to the next solve.
+      if (draft===drafts[target]) drafts[target]=undefined;
       if (switching) {
-        setups[trick]=settings;
         trick=target;
-        settings=inputs;
+        settings=drafts[trick]?.settings ?? structuredClone(inputs);
       }
-      if (switching || group!==null) present(bounded,group,switching);
-      return true;
+      present(bounded,draft?.group,switching);
     } catch (error) {
       if (id===request) {
         displayStatus.textContent=`Could not simulate ${tricks[target]}: ${error.message}`;
       }
-      return false;
     } finally {
       if (id===request) {
-        fit.disabled=false;
         loading.hidden=true;
         nav.removeAttribute('aria-busy');
+        updateActions();
       }
     }
   }
@@ -672,7 +686,7 @@ async function init() {
     model=preview.checked && bounded.requested ? bounded.requested : bounded;
     track=null;
     if (switching) controls();
-    else if (group==='#stance') controls(true);
+    else if (group==='#stance' || landed) controls(true);
     const limit=model.joints.first;
     $('#joint-status').classList.toggle('exceeded',!!limit);
     capacity.disabled=!limit;
@@ -749,6 +763,7 @@ async function init() {
   }
   $('#expand').onclick = () => document.fullscreenElement ? document.exitFullscreen() : $('.player').requestFullscreen();
   controls();
+  setups[trick]=structuredClone(settings);
   present(initial);
   $('#engine').textContent = 'WebGPU · WebAssembly';
   loading.hidden=true;
