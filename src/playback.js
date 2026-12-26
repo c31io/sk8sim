@@ -32,7 +32,7 @@ function reflectRun(m) {
   const pushes=new Map();
   function reflectPush(p) {
     if (!pushes.has(p)) pushes.set(p,{...p,foot:1-p.foot,point:across(p.point),force:across(p.force),
-      across:-(p.across??0),grip:p.grip && {...p.grip,z:-p.grip.z}});
+      across:-(p.across??0),motion:p.motion?.map((v,i)=>i%2 ? -v : v),grip:p.grip && {...p.grip,z:-p.grip.z}});
     return pushes.get(p);
   }
   return {...m,lead:1-m.lead,roll:-m.roll,yaw:-m.yaw,centerZ:-m.centerZ,wind:across(m.wind),

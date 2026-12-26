@@ -314,8 +314,17 @@ struct Plan {
         scooping=shove && foot->pop;
         // Seed the foot along the shove, not the turning deck. A heel-side
         // drag reverses the force, not the shoe. Preserve setup at zero spin.
-        scoopHeading=scooping && rear->force.z ? atan(rear->force.x/rear->force.z) : initial;
         g.free=scooping ? strike+rear->width : off;
+        scoopHeading=initial;
+        if (scooping) {
+            double x=0,z=0;
+            for (int t=round(off);t<g.free && t<=model.finish;t++) {
+                const Frame& f=model.at(t);
+                x+=f.rightForceX;
+                z+=f.rightForceZ;
+            }
+            if (z) scoopHeading=atan(x/z);
+        }
         const auto& unload=scooping ? model.at(g.free) : release;
         startToe=g.anchor.z;
         double vx=0,vz=0;

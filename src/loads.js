@@ -3,7 +3,7 @@
 // offsets in m, forward/down ratio unitless, other loads in N·s.
 // Start the pressure search from rideable trajectories. A mirrored
 // scoop is not a mirrored catch with velocity-dependent rear friction.
-const shove={snapForce:992.286922725154,travel:-5.95,pocket:.338174946520,slide:.062631149187};
+const shove={snapForce:992.286922725154,rollOff:0,travel:-5.95,pocket:.338174946520,slide:.062631149187};
 
 const reference=[
   {travel:.2},

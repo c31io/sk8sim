@@ -103,7 +103,7 @@ function driveSetup(solve,trick,settings,commands) {
     support=Math.min(1,Math.max(0,support-2000*initial.riderLz/(span*weight)));
   }
   riderOffset[2]=rear[2]+support*(front[2]-rear[2]);
-  const loads=takeoff(weight,jumpImpulse,share,lead,force,trick,support);
+  const loads=takeoff(weight,jumpImpulse,share,lead,force,trick,support,commands.rollOff);
   for (const p of pulses) {
     p.curve=loads[p.foot];
     p.width=p.curve.length/2;
@@ -151,8 +151,12 @@ function experiment(solve,trick,settings,commands=inputs(trick),drive) {
       // Removing the turn leaves the vertical support on the same foot.
       const across=2*commands.scoopZ*spinScale;
       const stroke=airbornePush(pulses,pop,0,118,feet[pop].x+commands.slide/2,pulses[pop].point[2]+across/2,
-        commands.rear,commands.push*spinScale,commands.scoop*spinScale,commands.slide,across);
+        commands.rear,commands.motion ? 0 : commands.push*spinScale,commands.motion ? 0 : commands.scoop*spinScale,commands.slide,across);
       stroke.scoop=true;
+      if (commands.motion && spinScale) {
+        stroke.motion=commands.motion;
+        stroke.driveGain=commands.driveGain*spinScale;
+      }
     }
     // Aim at the pocket, independent of how far back the slide starts.
     const x = -end*(commands.pocket ?? .335);
@@ -632,14 +636,20 @@ export async function loadModel(bytes,ollieSearch) {
       // Start near the mounts. Only the first, unarticulated pass uses
       // the drift estimate. All subsequent trials supply both stations.
       baseline.landing=baseline.feet.map(({side})=>({side,x:.205,z:trick>=4 ? 0 : .025,angle:9}));
-      const seed=inputs(trick), drive=driveSetup(solve,trick,baseline,seed);
-      let search;
+      const seed=inputs(trick);
+      let drive,search,peak,rollOff,travel;
       const fit=spinFlight(trick,seed,(commands,articulate=false)=>{
         if (commands.landing) baseline.landing=commands.landing;
+        // The fitted pop can change wheel release and strike. Only reuse
+        // the launch checkpoint while its whole drive is unchanged.
+        if (peak!==commands.snapForce || rollOff!==commands.rollOff || travel!==commands.travel) {
+          ({snapForce:peak,rollOff,travel}=commands);
+          drive=driveSetup(solve,trick,baseline,commands);
+          search=undefined;
+        }
         const config=experiment(solve,trick,baseline,commands,drive);
         if (!commands.landing) for (const stroke of config.returns) stroke.estimate=true;
-        // All shooting controls act after wood strike. Reuse that drive
-        // only within this fit; roll-away replaces the live board inputs.
+        // Roll-away replaces the live board inputs.
         if (articulate) search=undefined;
         else if (search) search.relaunch(config.pulses);
         else search=solve(config,true);

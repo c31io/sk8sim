@@ -290,26 +290,8 @@ void posture(Body& body,Sole* feet,const Frame& f,double time,double pointToe) {
         // Sit back before the incoming truck passes under the tucked heel.
         body.pelvis.z+=hand*(.03*swing.fold-.44*shoe*ease((t+150)/85)*unwind);
     }
-    // Seed the scoop with a bent knee. Hike the opposite hip as the
-    // guide rides up the kick, then fold under the rider.
     const double dt=time-strike;
-    const double press=trick>=4 && strike>0 ? ease(1+dt/150)*(1-ease(dt/155)) : 0;
-    if (press) {
-        const double start=snap+model.overlap-2;
-        const double v=(transfer(time-start)-transfer(dt-3))/(strike+3-start);
-        tilt+=press*(end*hand*(.93-1.50*v)-tilt);
-    }
     swing.setHipAxis(tilt);
-    if (press) {
-        const Sole& foot=feet[pop];
-        V target=ankleOffset;
-        target.applyQuaternion(foot.quaternion).add(foot.position);
-        target.x-=end*.23;
-        target.y+=.65;
-        target.z-=hand*.245;
-        target.addScaledVector(swing.hipAxis,pop ? 1 : -1);
-        body.pelvis.lerp(target,press);
-    }
     body.pelvis.x-=end*.14*sweep;
     body.pelvis.y-=.10*swing.fold+.083*sweep;
     if (bone || !end) {

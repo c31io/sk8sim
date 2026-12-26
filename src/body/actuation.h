@@ -194,15 +194,50 @@ constexpr Curve dorsal{.027/.104,1.079,-.302,.864,2.399,.771};
 // Descent step on log(1 + (moment / available torque)²) at fixed load
 // and speed. Restrict the strength estimate to the dynamometer range;
 // a tuck outside it is not evidence that the joint has zero capacity.
-double adjust(double q,double velocity,double moment,double peak,const Curve& curve,double low,double high) {
+double strength(double q,double velocity,double peak,const Curve& curve,double low,double high) {
     const auto& [ratio,k,optimum,a,b,e]=curve;
     const double x=k*(clamp(q,low,high)-optimum);
     const double v=min(8.73,abs(velocity));
     const double hill=(2*a*b+v*(b-3*a))/(2*a*b+v*(2*b-4*a));
-    const double capacity=peak*ratio*cos(x)*hill*(velocity<0 ? 1+e*v : 1);
-    const double effort=sq(moment)/(sq(moment)+sq(capacity));
-    return -.025*effort*k*tan(x);
+    return peak*ratio*cos(x)*hill*(velocity<0 ? 1+e*v : 1);
 }
+double adjust(double q,double velocity,double moment,double peak,const Curve& curve,double low,double high) {
+    const double capacity=strength(q,velocity,peak,curve,low,high);
+    const double effort=sq(moment)/(sq(moment)+sq(capacity));
+    return -.025*effort*curve.k*tan(curve.k*(clamp(q,low,high)-curve.optimum));
+}
+
+// Freeze the reference motion, not its effort. Each shooting trial changes
+// both the pressure lever and the force acting on it, including before pop.
+struct Support {
+    V knee,ankle,axis,lateral;
+    double kneeInertia,ankleInertia,extend,flex,point,raise;
+
+    void capture(const Sample& leg,const Limb& prev,const Frame& f) {
+        const auto& s=model.settings;
+        axis=hinge(leg.hip,leg.knee,leg.ankle);
+        lateral.set(1,0,0).applyQuaternion(leg.motion.ankle.rotation);
+        kneeInertia=leg.motion.extension-V(leg.pressure).sub(leg.knee).cross(leg.push).dot(axis);
+        ankleInertia=V(leg.motion.ankle.moment).sub(V(leg.pressure).sub(leg.ankle).cross(leg.push)).dot(lateral);
+        const V com(f.riderX,f.riderY,f.riderZ);
+        knee.subVectors(leg.knee,com);
+        ankle.subVectors(leg.ankle,com);
+        const double k=1000*(prev.flex-leg.flex),a=1000*(prev.bend-leg.bend);
+        extend=strength(leg.flex,k,s.kneeTorque,extension,0,1.8);
+        flex=strength(leg.flex,-k,s.kneeTorque,flexion,0,1.8);
+        point=strength(leg.bend,a,s.ankleTorque,plantar,-.6,.5);
+        raise=strength(leg.bend,-a,s.ankleTorque,dorsal,-.6,.5);
+    }
+    void effort(const Frame& f,double* out) const {
+        V pad=pressure(f,1).add(V(f.x-f.riderX,-f.riderY,f.z-f.riderZ));
+        V force(f.rightForceX,-f.right,f.rightForceZ);
+        const double k=kneeInertia+V(pad).sub(knee).cross(force).dot(axis);
+        const double a=ankleInertia+pad.sub(ankle).cross(force).dot(lateral);
+        out[0]=k/(k>=0 ? extend : flex);
+        out[1]=a/(a>=0 ? point : raise);
+    }
+};
+static Support sweep[maxTime+1];
 } // namespace actuation
 
 // Direct entry points use the same rods and interval work as playback.
@@ -337,6 +372,8 @@ void jointDemand(double* values) {
             double* out=values+(2*t+i)*stride;
             dynamics.solve(ring[(mid-step)%size][i],ring[mid%size][i],ring[(mid+step)%size][i],leg,prev,out);
             out[7]=t ? out[7-2*stride]+integrate(prev.motion,leg.motion) : 0;
+            if (!model.refine && model.trick>=4 && i==1 && t>=model.snap && t<model.catchTime)
+                sweep[t].capture(leg,prev,model.at(t));
         }
     }
 }

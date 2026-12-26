@@ -139,6 +139,22 @@ EXPORT(jointLoads) double* jointLoads(int record) {
 }
 EXPORT(poses) RecordedPose* poses() { return recording; }
 
+EXPORT(sweepEffort) double* sweepEffort(int start,int end) {
+    static double effort[2*(maxTime+1)];
+    Frame frame{};
+    for (int t=start;t<=end;t++) {
+        __builtin_memcpy(&frame,samples()+frameSize*t,frameSize);
+        actuation::sweep[t].effort(frame,effort+2*t);
+    }
+    return effort;
+}
+
+extern "C" void gripSlope(double x,double z,double* slope) {
+    constexpr double h=.0001;
+    slope[0]=(profile(x-h,z)-profile(x+h,z))/(2*h);
+    slope[1]=(profile(x,z-h)-profile(x,z+h))/(2*h);
+}
+
 // Interactive queries can displace the COM independently of the deck.
 // Keep the full leg closure diagnostics out of the worker recording.
 struct Inspection {

@@ -26,12 +26,12 @@ function unload(u) {
   return u>=1 ? 0 : 1-u**5*(6-5*u);
 }
 
-export function takeoff(weight,impulse,share,lead,peak,trick,support) {
+export function takeoff(weight,impulse,share,lead,peak,trick,support,rollOff=0) {
   const transfer=snap+overlap, release=popWidth-overlap;
   const duration=trick ? snap+popWidth : transfer;
   // A shove retains a small fraction of toe pressure into the rebound.
   const follow=trick>=4 ? 20 : 0, fraction=.08;
-  const snapArea=overlap/2+(release+fraction*follow)*5/7;
+  const snapArea=overlap/2+(release+fraction*follow+(1-fraction)*rollOff)*5/7;
   const extra=1000*impulse+weight*(duration-snap-overlap/2)-peak*snapArea;
   const guide=trick ? popGuide : jumpGuide;
   const rear=!trick ? jumpRear : trick===1 ? ollie : trick>=4 ? shove : flip;
@@ -57,7 +57,7 @@ export function takeoff(weight,impulse,share,lead,peak,trick,support) {
   }
   for (let i=2*transfer;i<back.length;i++) {
     const t=i*.5+.25-transfer;
-    let kick=unload(t/release);
+    let kick=unload(t/(release+rollOff));
     if (follow) kick+=fraction*(unload(t/(release+follow))-kick);
     back[i]=peak*kick;
   }

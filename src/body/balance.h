@@ -42,7 +42,9 @@ static void initTracks() {
     const bool heel=flip && !kick;
     open.axis.copy(Y); swivel.axis.copy(Y);
     track(pelvis,joints(tuck,open,hike),shove ? 2.4 : ollie ? .010 : kick ? .030 : flip ? .015 : .006,ollie ? 24 : 0);
-    track(chest,joints(swivel,hinge,bank),shove ? .13 : ollie ? .012 : .006);
+    // Resolve the catch impulse across the trunk instead of letting the
+    // chest reverse against the braced pelvis on the millisecond mesh.
+    track(chest,joints(swivel,hinge,bank),shove ? .13 : ollie ? .012 : .006).fineWeight=shove ? .6 : 0;
     for (Link& l:links) {
         l.flex.rate=.00094*dt*model.settings.kneeSpeed;
         // The two ankle coordinates share one angular-speed budget.
@@ -123,9 +125,6 @@ static void initSchedule() {
 }
 
 static void poseAt(double t,Body& body,Sole* soles,const Frame& frame,const double* initial,double* out=nullptr,int start=0) {
-    // Popping down and sweeping the tail are one loaded action.
-    // Keep flexion in reserve throughout, not just after rebound.
-    links[1].flex.low=(t>=model.snap && t<=toeOff ? 40 : 5)*rad;
     // The loaded stance already sets the pelvis heading from both
     // feet. Don't counter-turn the waist (and tail) to accommodate
     // the open shoulders. Free that correction as the rider unloads.
@@ -215,7 +214,7 @@ static void poseAt(double t,Body& body,Sole* soles,const Frame& frame,const doub
     const double watch=(model.trick ? .81 : .94)*ease((t-model.snap)/max(1,focus-model.snap))*(1-rise);
     // Use the shear itself, not a unit vector that persists at toe-off.
     if (planning && scoop) acrossPush.set(frame.rightForceZ,0,-frame.rightForceX)
-        .multiplyScalar(t>=model.strike && t<toeOff ? .35/50 : 0);
+        .multiplyScalar(t>=model.strike && t<toeOff ? (refining ? 1 : .35)/50 : 0);
     popLoad=0;
     lift=ollie ? .70*ease((t-model.snap+180)/140)*ease((model.strike+105-t)/115) : 0;
     // Keep both hands open through the catch. A scoop can still

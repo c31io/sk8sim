@@ -7,6 +7,7 @@ namespace contact {
 V normal;
 static Q deck,inverse;
 static double frameRoll,frameY;
+static double rearLoad,rearLift;
 static bool heelFlip,flip,shove;
 static constexpr double dt=5;
 
@@ -96,6 +97,8 @@ void init() {
 void limits(double t,Body& body,Sole* soles,double deckY,const double* seed,bool planning,const Frame& frame) {
     const int trick=model.trick;
     const double shoe=model.settings.shoe;
+    rearLoad=shove && t>=model.snap && t<model.grips[1].free ? frame.right : 0;
+    rearLift=0;
     if (model.drag || flip || shove) {
         frameRoll=frame.roll;
         frameY=frame.y;
@@ -218,7 +221,9 @@ void project(Link& l,Body& body,double deckY,Sole& sole) {
         l.support=clamp((.0015-gap)/.002,0,1);
         if (l.support) {
             l.lever.copy(lever).applyQuaternion(deck).sub(lever.copy(l.pad).applyQuaternion(l.foot));
-            l.ball.addScaledVector(normal,l.support==1 ? .0005-gap : .001*sq(l.support));
+            const double lift=l.support==1 ? .0005-gap : .001*sq(l.support);
+            l.ball.addScaledVector(normal,lift);
+            if (l.i && rearLoad) rearLift=lift;
         }
     }
 }

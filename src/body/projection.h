@@ -706,6 +706,24 @@ void planRows(int start,int rows,double free,double ground) {
             p->jac[rows]=bone*along.crossVectors(p->axis,rear.shin).x;
         r[rows++]=bone*(rear.shin.x-.20*rear.rig.lower);
     }
+    if (refining && shove && ground) {
+        // On approach and roll-away let the torso carry the turn instead
+        // of protracting one shoulder and retracting the other against it.
+        const double weight=.04*ground;
+        clearRow(rows);
+        armPose[0].retract.jac[rows]=weight;
+        armPose[1].retract.jac[rows]=-weight;
+        r[rows++]=weight*(armPose[0].retract.value-armPose[1].retract.value);
+    }
+    if (refining && contact::rearLift>0) {
+        // Rotate about the bearing rim to close the pressure gap. The
+        // response is the same normal projection used for leg closure.
+        clearRow(rows);
+        const double weight=30*min(1,contact::rearLoad);
+        for (Param* p:rear.boot)
+            p->jac[rows]=-weight*rear.support*along.crossVectors(p->axis,rear.lever).dot(contact::normal);
+        r[rows++]=weight*contact::rearLift;
+    }
     // Resist pushing sideways across the shoe. Project the toe axis
     // onto the horizontal perpendicular to the measured scoop shear.
     // The same residual works for a toe drive and a heel drag.

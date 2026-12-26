@@ -99,6 +99,7 @@ export async function dynamics(bytes) {
   const view = (address,length) => new Float64Array(wasm.memory.buffer,address,length);
   const raw = view(wasm.samples(),3201*frameStride);
   const curves=[0,1].map(i=>view(wasm.curve(i),3200));
+  const toe=view(wasm.toeMotion(),1+2*3201);
   const initial = view(wasm.state(),32);
   const stride=15;
   const commands = view(wasm.inputs(),wasm.capacity()*stride);
@@ -109,12 +110,17 @@ export async function dynamics(bytes) {
   contactHull(view(wasm.probes(),18*4));
   const {at,gripDirection}=boardSamples(raw);
   function pack(pulses) {
-    pulses.forEach(({start,width,point,force,foot=0,strike=false,flat=false,curve,scoop,passive,slide=0,rise=0,across=0,brakeRadius=0},i) => {
+    pulses.forEach(({start,width,point,force,foot=0,strike=false,flat=false,curve,scoop,motion,driveGain,passive,slide=0,rise=0,across=0,brakeRadius=0},i) => {
       if (curve) {
         if (curve.length!==2*width) throw new RangeError('Expected two force samples per millisecond');
         curves[foot].set(curve);
       }
-      const shape=passive ? 4 : scoop ? 3 : curve ? 2 : +flat;
+      if (motion) {
+        if (motion.length!==2*(Math.ceil(width)+1)) throw new RangeError('Expected toe velocities through release');
+        toe[0]=driveGain;
+        toe.set(motion,1);
+      }
+      const shape=motion ? 5 : passive ? 4 : scoop ? 3 : curve ? 2 : +flat;
       commands.set([start,width,...point,...force,foot,+strike,shape,slide,rise,across,brakeRadius],i*stride);
     });
     return pulses.length;

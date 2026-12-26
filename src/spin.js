@@ -20,9 +20,50 @@ function slip(p,u,f) {
   return Math.max(0,Math.sqrt(Math.max(0,X*X+Y*Y+Z*Z-pressure*pressure))-.78*pressure);
 }
 
-// Solve in impulse coordinates, not force ratios: changing guide pressure
-// need not also change horizontal momentum. Takeoff stays fixed. Both
-// interception times and the subsequent pad loads vary on every trial.
+// Assumed free speed (m/s) lost per unit horizontal force / downward load.
+const driveSpeed=3;
+// Measure the velocity of the sole material at the loaded patch. A moving
+// center of pressure alone is not foot motion. Fit a linear motor lead over
+// the stroke to initialize the compliant drive against that moving deck.
+function toeDrive(body,p,shoes) {
+  const velocity=new Float64Array(2*(p.width+1));
+  const shoe=shoes[p.foot], q=new Quaternion(), before=new Quaternion(), lastRotation=new Quaternion();
+  const origin=new Vector3(), ankle=new Vector3(), last=new Vector3(), deck=new Vector3();
+  const pad=new Vector3(), point=new Vector3(), v=new Vector3(), board=new Vector3();
+  const f={};
+  let x=0,z=0,dx=0,dz=0,w=0,ww=0;
+  for (let i=0;i<=p.width;i++) {
+    const t=body.strike+i, u=i/p.width;
+    body.at(t,f);
+    body.poseAt(shoes,f,t);
+    origin.set(f.x-f.riderX,f.y-f.riderY,f.z-f.riderZ);
+    ankle.copy(shoe.position).add(origin);
+    ankle.y-=f.y;
+    q.set(f.qx,f.qy,f.qz,f.qw);
+    const offset=u**3-.5;
+    point.set(p.point[0]+p.slide*offset,p.point[1]-.018+p.rise*offset,p.point[2]+p.across*offset);
+    pad.copy(point).applyQuaternion(q).add(origin);
+    if (i) {
+      board.copy(point).applyQuaternion(before).add(deck).sub(pad).multiplyScalar(-1000);
+      v.subVectors(pad,ankle).applyQuaternion(orientation.copy(shoe.quaternion).invert())
+        .applyQuaternion(lastRotation).add(last).sub(pad).multiplyScalar(-1000);
+      velocity[2*i]=v.x; velocity[2*i+1]=v.z;
+      const d=u-.5;
+      x+=board.x-v.x; z+=board.z-v.z;
+      dx+=d*(board.x-v.x); dz+=d*(board.z-v.z);
+      w+=d; ww+=d*d;
+    }
+    before.copy(q); deck.copy(origin); last.copy(ankle); lastRotation.copy(shoe.quaternion);
+  }
+  velocity[0]=velocity[2]; velocity[1]=velocity[3];
+  const n=p.width;
+  const rateX=(n*dx-w*x)/(n*ww-w*w), rateZ=(n*dz-w*z)/(n*ww-w*w);
+  return {velocity,rateX,rateZ,leadX:(x-w*rateX)/n-driveSpeed*p.force[0]/p.force[1],
+    leadZ:(z-w*rateZ)/n-driveSpeed*p.force[2]/p.force[1]};
+}
+
+// The airborne impulses initialize a rideable trajectory. For a shove,
+// solve takeoff and the rear toe's velocity drive alongside the catch.
 export function spinFlight(trick,seed,evaluate) {
   const shove=trick>=4, sign=trick===2 || trick===5 ? -1 : 1;
   // The board lands heel-side on FS, toe-side on BS. Its target is
@@ -39,8 +80,9 @@ export function spinFlight(trick,seed,evaluate) {
   vary('rear',.05,.1);
   vary('front',.05,.1);
   if (shove) {
-    vary('scoop',.025);
-    vary('push',.04);
+    vary('snapForce',4,0,1040);
+    vary('rollOff',.2,-10,10);
+    vary('travel',.03);
     vary('back',.04,.1);
     vary('frontX',.04);
     vary('frontZ',.04);
@@ -114,6 +156,14 @@ export function spinFlight(trick,seed,evaluate) {
       supports.push({i,x:normal.x*hand*(i?-1:1),z:normal.z*hand});
     }
   }
+  let toe;
+  if (shove) {
+    toe=toeDrive(body,strokes[0],shoes);
+    commands.motion=new Float64Array(toe.velocity.length);
+    commands.driveGain=1/driveSpeed;
+    for (const key of ['leadX','leadZ','rateX','rateZ'])
+      controls.push({key,value:toe[key],scale:.03,lo:-8,hi:8});
+  }
   const rad=Math.PI/180;
   const neutral=commands.landing.map(g=>({...g}));
   let rows;
@@ -124,6 +174,13 @@ export function spinFlight(trick,seed,evaluate) {
       (station??commands)[key]=x[i];
     }
     commands.forward/=commands.guide;
+    if (shove) {
+      for (let i=0;i<commands.motion.length;i+=2) {
+        const d=i/(commands.motion.length-2)-.5;
+        commands.motion[i]=toe.velocity[i]+commands.leadX+d*commands.rateX;
+        commands.motion[i+1]=toe.velocity[i+1]+commands.leadZ+d*commands.rateZ;
+      }
+    }
     const m=evaluate(commands), {at,catchTime,land,returns}=m;
     const stop=catchTime!==null && returns[1]?.grip ?
       Math.max(returns[0].grip.plant+returns[0].width,returns[1].grip.plant+returns[1].width) : land;
@@ -143,6 +200,11 @@ export function spinFlight(trick,seed,evaluate) {
       (f.x-f.riderX)/.002,(f.z-f.riderZ-landingOffset)/.003,
       (f.vx-f.riderVx)/.16,(f.vz-f.riderVz)/(shove ? .025 : .045),(m.obstacle.clearance-.018)/.003);
     if (shove) {
+      // Keep the reference grid fixed across Jacobian columns even if
+      // wheel unloading moves the strike by a half-step.
+      const end=Math.floor(body.strike+strokes[0].width);
+      const demand=optimizer.sweepEffort(m.snap,end);
+      for (let t=m.snap;t<=end;t++) r.push(.1*demand[2*t],.1*demand[2*t+1]);
       // Leave enough bend to absorb the landing. Interpolate the last
       // fraction of a millisecond before the wheels take load.
       const reach=f.riderY-.082-f.riderVy*(f.y-.082)/f.vy;

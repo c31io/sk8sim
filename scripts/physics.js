@@ -3,7 +3,6 @@ import { readFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { loadModel, preset, tricks, supportMargin } from '../src/model.js';
 import { dynamics } from '../src/dynamics.js';
-import { inputs } from '../src/loads.js';
 import { checkMotionQuality } from './motion.js';
 import { channels } from '../src/actuation.js';
 import { axleX, boltOffset, halfWidth, innerBolt, mount, outerBolt, profile, railWidth } from '../src/geometry.js';
@@ -301,6 +300,18 @@ function checkShoveApproach(m,id) {
     }
     if (f.tailLoad+f.noseLoad>0) {
       assert.ok(!shear && !f.leftForceZ,`${id}: swept the tail on loaded wheels at ${t}`);
+    }
+    if (shear>0) {
+      // Resolve the measured resultant on the moving kick, not the flat
+      // center of the deck. Include the overlap with residual pop pressure.
+      const q=new Quaternion(f.qx,f.qy,f.qz,f.qw);
+      const {x,z}=new Vector3(f.rightPointX,f.rightPointY,f.rightPointZ).applyQuaternion(q.invert());
+      const h=.0001;
+      const normal=new Vector3(profile(x-h,z)-profile(x+h,z),2*h,profile(x,z-h)-profile(x,z+h))
+        .normalize().applyQuaternion(q.invert());
+      const force=new Vector3(f.rightForceX,-f.right,f.rightForceZ);
+      const load=-normal.dot(force);
+      assert.ok(force.addScaledVector(normal,load).length()<=.8*load+1e-6,`${id}: scoop slipped at ${t}`);
     }
     if (shear<previous) unloading=true;
     assert.ok(shear>=0 && (!unloading || shear<=previous),`${id}: reversed or repeated the scoop at ${t}`);
@@ -1517,9 +1528,9 @@ for (const [trick,id] of tricks.entries()) {
     const strike=m.pulses.find(p=>p.strike && m.feet[p.foot].side===other);
     near(pop[`${side}ForceZ`],0);
     const drive=m.at(m.driveTime), start=m.at(m.snap-1);
-    // The frame at the end of the overlap samples 0.25 ms into unloading.
-    // Bound the crossfade by the actual crest, not that smaller sample.
-    const snapPeak=inputs(trick).snapForce;
+    // Sample the fitted crest, not the reference seed. The fifth-order
+    // unloading curve is still flat to measurement precision at 0.25 ms.
+    const snapPeak=pop[side];
     // A forward COM deliberately shifts load to the guide. Both soles
     // must stay loaded through the crest, before the rear takes over.
     if (trick===1) {
@@ -1704,14 +1715,28 @@ for (const trick of [4,5]) {
   const beforeImpact=single.at(single.land-1);
   assert.ok(Math.abs(beforeImpact.vz)>.12 && Math.abs(beforeImpact.z-single.centerZ)>.10,
     'the lone scoop must push the deck sideways');
-  // Remove just the counterpush to isolate its contribution to drift.
   const paired=simulate(trick);
+  const sweep=paired.pulses.find(p=>p.scoop);
+  const at=paired.strike+Math.round(.75*sweep.width);
+  const full=paired.at(at);
+  const slower=solve({...paired,pulses:paired.pulses.map(p=>p===sweep ?
+    {...p,motion:p.motion.map((v,i)=>i%2 ? v*.5 : v)} : p)}).at(at);
+  assert.ok(Math.abs(slower.rightForceZ)<Math.abs(full.rightForceZ) && Math.abs(slower.ly)<Math.abs(full.ly),
+    'slower toe sweep reduces shear and turning momentum at the same pressure');
+  // Without the guide counterpush the deck rolls out from under the
+  // driving toe. Peak drift speed then precedes the end of the stroke.
   const pulses=paired.pulses.map(p=>p.strike && !paired.feet[p.foot].pop ?
     {...p,force:[p.force[0],p.force[1],0]} : p);
   const drifting=solve({...paired,pulses});
+  const direction=trick===4 ? 1 : -1;
+  let peakSpeed=0;
+  for (let t=Math.ceil(drifting.strike);t<=drifting.strike+100;t++)
+    peakSpeed=Math.max(peakSpeed,direction*drifting.at(t,frame).vz);
   const unopposed=drifting.at(drifting.strike+100);
-  assert.ok(Math.abs(unopposed.vz)>.1 && Math.abs(unopposed.z-paired.centerZ)>.02,
+  assert.ok(peakSpeed>.1 && direction*(unopposed.z-paired.centerZ)>.02,
     'removing the guide counterpush must expose sideways drift');
+  assert.ok(unopposed.right===0 && Math.abs(unopposed.roll)>Math.PI/4,
+    'the rear shoe cannot keep driving a deck that has rolled away');
 }
 for (const trick of [2,3]) {
   const options=preset(trick);
