@@ -200,10 +200,6 @@ static void poseAt(double t,Body& body,Sole* soles,const Frame& frame,const doub
         followThrough=ease((t-guide.free)/180);
         const double turn=kick ? ease(3*sweep) : ease((t-model.strike+170)/145);
         flick=turn*ease((guide.meet-t-95)/155);
-        if (guide.kick) {
-            const double through=guide.free+.25*guideFlight;
-            pointToe=ease(1+(t-model.strike)/120)*ease(1+(through-t)/100);
-        }
     }
     const double watch=(model.trick ? .81 : .94)*ease((t-model.snap)/max(1,focus-model.snap))*(1-rise);
     // Use the shear itself, not a unit vector that persists at toe-off.
@@ -230,6 +226,10 @@ static void poseAt(double t,Body& body,Sole* soles,const Frame& frame,const doub
         loadAxis.set(-frame.rightForceX/frame.right,1,-frame.rightForceZ/frame.right);
         popLoad=.12*frame.right/1000*ease((t-model.snap+60)/70);
     }
+    if (planning && kick && t>=model.strike && t<model.grips[0].free && frame.left>0) {
+        pad.set(frame.leftPointX,frame.y+frame.leftPointY,frame.leftPointZ);
+        flickForce.set(frame.leftForceX,-frame.left,frame.leftForceZ).multiplyScalar(.6/model.settings.ankleTorque);
+    } else flickForce=V();
     contact::limits(t,body,soles,frame.y,initial,!refining && (planning || out),frame);
     const double free=model.trick==1 ? 0 : clamp(min((t-model.release)/65,
         flip ? ease((meet-t-60)/80) : ease((meet-t)/70)),0,1);
@@ -373,7 +373,7 @@ static void fitMotion() {
     planning=true;
     refining=true;
     const int iterations=shove ? 24 : kick ? 14 : ollie || heelCatch ? 12 : 5;
-    const double momentumWeight=shove ? .06 : heelCatch ? .02 : ollie ? .015 : .005;
+    const double momentumWeight=shove ? .06 : heelCatch ? .02 : ollie || kick ? .015 : .005;
     for (int j=0;j<iterations;j++) {
         for (int t=0;t<=model.finish;t++) {
             const Frame& frame=prepare(t);

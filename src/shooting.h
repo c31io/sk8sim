@@ -91,7 +91,7 @@ EXPORT(demand) double *supportDemand(int i,double t,double u,int anchor,double d
     #define predict(field) add(s->nominal.field,rotate((Axes){s->dx.field,s->dy.field,s->dz.field},d))
     V gap=predict(closure), angles=predict(angles);
     V force=mul(p.force,envelope(p,u));
-    if (p.shape==passive || p.shape==driven) {
+    if (p.shape==passive || toeDriven(p)) {
         // Shear is solved in the integrator, not a shooting control.
         const Frame *next=f+1;
         force.x=p.foot ? f->rightX+w*(next->rightX-f->rightX) : f->leftX+w*(next->leftX-f->leftX);

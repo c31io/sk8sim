@@ -260,7 +260,7 @@ try {
   const flick=await pixels();
   const pin=await page.locator('#pushes .pin:visible').boundingBox();
   const toeX=pin.x+pin.width/2-(await stage.boundingBox()).x;
-  // The pointed foot is foreshortened from above. Its pressure marker
+  // The banked shoe is foreshortened from above. Its pressure marker
   // must still lead the moving sole, not sit on its centroid.
   assert.ok(toeX<flick.leftX-20 && flick.leftX<sliding.leftX && flick.leftY>sliding.leftY && flick.right>800,
     'the toe, not the middle of the shoe, should press the heel-side pocket');

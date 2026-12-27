@@ -90,7 +90,8 @@ typedef struct {
     double slide, rise, across; // pressure travel in deck axes
     double brakeRadius; // effective radius of a torsional grip patch, m
 } Pulse;
-enum { halfSine, flat, sampled, scoop, passive, driven };
+enum { halfSine, flat, sampled, scoop, passive, drivenScoop, drivenFlick };
+static int toeDriven(Pulse p) { return p.shape==drivenScoop || p.shape==drivenFlick; }
 static struct { double gain,velocity[3201][2]; } drive;
 EXPORT(toeMotion) double *toeMotion(void) { return &drive.gain; }
 extern void gripSlope(double x,double z,double *slope);
@@ -98,7 +99,7 @@ extern void gripSlope(double x,double z,double *slope);
 // The free toe velocity is relative to the rider, not the ground. A
 // compliant drive resists the speed lost to the moving kick. Resolve
 // traction on the actual concave, preserving the commanded vertical load.
-static V sweepForce(Body *b,Axes a,V r,V rider,V point,double elapsed,double down,double forward,double sideways) {
+static V toeForce(Body *b,Axes a,V r,V rider,V point,double elapsed,double down,double forward,double sideways) {
     int i=(int)elapsed;
     double u=elapsed-i;
     V v=sub(add(b->v,cross(invI(a,b->L),r)),rider);
@@ -123,11 +124,11 @@ static V sweepForce(Body *b,Axes a,V r,V rider,V point,double elapsed,double dow
 static double envelope(Pulse p,double u) {
     // A continuous scoop builds as the tail rises, then unloads once.
     // Integral of u³(1-u) is 1/20; retain the half-sine's 2/pi area.
-    if (p.shape==scoop || p.shape==driven) return 40/pi*u*u*u*(1-u);
+    if (p.shape==scoop || p.shape==drivenScoop) return 40/pi*u*u*u*(1-u);
     return p.shape==flat ? 1 : sin(pi*u);
 }
 static V pressurePoint(Pulse p,double u) {
-    double offset=(p.shape==scoop || p.shape==driven ? u*u*u : u)-.5;
+    double offset=(p.shape==scoop || p.shape==drivenScoop ? u*u*u : u)-.5;
     return add(p.point,mul((V){p.slide,p.rise,p.across},offset));
 }
 typedef struct {
@@ -493,8 +494,8 @@ static double integrate(int count,int end,int resume,int trial,int from,int thro
             }
             if (sideways) force=(V){forward*force.x-sideways*force.z,force.y,sideways*force.x+forward*force.z};
             V r=rotate(a,p.point);
-            if (p.shape==driven) {
-                force=sweepForce(&b,a,r,rider.v,p.point,elapsed,-force.y,forward,sideways);
+            if (toeDriven(p)) {
+                force=toeForce(&b,a,r,rider.v,p.point,elapsed,-force.y,forward,sideways);
             } else if (p.shape==passive) {
                 // The settling foot supplies pressure, not another shove.
                 // Regularized friction against the moving patch in the

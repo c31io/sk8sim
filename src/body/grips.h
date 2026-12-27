@@ -219,12 +219,10 @@ struct Plan {
         clearRim(out,f,false);
     }
 
-    double launch(Sole& out,const Frame& f,double time) {
+    void launch(Sole& out,const Frame& f,double time) {
         pushOff(out,f,time);
         auto& g=stages();
-        if (!g.kick) return 0;
-        if (time<model.strike) g.anchor.lerp(V(0,0,shoe*.265),1-ease((time-leave)/(model.strike-leave)));
-        return min(1,abs(flick))*ease(1+(time-model.strike)/96);
+        if (g.kick && time<model.strike) g.anchor.lerp(V(0,0,shoe*.265),1-ease((time-leave)/(model.strike-leave)));
     }
 
     // Meet the rising rail in a reachable world orientation. As the roll
@@ -424,8 +422,8 @@ struct Plan {
         // it back over the rising rail. Reach is relative to the rider.
         sideReach=(g.kick ? .175 : .12)*flick+sweep;
         alongReach=(g.kick ? -.22 : -.275)*end*abs(flick);
-        ankleFlick=(g.kick ? -.36 : -.24)*hand*flick;
-        bankFlick=trick==3 ? -.45*end*flick : twist;
+        ankleFlick=trick==3 ? -.24*hand*flick : 0;
+        bankFlick=trick==3 ? -.45*end*flick : 0;
     }
 
     void pullPrior(Sole& out,const Frame& f,double time) {
@@ -481,9 +479,9 @@ struct Plan {
         if (engage) out.quaternion.slerp(Q().multiplyQuaternions(q,grip.quaternion),engage);
     }
 
-    double prior(Sole& out,const Frame& f,double time) {
-        if (bone) { pullPrior(out,f,time); return 0; }
-        if (shove && intercept) { shovePrior(out,f,time); return 0; }
+    void prior(Sole& out,const Frame& f,double time) {
+        if (bone) return pullPrior(out,f,time);
+        if (shove && intercept) return shovePrior(out,f,time);
         const auto& g=stages();
         const int trick=model.trick,end=model.end;
         const double u=min(1,(time-g.free)/duration);
@@ -514,9 +512,10 @@ struct Plan {
         // return to its catch heading on a short flight.
         const double unbank=.41,recover=g.kick ? unbank : .48;
         out.quaternion.copy(from.quaternion).slerp(airborne,ease(u/unbank));
-        out.quaternion.multiply(Q().setFromAxisAngle(X,reach*ankleFlick));
-        out.quaternion.multiply(Q().setFromAxisAngle(Z,reach*bankFlick));
-        if (g.kick) out.quaternion.premultiply(Q().setFromAxisAngle(Y,.51*end*flick*reach));
+        if (ankleFlick) {
+            out.quaternion.multiply(Q().setFromAxisAngle(X,reach*ankleFlick));
+            out.quaternion.multiply(Q().setFromAxisAngle(Z,reach*bankFlick));
+        }
         out.quaternion.slerp(to.quaternion,ease((u-recover)/(1-recover)));
         if (target && u>alignFrom) {
             const double align=ease((u-alignFrom)/(alignUntil-alignFrom));
@@ -562,7 +561,6 @@ struct Plan {
             }
             out.position.y+=ease((u-.50)/.12)*(rise+.018*ease((g.meet-time)/24));
         }
-        return g.kick ? min(1,abs(flick))*(1-ease((u-.29)/.30)) : 0;
     }
 };
 
@@ -584,9 +582,9 @@ void initGrips() {
     }
 }
 
-double launch(int i,Sole& out,const Frame& f,double t) { return gripPlan::plans[i].launch(out,f,t); }
+void launch(int i,Sole& out,const Frame& f,double t) { gripPlan::plans[i].launch(out,f,t); }
 void seat(int i,Sole& out,const Frame& f,double t) { gripPlan::plans[i].seat(out,f,t); }
-double prior(int i,Sole& out,const Frame& f,double t) { return gripPlan::plans[i].prior(out,f,t); }
+void prior(int i,Sole& out,const Frame& f,double t) { gripPlan::plans[i].prior(out,f,t); }
 bool support(int i,Sole& out,const Frame& f,double t,const Q& heading,const V& origin) {
     return gripPlan::plans[i].support(out,f,t,heading,origin);
 }

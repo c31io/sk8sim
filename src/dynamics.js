@@ -120,7 +120,7 @@ export async function dynamics(bytes) {
         toe[0]=driveGain;
         toe.set(motion,1);
       }
-      const shape=motion ? 5 : passive ? 4 : scoop ? 3 : curve ? 2 : +flat;
+      const shape=motion ? (scoop ? 5 : 6) : passive ? 4 : scoop ? 3 : curve ? 2 : +flat;
       commands.set([start,width,...point,...force,foot,+strike,shape,slide,rise,across,brakeRadius],i*stride);
     });
     return pulses.length;

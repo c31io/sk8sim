@@ -41,17 +41,14 @@ void variable(Param& p,double low,double high,double weight) {
 
 static bool grounded;
 void supported(Body& out,Sole* feet,const Frame& frame,double t) {
-    double pointToe=0;
     for (int i=0;i<2;++i) {
         Grip& g=model.grips[i];
         g.anchor=V();
-        double point=0;
-        if (grounded || t<=g.free) point=launch(i,feet[i],frame,t);
+        if (grounded || t<=g.free) launch(i,feet[i],frame,t);
         else if (g.seat && t>=g.meet) seat(i,feet[i],frame,t);
-        else point=prior(i,feet[i],frame,t);
-        if (g.kick) pointToe=point;
+        else prior(i,feet[i],frame,t);
     }
-    posture(out,feet,frame,t,pointToe);
+    posture(out,feet,frame,t);
     // After touchdown grip takes precedence over the unloaded reach estimate.
     if (model.landing && t>=model.land) for (int i=0;i<2;++i) seat(i,feet[i],frame,t);
 }

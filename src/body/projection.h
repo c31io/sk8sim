@@ -28,14 +28,14 @@ double mobility[8];
 Q travel;
 bool planning,overhead,refining,ollie,flip,kick,shove;
 int pass;
-double popPhase,popAlignment,bone,coordination,pointToe,kickWidth,ready,braced,flick,followThrough;
+double popPhase,popAlignment,bone,coordination,kickWidth,ready,braced,flick,followThrough;
 double lowArm,highArm,minArmSpan,openingWeight,popLoad,brace,lift;
-V loadAxis,pad,acrossPush;
+V loadAxis,pad,acrossPush,flickForce;
 
-// The largest launch block is a flip: 6 ankle coordinates, 8 collision
-// and joint envelopes, 6 load levers, 4 arm reaches, 3 ankle alignment
-// rows, 5 flick rows, knee spacing and 2 rail gaps. Recovery replaces
-// the load levers with knee tracking and free sole tilt.
+// Launch: 6 ankle coordinates, 8 collision and joint envelopes,
+// 6 pop levers, 4 arm reaches, 3 ankle alignment rows, up to 6 flick
+// rows, knee spacing and 2 rail gaps. The guide moment and free ankle
+// rows don't overlap. Recovery replaces pop levers with knee tracking.
 double r[maxRows], A[maxRows][maxRows+1];
 
 void angle(Param& p,double low,double high,double weight) {
@@ -44,7 +44,7 @@ void angle(Param& p,double low,double high,double weight) {
 void init() {
     planning=overhead=refining=ollie=flip=kick=shove=false;
     pass=0;
-    popPhase=popAlignment=bone=coordination=pointToe=kickWidth=ready=braced=flick=followThrough=0;
+    popPhase=popAlignment=bone=coordination=kickWidth=ready=braced=flick=followThrough=0;
     lowArm=highArm=openingWeight=popLoad=brace=lift=0;
     travel.identity();
     loadAxis=pad=acrossPush=V();
@@ -457,12 +457,12 @@ int kneeSpacing(int row,double ground) {
     // Keep the knees apart while both shoes are braced. Once off the
     // grip a vertical stagger can supply the same clearance.
     bool loaded=(kick || shove) && ground>0 && delta.x<stance;
-    // A pointed toe needs a knee lead, not a split. Prefer staying
+    // A flick needs a knee lead, not a split. Prefer staying
     // within the planted stance as the rear leg folds. Don't fight
     // the vertical separation as the tail drops away.
     bool spread=kick && d>kickWidth;
     if (!loaded && d>=clearance && !spread) return row;
-    double weight=spread ? .60*(1-popPhase) : shove ? 6 : flip ? 4 : 1;
+    double weight=spread ? .75*(1-popPhase) : shove ? 6 : flip ? 4 : 1;
     if (loaded && !spread) normal.copy(X);
     else normal.copy(delta).normalize();
     normal.multiplyScalar(weight);
@@ -491,9 +491,46 @@ int guideHeading(int row,Link& l,const V& axis,double side,double weight) {
 int flickStyle(int row) {
     Link &lead=links[0], &rear=links[1];
     if (kick) {
-        row=guideHeading(row,lead,setupPlane,1,.65*braced);
+        // Minimize ankle moment around the loaded corner. Differentiate
+        // the moving ankle, not the pressure point fixed to the pocket.
+        if (flickForce.lengthSq()) {
+            V moment=V(lead.rig.ankle).sub(pad).cross(flickForce);
+            for (int k=0;k<3;k++) {
+                clearRow(row+k);
+                r[row+k]=moment[k];
+            }
+            for (Param* p:lead.boot) {
+                V lever{};
+                contact::derivative(lead,p->axis,lever);
+                lever.cross(flickForce);
+                for (int k=0;k<3;k++) p->jac[row+k]=lever[k];
+            }
+            row+=3;
+        }
+        // Resist winding the free ankle up against a stop. The penalty
+        // grows with fractional range, not a prescribed recovery angle.
+        if (lead.freedom) {
+            const double weight=.12*lead.freedom;
+            Param* axes[]={&lead.bend,&lead.tilt,&lead.twist};
+            for (Param* p:axes) {
+                const double limit=p->value<0 ? -p->low : p->high;
+                const double u=p->value/limit;
+                clearRow(row);
+                p->jac[row]=2*weight*u/limit;
+                r[row++]=weight*u*u;
+            }
+        }
+        row=guideHeading(row,lead,setupPlane,1,braced);
         row=guideHeading(row,lead,flickPlane,-1,.75*flick);
-        return direction(row,lead,lead.shin,X,-.48+.64*followThrough,.60*flick);
+        // Let the knee lead the toe, not just the ankle. Include the
+        // lever that rotates independently of the shin as the shoe banks.
+        if (flick) {
+            V corner(toe.x*model.settings.shoe,0,toe.z*model.settings.shoe);
+            corner.sub(lead.rig.offset).applyQuaternion(lead.foot);
+            row=direction(row,lead,lead.shin,X,-.36+.54*followThrough-corner.x,flick);
+            for (Param* p:lead.boot) p->jac[row-1]+=flick*V().crossVectors(p->axis,corner).x;
+        }
+        return row;
     }
     // Open both knees into the heel stroke, the guide leading. As
     // the foot passes the knee it is the shin that reaches forward.
@@ -582,16 +619,10 @@ void prepareLeg(Link& l,const Leg& leg,const Sole& sole,double ground,double ris
             l.tilt.low=max(l.tilt.low,(-30+15*bone)*rad);
         } else {
             l.flex.high=min(l.flex.high,(150-112*bone)*rad);
-            // Point the whole boot along the shin. At full toe reach
-            // neither banking nor twisting the ankle can substitute for
-            // opening the knee. Restore that freedom as the toe relaxes.
-            l.tilt.high=min(l.tilt.high,(30-20*bone-30*pointToe)*rad);
+            l.tilt.high=min(l.tilt.high,(30-20*bone)*rad);
             l.tilt.low=-l.tilt.high;
-            l.twist.high=60*(1-pointToe)*rad;
-            l.twist.low=-l.twist.high;
         }
     }
-    if (!i) l.bend.high=min(l.bend.high,(38-88*pointToe)*rad);
     // Keep the scooping toe loaded after the guide lifts. During a
     // kickflip, blend out of the toe pivot without a cusp at handoff.
     double roll=l.rollRoom;

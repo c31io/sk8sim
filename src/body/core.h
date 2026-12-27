@@ -93,13 +93,13 @@ void sampleAt(Body& body,Sole* feet,const Frame& frame,double t,bool exchange=fa
 void upperPositions(const Pose& p,const V& center,V* x);
 void massArms(V* w,const V* x,double ratio);
 void initGrips();
-double launch(int i,Sole& out,const Frame& f,double t);
+void launch(int i,Sole& out,const Frame& f,double t);
 void seat(int i,Sole& out,const Frame& f,double t);
-double prior(int i,Sole& out,const Frame& f,double t);
+void prior(int i,Sole& out,const Frame& f,double t);
 bool support(int i,Sole& out,const Frame& f,double t,const Q& heading,const V& origin);
 void initLegs();
-void posture(Body& out,Sole* feet,const Frame& f,double t,double pointToe);
-void constrain(Leg& l,Sole& foot,int i,const V& anchor,double pointToe);
+void posture(Body& out,Sole* feet,const Frame& f,double t);
+void constrain(Leg& l,Sole& foot,int i,const V& anchor);
 void supported(Body& out,Sole* feet,const Frame& f,double t);
 void initFlight();
 bool flight(Body& out,Sole* feet,const Frame& f,double t);

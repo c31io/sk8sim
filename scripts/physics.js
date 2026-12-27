@@ -160,6 +160,19 @@ function checkPop(m,id) {
   assert.ok((knee-flex)*deg>20 && (ankle-bend)*deg>10,`${id}: ineffective extension into the pop`);
 }
 
+// Resolve the measured resultant against the local concave, not the
+// deck's flat center. This includes any overlapping pop pressure.
+function gripRatio(f,side) {
+  const q=new Quaternion(f.qx,f.qy,f.qz,f.qw).invert();
+  const {x,z}=new Vector3(f[side+'PointX'],f[side+'PointY'],f[side+'PointZ']).applyQuaternion(q);
+  const h=.0001;
+  const normal=new Vector3(profile(x-h,z)-profile(x+h,z),2*h,profile(x,z-h)-profile(x,z+h)).normalize();
+  const force=new Vector3(f[side+'ForceX'],-f[side],f[side+'ForceZ']).applyQuaternion(q);
+  const load=-normal.dot(force);
+  assert.ok(load>0,'grip must be in compression');
+  return force.addScaledVector(normal,load).length()/load;
+}
+
 // Project the two reference markers, not the anatomical knee angle:
 // pelvis to knee from above, knee to outside toe from the side.
 function checkKick(m,id) {
@@ -167,16 +180,10 @@ function checkKick(m,id) {
   const corner=new Vector3((i?-1:1)*toe.x,0,toe.z).multiplyScalar(m.settings.shoe);
   function sample(t) {
     const body=checkBody(m,t), {knee}=body.legs[i], {pelvis}=body;
-    const {flex,shin,foot}=body.articulation.links[i];
-    const axis=flex.axis;
+    const axis=body.articulation.links[i].flex.axis;
     const tip=corner.clone().applyQuaternion(joints[i].quaternion).add(joints[i].position);
-    // Both transverse axes must agree; toe-down pitch alone can hide
-    // a banked or axially twisted shoe on an otherwise straight shin.
-    const twist=axis.angleTo(new Vector3(-1,0,0).applyQuaternion(foot))*deg;
-    const toeCenter=new Vector3(0,0,.26*m.settings.shoe).applyQuaternion(foot)
-      .add(joints[i].position).sub(body.legs[i].ankle);
     return {
-      twist,alignment:deg*shin.angleTo(toeCenter),
+      tip,
       heading:deg*Math.atan2(axis.z,-axis.x),
       top:deg*Math.atan2((pelvis.x-knee.x)*m.end,(knee.z-pelvis.z)*hand),
       side:deg*Math.atan2(knee.y-tip.y,(knee.x-tip.x)*-m.end),
@@ -193,10 +200,16 @@ function checkKick(m,id) {
     if (t>m.release) assert.ok(Math.abs(s.heading-previous)<.60,
       `${id}: guide knee swivels faster than 600°/s at ${t} ms`);
     previous=s.heading;
-    near(s.ankle,-50);
-    assert.ok(s.twist<1 && s.alignment<10,`${id}: guide shoe twisted away from shin at ${t} ms`);
+    if (t<off) {
+      const f=m.at(t);
+      const pressure=new Vector3(f.leftPointX,f.y+f.leftPointY,f.leftPointZ);
+      assert.ok(pressure.distanceTo(s.tip)<.003,`${id}: missed outer toe at ${t} ms`);
+      assert.ok(f.leftForceX>0 && f.left>0 && gripRatio(f,'left')<=.8+1e-6,
+        `${id}: lost traction on the pocket at ${t} ms`);
+    }
   }
-  assert.ok(through.ankle>exit.ankle,`${id}: release the pointed toe after the flick`);
+  assert.ok(Math.abs(lead.ankle-release.ankle)>5 && Math.abs(through.ankle)<Math.abs(lead.ankle),
+    `${id}: guide ankle must articulate after toe-off and unwind toward the catch`);
   assert.ok(drive.heading<25 && pop.heading<30 && release.heading<40 && exit.heading>60,
     `${id}: turn the guide knee forward in the air, not during the push`);
   assert.ok(setup.top>10 && setup.top<25 && lead.top>60 && lead.top<90,`${id}: open the guide thigh`);
@@ -315,18 +328,7 @@ function checkShoveApproach(m,id) {
     if (f.tailLoad+f.noseLoad>0) {
       assert.ok(!shear && !f.leftForceZ,`${id}: swept the tail on loaded wheels at ${t}`);
     }
-    if (shear>0) {
-      // Resolve the measured resultant on the moving kick, not the flat
-      // center of the deck. Include the overlap with residual pop pressure.
-      const q=new Quaternion(f.qx,f.qy,f.qz,f.qw);
-      const {x,z}=new Vector3(f.rightPointX,f.rightPointY,f.rightPointZ).applyQuaternion(q.invert());
-      const h=.0001;
-      const normal=new Vector3(profile(x-h,z)-profile(x+h,z),2*h,profile(x,z-h)-profile(x,z+h))
-        .normalize().applyQuaternion(q.invert());
-      const force=new Vector3(f.rightForceX,-f.right,f.rightForceZ);
-      const load=-normal.dot(force);
-      assert.ok(force.addScaledVector(normal,load).length()<=.8*load+1e-6,`${id}: scoop slipped at ${t}`);
-    }
+    if (shear>0) assert.ok(gripRatio(f,'right')<=.8+1e-6,`${id}: scoop slipped at ${t}`);
     if (shear<previous) unloading=true;
     assert.ok(shear>=0 && (!unloading || shear<=previous),`${id}: reversed or repeated the scoop at ${t}`);
     previous=shear;
@@ -1558,7 +1560,9 @@ for (const [trick,id] of tricks.entries()) {
       // The combined load must stay inside their crossfade envelope.
       assert.ok(f.left+f.right<=Math.max(start.left+start.right,snapPeak)+.1,`${id}: double-counted jump and snap`);
     }
-    near(guide[`${other}ForceZ`]/guide[other],strike.force[2]/-strike.force[1]);
+    // Only fixed-force strokes have a constant side/down ratio. Driven
+    // toes are checked against the moving surface in checkKick/checkShove.
+    if (!strike.motion) near(guide[`${other}ForceZ`]/guide[other],strike.force[2]/-strike.force[1]);
   }
   const absorb=landing.rolling-m.land;
   assert.ok(absorb*(-f.riderVy)/2000<=f.riderY-f.y-.54 && bottom.riderY-bottom.y>.535,
@@ -1698,6 +1702,25 @@ for (const t of [ride.snap,ride.snap+20,Math.round(ride.strike+12),ride.land-1,r
 }
 assert.deepEqual(shown(ride.land+100),initialGrip,'grip depends on seek order');
 console.log(`BS shove-it: largest displayed grip change ${maxStep.toFixed(2)}° per 4 ms.`);
+// Perturb only the toe motor, not the load, contact point or catch fit.
+{
+  const m=simulate(2), flick=m.pulses.find(p=>p.strike);
+  const mid=Math.round(m.strike+flick.width/2), nominal=m.at(mid);
+  function drive(dx,dz) {
+    const motion=flick.motion.map((v,i)=>v+(i%2 ? dz : dx));
+    return solve({...m,pulses:m.pulses.map(p=>p===flick ? {...p,motion} : p)});
+  }
+  const slower=drive(-1,0).at(mid);
+  near(slower.left,nominal.left);
+  assert.ok(slower.leftForceX<nominal.leftForceX && slower.lz>nominal.lz,
+    'a slower forward toe must reduce nose pressure torque at the same downward load');
+  const fast=drive(0,-5);
+  assert.ok(fast.at(mid).lx<nominal.lx,'outward toe speed must drive flip momentum');
+  let peak=0;
+  for (let t=Math.ceil(m.strike);t<m.strike+flick.width;t++)
+    peak=Math.max(peak,gripRatio(fast.at(t),'left'));
+  near(peak,.8,1e-6);
+}
 const custom=preset(2);
 custom.spinScale=0;
 assert.ok(Math.abs(simulate(2,custom).roll)<Math.PI, 'no automatic flip without a flick');

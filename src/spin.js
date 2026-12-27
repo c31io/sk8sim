@@ -1,5 +1,5 @@
 import { Quaternion, Vector3 } from 'three/webgpu';
-import { profile } from './geometry.js';
+import { mount, profile } from './geometry.js';
 
 const phases=[.1,.5,.9]; // same support knots as collocate()
 const orientation=new Quaternion(), normal=new Vector3();
@@ -30,17 +30,17 @@ function toeDrive(body,p,shoes) {
   const shoe=shoes[p.foot], q=new Quaternion(), before=new Quaternion(), lastRotation=new Quaternion();
   const origin=new Vector3(), ankle=new Vector3(), last=new Vector3(), deck=new Vector3();
   const pad=new Vector3(), point=new Vector3(), v=new Vector3(), board=new Vector3();
-  const f={};
+  const f={},start=Math.round(body.strike+p.start);
   let x=0,z=0,dx=0,dz=0,w=0,ww=0;
   for (let i=0;i<=p.width;i++) {
-    const t=body.strike+i, u=i/p.width;
+    const t=start+i, u=i/p.width;
     body.at(t,f);
     body.poseAt(shoes,f,t);
     origin.set(f.x-f.riderX,f.y-f.riderY,f.z-f.riderZ);
     ankle.copy(shoe.position).add(origin);
     ankle.y-=f.y;
     q.set(f.qx,f.qy,f.qz,f.qw);
-    const offset=u**3-.5;
+    const offset=(p.scoop ? u**3 : u)-.5;
     point.set(p.point[0]+p.slide*offset,p.point[1]-.018+p.rise*offset,p.point[2]+p.across*offset);
     pad.copy(point).applyQuaternion(q).add(origin);
     if (i) {
@@ -62,10 +62,10 @@ function toeDrive(body,p,shoes) {
     leadZ:(z-w*rateZ)/n-driveSpeed*p.force[2]/p.force[1]};
 }
 
-// The airborne impulses initialize a rideable trajectory. For a shove,
-// solve takeoff and the rear toe's velocity drive alongside the catch.
+// The airborne impulses initialize a rideable trajectory. Fit a velocity
+// drive for the outer toe on a kickflip or the rear toe on a shove.
 export function spinFlight(trick,seed,evaluate) {
-  const shove=trick>=4, sign=trick===2 || trick===5 ? -1 : 1;
+  const shove=trick>=4, kick=trick===2, sign=kick || trick===5 ? -1 : 1;
   // The board lands heel-side on FS, toe-side on BS. Its target is
   // independent of how far off center the rear shoe starts the scoop.
   const landingOffset=shove ? -sign*.025 : 0;
@@ -75,8 +75,10 @@ export function spinFlight(trick,seed,evaluate) {
     controls.push({key,value,scale,lo,hi});
   }
   vary('guide',.025,.1);
-  vary('forward',.04,0);
-  vary('side',.02);
+  if (!kick) {
+    vary('forward',.04,0);
+    vary('side',.02);
+  }
   vary('rear',.05,.1);
   vary('front',.05,.1);
   if (shove) {
@@ -157,7 +159,7 @@ export function spinFlight(trick,seed,evaluate) {
     }
   }
   let toe;
-  if (shove) {
+  if (shove || kick) {
     toe=toeDrive(body,strokes[0],shoes);
     commands.motion=new Float64Array(toe.velocity.length);
     commands.driveGain=1/driveSpeed;
@@ -173,8 +175,8 @@ export function spinFlight(trick,seed,evaluate) {
       const {station,key}=controls[i];
       (station??commands)[key]=x[i];
     }
-    commands.forward/=commands.guide;
-    if (shove) {
+    if (!kick) commands.forward/=commands.guide;
+    if (toe) {
       for (let i=0;i<commands.motion.length;i+=2) {
         const d=i/(commands.motion.length-2)-.5;
         commands.motion[i]=toe.velocity[i]+commands.leadX+d*commands.rateX;
@@ -215,7 +217,12 @@ export function spinFlight(trick,seed,evaluate) {
     }
     at(catchTime,f);
     r.push(f.vy/(shove ? .008 : .32));
-    if (!freeTilt) r.push(f.pitch/.11);
+    if (!freeTilt) {
+      // No separate descent stroke: favor catching over the trucks so
+      // neither shoe has to shift for the landing impulse.
+      r.push(f.pitch/.11);
+      for (const grip of commands.landing) r.push((grip.x-mount)/.05);
+    }
     if (shove) {
       // Stop the half-turn, not the other two axes. Keep the early
       // leveling stroke and the landing boundary conditions.

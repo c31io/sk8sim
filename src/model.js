@@ -165,7 +165,13 @@ function experiment(solve,trick,settings,commands,drive) {
     // Removing a scoop also removes the guide's offset turning lever.
     const z = Math.min(limit,Math.max(-limit,guide.z+commands.edge*spinScale-ballOffset[trick]));
     const down=commands.guide*guideScale;
-    airbornePush(pulses,1-pop,0,width,x,z,down,commands.forward*down,commands.side*spinScale*guideScale,drag);
+    const flick=trick===2 && commands.motion;
+    const stroke=airbornePush(pulses,1-pop,0,width,x,z,down,
+      flick ? 0 : commands.forward*down,flick ? 0 : commands.side*spinScale*guideScale,drag);
+    if (flick) {
+      stroke.motion=flick;
+      stroke.driveGain=commands.driveGain*spinScale;
+    }
     if (commands.scoop && catchScale>0) {
       for (const i of [1-pop,pop]) {
         const z=-settings.landing[i].z;

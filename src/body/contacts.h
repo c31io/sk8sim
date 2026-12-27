@@ -180,7 +180,9 @@ void limits(double t,Body& body,Sole* soles,double deckY,const double* seed,bool
             // shoe can descend into the catch without a second pickup.
             const double down=flip ? ease((g.meet-t-90)/85) : shove ? .84 : trick ? 1 :
                 1-ease((t-g.free)/120)*ease((g.meet-t)/120);
-            const double along=shove ? reach*ease(slack/55) : width;
+            // A banked guide can swing the outer toe past the knee
+            // without translating the ball by the same distance.
+            const double along=g.kick ? .5*shoe*ease(slack/55) : shove ? reach*ease(slack/55) : width;
             x.low=local.x-along; x.high=local.x+along;
             z.low=local.z-width; z.high=local.z+width;
             h.low=local.y-lift*down; h.high=local.y+lift;
@@ -240,10 +242,12 @@ void derivative(Link& l,const V& axis,V& out) {
 // free shoe, even when its ball has already cleared the deck. Linearize
 // clearance at the nearest rim point about the current shoe pivot.
 int clearRail(Link& l,int row,double* r) {
-    if (!flip || !l.freedom || abs(frameRoll)>pi/2) return row;
+    if (!flip || abs(frameRoll)>pi/2) return row;
+    const bool corner=!heelFlip && !l.i && l.rollRoom;
+    if (!l.freedom && !corner) return row;
     // The rising rail needs full sole clearance well before the leg
     // finishes releasing its contact constraint.
-    const double clearance=.008*min(1,4*l.freedom);
+    const double clearance=max(corner ? .0013 : 0,.008*min(1,4*l.freedom));
     V lever{};
     const double gap=rimClearance(l.ball,l.foot,inverse,frameY,l.i ? -1 : 1,model.settings.shoe,&lever,true)-clearance;
     if (gap>=0) return row;
@@ -251,7 +255,7 @@ int clearRail(Link& l,int row,double* r) {
     if (l.rollRoom) lever.sub(V(l.pad).applyQuaternion(l.foot));
     lever.cross(normal);
     for (Param* p:params) p->jac[row]=0;
-    constexpr double weight=6;
+    const double weight=corner ? 24 : 6;
     for (Param* p:l.station) p->jac[row]=weight*p->axis.dot(normal);
     for (Param* p:l.boot) p->jac[row]=weight*p->axis.dot(lever);
     r[row]=weight*gap;

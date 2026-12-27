@@ -261,7 +261,7 @@ struct Swing {
         // An ankle stop can rotate the far rim through the grip even if
         // the pad stays put. Restore clearance and joint closure together.
         for (int pass=0;pass<5;pass++) {
-            constrain(l,foot,i,padPivot,0);
+            constrain(l,foot,i,padPivot);
             if (pass==4) break;
             const double clearance=rimGap();
             if (clearance>=.0006) break;
@@ -277,7 +277,7 @@ struct Swing {
             launch(i,grip,f,t);
             foot.position.copy(g.anchor).applyQuaternion(grip.quaternion).add(grip.position)
                 .sub(V(g.anchor).applyQuaternion(foot.quaternion));
-            constrain(l,foot,i,g.anchor,g.kick && t>=model.strike && model.settings.spinScale>=1 ? 1 : 0);
+            constrain(l,foot,i,g.anchor);
             return;
         }
         if (!g.seat || plan.pull) return;
@@ -292,13 +292,11 @@ struct Swing {
                 grip.position.addScaledVector(deck.normal,height);
                 foot.position.lerp(grip.position,align);
             } else foot=grip;
-            constrain(l,foot,i,V(),0);
+            constrain(l,foot,i,V());
         }
     }
     void sample() {
         Grip& g=model.grips[i];
-        if (g.kick && t>=model.strike && model.settings.spinScale>=1 && t<=g.free+.25*(g.meet-g.free))
-            l.bend=-50*rad;
         forward();
         if (!plan.pull || t<=plan.leave) {
             intercept(g);

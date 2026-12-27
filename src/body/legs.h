@@ -48,7 +48,7 @@ struct Swing {
     // Solve in shoe coordinates. The knee lies on the intersection circle
     // of two spheres about hip and ankle. Choose the forward, slightly
     // splayed solution, then enforce flexion and side bend about the shin.
-    bool solve(Leg& leg,Sole& foot,int i,const V& anchor,double pointToe,bool tracking=false,bool planted=false) const {
+    bool solve(Leg& leg,Sole& foot,int i,const V& anchor,bool tracking=false,bool planted=false) const {
         V& position=foot.position;
         Q& q=foot.quaternion;
         const int side=i ? -1 : 1;
@@ -91,7 +91,6 @@ struct Swing {
         }
         const double bend=atan2(tibia.z,tibia.y), bank=asin(clamp(tibia.x,-1,1));
         leg.bend=clamp(bend,-50*rad,38*rad);
-        if (pointToe) leg.bend-=pointToe*(leg.bend+50*rad);
         leg.bank=clamp(bank,-30*rad,30*rad);
         const bool limitedAnkle=leg.bend!=bend || leg.bank!=bank;
         if (limitedAnkle) {
@@ -109,19 +108,9 @@ struct Swing {
             arm.divideScalar(length);
             pivotToHip.divideScalar(radius);
             Q turn;
-            if (pointToe) {
-                // Keep the knee plane when pointing around a loaded corner.
-                // A shortest turn toward the hip alone can swing the knee
-                // behind the skater as the ankle passes through neutral.
-                target.copy(pivot).addScaledVector(tibia,shin);
-                target.addScaledVector(pivotToHip,-target.dot(pivotToHip)).normalize();
-                target.multiplyScalar(sqrt(1-cosine*cosine)).addScaledVector(pivotToHip,cosine);
-                turn.setFromUnitVectors(arm,target);
-            } else {
-                target.copy(pivotToHip).addScaledVector(arm,-arm.dot(pivotToHip)).normalize();
-                target.multiplyScalar(sqrt(1-cosine*cosine)).addScaledVector(arm,cosine);
-                turn.setFromUnitVectors(target,pivotToHip);
-            }
+            target.copy(pivotToHip).addScaledVector(arm,-arm.dot(pivotToHip)).normalize();
+            target.multiplyScalar(sqrt(1-cosine*cosine)).addScaledVector(arm,cosine);
+            turn.setFromUnitVectors(target,pivotToHip);
             position.add(V(anchor).applyQuaternion(q));
             q.multiply(turn);
             position.sub(V(anchor).applyQuaternion(q));
@@ -163,11 +152,11 @@ void initLegs() {
     pop=model.end*settings.hand>0 ? 0 : 1;
 }
 
-void constrain(Leg& leg,Sole& foot,int i,const V& anchor,double pointToe) {
-    legs::Swing{}.solve(leg,foot,i,anchor,pointToe,true,model.trick>=4 && !anchor.lengthSq());
+void constrain(Leg& leg,Sole& foot,int i,const V& anchor) {
+    legs::Swing{}.solve(leg,foot,i,anchor,true,model.trick>=4 && !anchor.lengthSq());
 }
 
-void posture(Body& body,Sole* feet,const Frame& f,double time,double pointToe) {
+void posture(Body& body,Sole* feet,const Frame& f,double time) {
     using namespace legs;
     const int end=model.end, trick=model.trick;
     const double hand=model.settings.hand, shoe=model.settings.shoe;
@@ -280,16 +269,15 @@ void posture(Body& body,Sole* feet,const Frame& f,double time,double pointToe) {
     for (int i=0;i<2;i++) {
         Leg& leg=body.legs[i];
         leg.hip=body.pelvis;
-        const double point=i==pop ? 0 : pointToe;
         const V& anchor=model.grips[i].anchor;
         const Sole requested=feet[i];
         const bool planted=trick>=4 && catchTime>=0 && time>=catchTime;
-        const bool limited=swing.solve(leg,feet[i],i,anchor,point,false,planted);
+        const bool limited=swing.solve(leg,feet[i],i,anchor,false,planted);
         if (limited && support(i,feet[i],f,time,requested.quaternion,requested.position)) {
             // Rebuild around the corrected contact, not a visual translation
             // of the sole away from the solved ankle.
             leg.hip=body.pelvis;
-            swing.solve(leg,feet[i],i,anchor,point);
+            swing.solve(leg,feet[i],i,anchor);
         }
     }
 }
