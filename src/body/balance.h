@@ -72,8 +72,8 @@ static void initTracks() {
         track(l.lower,shank,shove ? .19 : .010,0,shove).fineWeight=shove ? .22 : heel ? .12 : 0;
         Arm& arm=armPose[l.i];
         track(arm.clavicle,joints(arm.raise,arm.retract),shove ? .14 : heel ? .08 : .012,shove ? 26 : 0);
-        auto rotations=joints(arm.swing,arm.reach);
-        for (Param& p:steer[l.i]) rotations.push(&p);
+        auto& side=steer[l.i];
+        const auto rotations=joints(side[0],side[1],side[2]);
         // Charge both links in world space. Otherwise the elbows can whip
         // through a flick or the arms can counter-swing with zero net spin.
         const double speed=shove ? 10 : flip ? 12 : 0;
@@ -172,7 +172,7 @@ static void poseAt(double t,Body& body,Sole* soles,const Frame& frame,const doub
         // flight. A scoop is already returning as the rear toe lets go.
         const double phase=(t-toeRelease)/(g.meet-toeRelease);
         const double recovery=ease(heelCatch ? 2*phase-1 : phase);
-        l.tracking=(heelCatch ? 2.8 : .42)*recovery*recovery*(1-rise);
+        l.tracking=(heelCatch ? 2.2 : .42)*recovery*recovery*(1-rise);
         // Slow the rear boot as the heel catch approaches without
         // welding its orientation to the incoming grip in mid-air.
         if (heelCatch && refining && l.i) {
@@ -180,10 +180,12 @@ static void poseAt(double t,Body& body,Sole* soles,const Frame& frame,const doub
             l.sole->speed=recovery && t<g.meet ? 10 : 0;
         }
     }
-    if (shove) for (Param* p:armControls) {
-        const double room=1-.90*rise;
-        p->high=(p==&swing ? 58 : p==&reach ? 40 : 35)*rad*room;
-        p->low=-(p==&swing ? 18 : p==&reach ? 40 : 35)*rad*room;
+    // As the rider stands, return to the relaxed arm swing with some
+    // steering room left for balance.
+    const double room=armRange*(1-.90*rise);
+    for (auto& side:steer) for (Param& p:side) {
+        p.low=-room;
+        p.high=room;
     }
     const double sweep=kick && guideFlight>0 ? (t-model.release)/guideFlight : 0;
     if (ollie || flip) {
@@ -232,17 +234,11 @@ static void poseAt(double t,Body& body,Sole* soles,const Frame& frame,const doub
         const double off=model.snap+model.popWidth;
         const double recovery=ease((t-off)/(3*model.popWidth));
         const double load=driveImpulse[round(min(t,off-1))]/model.popWidth;
-        brace=(refining && flip ? 1.4 : .6)*(1-recovery)*load/model.settings.ankleTorque;
+        brace=(refining && flip && !kick ? 1.4 : .6)*(1-recovery)*load/model.settings.ankleTorque;
     }
     lift=ollie ? .70*ease((t-model.snap+180)/140)*ease((model.strike+105-t)/115) : 0;
-    // Keep both hands open through the catch. A scoop can still
-    // counter the deck's yaw without driving one hand back down.
-    const double armRise=ease((t-model.snap+175)/270);
-    minArmSpan=flip && !kick ? .70*(humerus+forearm)*armRise : 0;
-    lowArm=flip ? -.35+.31*armRise : -.37+.28*armRise;
-    highArm=flip ? -.31+.43*armRise : -.28+.41*armRise;
-    const double hold=ease((model.land-t)/150);
-    openingWeight=model.end ? hold*(refining ? 1 : shove ? .3 : flip ? .2 : .13) : 0;
+    armRise=arms::opening(t);
+    openingWeight=model.end ? .1*(1-arms::absorption(t)) : 0;
     if (planning && model.end && !model.settings.legPop && t<model.snap+model.popWidth && t<model.strike && frame.right>0) {
         pad.set(frame.rightPointX,frame.y+frame.rightPointY,frame.rightPointZ);
         loadAxis.set(-frame.rightForceX/frame.right,1,-frame.rightForceZ/frame.right);
@@ -276,10 +272,6 @@ static void poseAt(double t,Body& body,Sole* soles,const Frame& frame,const doub
     if (model.settings.sliding || (refining && kick && model.settings.legPop)) {
         const double skid=ease((t-model.snap+20)/40)*ease((model.grips[0].free-t)/30);
         links[0].sole->weight=mix(model.settings.reach ? .008 : links[0].sole->weight,refining ? .12 : .025,skid);
-        // As the moving edge stiffens, spread the response across the
-        // leg instead of snapping the ankle around the corner.
-        if (contact::railPenalty)
-            links[0].sole->weight*=1+3*contact::railPenalty*links[0].freedom*ease(1-abs(contact::normal.y));
     }
     const double free=model.trick==1 ? 0 : clamp(min((t-model.release)/65,
         flip ? ease((meet-t-60)/80) : ease((meet-t)/70)),0,1);
@@ -301,7 +293,7 @@ static void fit(bool raised) {
     trajectory::init(last,dt,model.strike);
     coarse=trajectory::path;
     planning=true;
-    for (int i=0;i<8;i++) armControls[i]->weight=mobility[i];
+    for (auto& side:steer) for (Param& p:side) p.weight=armMobility;
     // Lower damping as the contacts close. A single step spans the
     // entire trajectory, including both sides of takeoff and touchdown.
     for (pass=0;pass<32;pass++) {
@@ -331,7 +323,7 @@ static void fit(bool raised) {
             l.bend.weight=.04;
         }
     }
-    for (int i=0;i<8;i++) armControls[i]->weight=mobility[i]*.12;
+    for (auto& side:steer) for (Param& p:side) p.weight=armMobility*.12;
     for (int i=0;i<=last;i++) {
         const double t=min(i*dt,model.finish);
         const Frame& frame=prepare(t);
@@ -406,7 +398,6 @@ struct RimSpeed {
 };
 
 static void fitMotion() {
-    contact::railPenalty=0;
     fit(false);
     contact::joins(n);
     const double gap=penetration();
@@ -457,23 +448,14 @@ static void fitMotion() {
     planning=true;
     refining=true;
     const int iterations=shove ? 24 : kick ? 14 : ollie || heelCatch ? 12 : 5;
-    const double momentumWeight=shove ? .06 : heelCatch ? .02 : ollie || kick ? .015 : .005;
-    // When the neutral arc still crosses the turning rail, continue the
-    // coupled fit with more clearance stiffness at edge-on. Do not
-    // translate a rendered shoe independently of the leg and momentum.
-    int passes=iterations;
-    for (int j=0;j<passes;j++) {
-        contact::railCrossing=false;
+    const double momentumWeight=shove ? .06 : .03;
+    for (int j=0;j<iterations;j++) {
         priorFlick=j!=0;
         RimSpeed front{},back{};
         for (int t=0;t<=model.finish;t++) {
             const Frame& frame=prepare(t);
             poseAt(t,fitBody,fitFeet,frame,dense+t*n,dense+t*n,t*n);
-            // Match the extra push-off resistance with tighter momentum
-            // closure, easing back to the landing cost as both feet seat.
-            const double transfer=heelCatch ? .01*ease((model.land-t)/150) :
-                ollie ? .05*ease((model.release+model.popWidth-t)/model.popWidth) : 0;
-            centroid(t*n,frame,fitBody.center,t,momentumWeight+transfer);
+            centroid(t*n,frame,fitBody.center,t,momentumWeight);
             // Carry the accelerating hinge through the change in
             // support. Leave the two-foot catch to the flight solver.
             if (model.settings.legPop && guideFlight>0 && t>model.snap-30 && t<meet) {
@@ -491,10 +473,6 @@ static void fitMotion() {
         }
         if (kick && model.settings.activation) activation::fit(j);
         trajectory::advance(.003,.01);
-        if (model.settings.sliding && j+1==passes && contact::railCrossing && contact::railPenalty<1) {
-            contact::railPenalty=contact::railPenalty ? 1 : .25;
-            passes+=iterations;
-        }
     }
     planning=false;
     refining=false;

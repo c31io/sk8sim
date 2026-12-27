@@ -18,20 +18,18 @@ auto &chest=pose.chest, &pelvis=pose.pelvis;
 auto &armPose=pose.arms;
 auto &links=pose.links;
 auto &humerus=pose.humerus, &forearm=pose.forearm;
-auto &swing=controls.swing, &reach=controls.reach;
 auto &steer=controls.steer;
 auto &tuck=controls.tuck, &swivel=controls.swivel, &open=controls.open;
 auto &hinge=controls.hinge, &bank=controls.bank, &hike=controls.hike;
 Param* const trunk[]={&hinge,&bank};
-Param* const armControls[]={&swing,&reach,&steer[0][0],&steer[0][1],&steer[0][2],&steer[1][0],&steer[1][1],&steer[1][2]};
-double mobility[8];
+constexpr double armRange=65*rad, armMobility=.3;
 
 Q travel;
 bool planning,overhead,refining,ollie,flip,kick,shove;
 int pass;
 double popPhase,popAlignment,bone,coordination,kickWidth,ready,flick,followThrough;
 bool followKnot;
-double lowArm,highArm,minArmSpan,openingWeight,popLoad,brace,lift;
+double armRise,openingWeight,popLoad,brace,lift;
 V loadAxis,pad,acrossPush,flickForce;
 V flickCouple,flickPad;
 
@@ -49,7 +47,7 @@ void init() {
     planning=overhead=refining=ollie=flip=kick=shove=false;
     pass=0;
     popPhase=popAlignment=bone=coordination=kickWidth=ready=flick=followThrough=0;
-    lowArm=highArm=openingWeight=popLoad=brace=lift=0;
+    armRise=openingWeight=popLoad=brace=lift=0;
     travel.identity();
     loadAxis=pad=acrossPush=V();
     V mid=bind.hip[0];
@@ -70,20 +68,11 @@ void init() {
     }
     half=bind.hip[0].distanceTo(mid);
 
-    // Prefer opening the arms as planned. In particular, don't balance
-    // a low tuck by folding both arms down through the knees.
-    angle(swing,-18,58,.12);
-    angle(reach,-40,40,.8);
-    for (auto& side:steer) for (int j=0;j<3;j++) {
-        angle(side[j],-35,35,.08);
-        side[j].axis[j]=1;
-    }
-    for (int i=0;i<8;i++) mobility[i]=armControls[i]->weight;
+    // Three axes per shoulder can move both hands together or independently.
+    for (auto& side:steer) for (Param& p:side) variable(p,-armRange,armRange,armMobility);
     for (int i=0;i<2;i++) {
         Arm& arm=armPose[i];
         arm.side=i ? -1 : 1;
-        arm.swing.index=swing.index;
-        arm.reach.index=reach.index;
         angle(arm.raise,-12,45,.24);
         angle(arm.retract,-35,42,.24);
     }
@@ -222,21 +211,12 @@ void step(int rows,double damping) {
 void steerArm(int i,const V& upper,const V& fore) {
     Arm& arm=armPose[i];
     Q q{},spin{};
-    q.setFromAxisAngle(swing.axis,arm.side*swing.value).multiply(spin.setFromAxisAngle(Y,arm.side*reach.value));
-    if (planning) {
-        arm.swing.axis.copy(swing.axis).multiplyScalar(arm.side);
-        arm.reach.axis.copy(Y).applyQuaternion(q).multiplyScalar(arm.side);
-    }
     for (int j=0;j<3;j++) {
         Param& p=steer[i][j];
         p.axis.set(0,0,0)[j]=1;
         spin.setFromAxisAngle(p.axis,p.value);
         q.premultiply(spin);
-        if (planning) {
-            arm.swing.axis.applyQuaternion(spin);
-            arm.reach.axis.applyQuaternion(spin);
-            for (int k=0;k<j;k++) steer[i][k].axis.applyQuaternion(spin);
-        }
+        if (planning) for (int k=0;k<j;k++) steer[i][k].axis.applyQuaternion(spin);
     }
     arm.upper.copy(upper).applyQuaternion(q);
     arm.fore.copy(fore).applyQuaternion(q);
@@ -256,6 +236,10 @@ void collar(int i,V& torso) {
     torso.addScaledVector(arm.socket,arms/2);
     column(raise,V(),V().crossVectors(raise.axis,arm.lever).multiplyScalar(arms/2));
     column(retract,V(),V().crossVectors(retract.axis,arm.lever).multiplyScalar(arms/2));
+}
+
+void armRow(int i,int row,const V& along) {
+    for (Param& p:steer[i]) p.jac[row]=p.axis.dot(along);
 }
 
 // The arm and the leg both have to give way: in a tuck the knee can
@@ -303,8 +287,7 @@ void separate(Link& l,const V& a,const V& b,const V& knee,const V& origin,const 
     along.crossVectors(hit.subVectors(waistArm,l.offset),normal);
     hike.jac[row]=hike.axis.dot(along);
     open.jac[row]=along.y;
-    along.crossVectors(near.sub(shoulderOrigin),normal);
-    for (Param& p:steer[i]) p.jac[row]=p.axis.dot(along);
+    armRow(i,row,along.crossVectors(near.sub(shoulderOrigin),normal));
 }
 bool clearArm(int i,int row) {
     r[row]=0;
@@ -322,16 +305,13 @@ bool clearArm(int i,int row) {
     }
     return r[row]<-.0001;
 }
-void armRow(int i,int row,const V& along) {
-    swing.jac[row]=armPose[i].swing.axis.dot(along);
-    reach.jac[row]=armPose[i].reach.axis.dot(along);
-    for (Param& p:steer[i]) p.jac[row]=p.axis.dot(along);
-}
-// Bound reach from the moving shoulder, not a wrist position in space.
-// Height alone allows both arms to point forward together. For a heel
-// stroke keep a lever on each side along the direction of travel, not
-// the rolling deck. Leave elbow flexion and fore/aft balance free.
+// Keep a lever on each side of the moving shoulders. Within this
+// envelope the hands are free to counter the motion of the legs.
 int liftArms(int row) {
+    const double length=humerus+forearm;
+    const double minArmSpan=.4*length*armRise;
+    const double lowArm=length*mix(-.82,-.25,armRise);
+    const double highArm=length*mix(-.70,.35,armRise);
     for (int i=0;i<2;i++) {
         const Arm& arm=armPose[i];
         V hit=arm.upper;
@@ -393,8 +373,7 @@ int avoidHead(int row) {
 }
 // A knee can be cleared by routing the elbow straight through the
 // ribcage. Keep the upper arm outside the chest in its moving frame;
-// the forearm can still reach across. Differentiate both sides of the
-// shoulder joint, including the two shared swing controls.
+// the forearm can still reach across.
 int shoulderLimit(int i,int row) {
     const Arm& arm=armPose[i];
     V normal=X,along{};
@@ -582,10 +561,6 @@ int flickStyle(int row) {
     // the foot passes the knee it is the shin that reaches forward.
     row=direction(row,lead,lead.shin,X,.26,.9*flick*followThrough);
     row=direction(row,lead,lead.thigh,X,.125,2*flick);
-    row=direction(row,rear,rear.thigh,X,.075,.40*flick);
-    // Keep a small forward knee lead as the leg opens. Otherwise the
-    // solver can satisfy both axes by turning the whole leg back.
-    if (rear.thigh.x<.03) row=direction(row,rear,rear.thigh,X,.03,7*flick*popPhase);
     // Near extension, the rear thigh barely moves when the knee
     // swivels. Couple the two hinge axes through the outgoing flick,
     // leaving their common turn free.
@@ -923,9 +898,6 @@ void solve(Body& body,Sole* soles,const Upper& upper,double free,double ground,d
         hike.low=-hike.high;
     }
     hike.value=clamp(asin(delta.y),hike.low,hike.high);
-    // Swing about the planned shoulder frame. A hip correction to
-    // clear a knee must not whip both hands around with the pelvis.
-    swing.axis.crossVectors(upper.across,upper.up);
     double facing=atan2(-upper.across.z,upper.across.x);
     // Use the planned shoulder heading for sighting the obstacle and
     // riding away. Free the trunk to steer around the knees in flight.
@@ -946,25 +918,23 @@ void solve(Body& body,Sole* soles,const Upper& upper,double free,double ground,d
     bank.low=-bank.high;
     hinge.value=clamp(atan2(delta.z,delta.y),0,hinge.high);
     bank.value=clamp(asin(-delta.x),bank.low,bank.high);
-    tuck.value=swivel.value=open.value=swing.value=reach.value=0;
+    tuck.value=swivel.value=open.value=0;
     for (Link& l:links) prepareLeg(l,body.legs[l.i],soles[l.i],ground,rise,free,seed!=nullptr);
+    // During the outgoing flick the guide shoe can lift over the rail
+    // instead of twisting around a fixed ball. A driven release needs
+    // both trajectories free. Contact still pins every loaded station.
+    const bool outgoing=refining && flip && start/params.length<(model.catchTime+model.release)/2;
     if (seed) for (Param* p:params) {
-        // A moving release can fall between coarse knots. Let both
-        // free stations respond to the rail on the millisecond grid.
-        if (refining && p->spatial && (!ollie || !popPhase)) {
-            const bool swinging=model.settings.legPop && start/params.length<(model.catchTime+model.release)/2;
-            if (!swinging) p->low=p->high=seed[p->index];
+        if (refining && model.end && p->spatial && (!ollie || !popPhase)) {
+            const bool guideHeight=links[0].station && p==links[0].station[2];
+            if (!outgoing || (!model.settings.legPop && !guideHeight)) p->low=p->high=seed[p->index];
         }
         p->value=clamp(seed[p->index],p->low,p->high);
     }
     for (int iter=0;;iter++) {
         pelvis.setFromAxisAngle(Y,yaw+open.value);
-        reach.axis.copy(Y);
         steerArm(0,upper.left,upper.leftFore);
         steerArm(1,upper.right,upper.rightFore);
-        delta.subVectors(armPose[0].moment,armPose[1].moment);
-        column(swing,V(),V().crossVectors(swing.axis,delta));
-        column(reach,V(),V().crossVectors(Y,delta));
         hike.axis.copy(Z).applyQuaternion(pelvis);
         pelvis.multiply(spin.setFromAxisAngle(Z,hike.value));
         tuck.axis.copy(X).applyQuaternion(pelvis);

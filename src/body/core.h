@@ -2,7 +2,7 @@
 #include "math.h"
 
 namespace rider {
-constexpr int maxTime=3200, maxStrokes=48, maxParams=38, maxRows=48;
+constexpr int maxTime=3200, maxStrokes=48, maxParams=36, maxRows=48;
 constexpr double height=1.55, thigh=.383, shin=.392, halfPelvis=.087;
 constexpr double thighShare=.10, shinShare=.0465, footShare=.0145, upperShare=1-2*(thighShare+shinShare+footShare);
 constexpr double armShare=.05, upperFraction=.46, railWidth=4*.0254;
@@ -72,14 +72,14 @@ struct Link {
 };
 struct Arm {
     V upper,fore,moment,socket,lever; Q clavicle; double side;
-    Param swing,reach,raise,retract;
+    Param raise,retract;
 };
 struct Pose {
     V root,waistArm,neckOffset,headOffset; Q chest,pelvis,neck;
     double humerus,forearm; Arm arms[2]; Link links[2];
 };
 struct Upper { V right,left,across,up,leftFore,rightFore; };
-struct Controls { Param tuck,open,hike,swivel,hinge,bank,steer[2][3],swing,reach; };
+struct Controls { Param tuck,open,hike,swivel,hinge,bank,steer[2][3]; };
 struct Bind {
     V waist,neck,head,hip[2],knee[2],ankle[2],toe[2],clavicle[2],shoulder[2],elbow[2],wrist[2],tip[2];
 };

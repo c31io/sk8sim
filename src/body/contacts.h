@@ -9,8 +9,6 @@ static Q deck,inverse;
 static double frameRoll,frameY;
 static double rearLoad,rearLift;
 static bool heelFlip,flip,shove;
-static double railPenalty;
-static bool railCrossing;
 static constexpr double dt=5;
 
 // A contact belongs to one shoe. Wheels leaving the ground do not free
@@ -297,13 +295,8 @@ int clearRail(Link& l,int row,double* r,bool refining) {
     if (l.rollRoom) lever.sub(V(l.pad).applyQuaternion(l.foot));
     lever.cross(outward);
     for (Param* p:params) p->jac[row]=0;
-    // The reaching shoe clears the rail on its toe pivot. With a neutral
-    // arc the rail can still be passing under the sole as the pivot ends.
-    // Transfer stiffness continuously there, keeping the same rim gap.
-    if (!l.i && l.freedom && gap<-(model.settings.legPop ? .001 : .008)) railCrossing=true;
-    const double edge=railPenalty && !l.i ? railPenalty*ease(1-abs(normal.y)) : 0;
     const double pivot=corner || departing ? l.rollRoom : 0;
-    const double weight=stiffness*(corner && model.settings.reach ? 100 : 6+94*max(edge,pivot));
+    const double weight=stiffness*(corner && model.settings.reach ? 100 : 6+94*pivot);
     for (Param* p:l.station) p->jac[row]=weight*p->axis.dot(outward);
     for (Param* p:l.boot) p->jac[row]=weight*p->axis.dot(lever);
     r[row]=weight*min(0,gap);

@@ -39,8 +39,7 @@ void massArms(V* w,const V* x,double ratio) {
 }
 
 namespace centroid_detail {
-// Only visit the affected endpoints of each revolute joint. Shared arm
-// controls can contribute two disjoint ranges to a single column.
+// Only visit the affected endpoints of each revolute joint.
 struct Column {
     V entries[17];
     unsigned mask;
@@ -92,8 +91,6 @@ struct Knot {
             const int k=3+i*3;
             shift(arm.raise,cross.crossVectors(arm.raise.axis,arm.lever),k,k+2);
             shift(arm.retract,cross.crossVectors(arm.retract.axis,arm.lever),k,k+2);
-            rotate(arm.swing,x[k],k+1,k+2);
-            rotate(arm.reach,x[k],k+1,k+2);
             for (const Param& j:controls.steer[i]) rotate(j,x[k],k+1,k+2);
             const Link& l=pose.links[i];
             const int h=9+i*4;

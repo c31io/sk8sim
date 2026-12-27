@@ -1811,7 +1811,6 @@ console.log(`BS shove-it: largest displayed grip change ${maxStep.toFixed(2)}° 
   // target. Muscle activity cannot disappear at release, even with
   // simultaneous recruitment of the opposing group.
   const s=preset(2);
-  s.conditions.loaded={mode:'preferred',target:.03};
   s.conditions.depth.mode='auto';
   s.conditions.reach=false;
   function freeSwing() {
@@ -1822,6 +1821,10 @@ console.log(`BS shove-it: largest displayed grip change ${maxStep.toFixed(2)}° 
     checkMotionQuality(m,'Free reach');
     return m;
   }
+  // With no requested lead the guide still has to clear the rail, and
+  // the rear shoe must settle without a velocity jump after the catch.
+  freeSwing();
+  s.conditions.loaded={mode:'preferred',target:.03};
   const depth=freeSwing().flick.depth;
   s.conditions.activation=true;
   const active=freeSwing();

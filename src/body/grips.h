@@ -250,14 +250,23 @@ struct Plan {
     // slows, transfer from that orientation to the loaded deck tangent.
     void seat(Sole& out,const Frame& f,double time) {
         planted(out,f,target->x,target->z,finalHeading);
-        if (bone) {
+        if (!catchesFlip()) {
             clearRim(out,f,true);
             return;
         }
-        const double angle=catchesFlip() ? catchPose.angleTo(out.quaternion) : 0;
+        const double angle=catchPose.angleTo(out.quaternion);
         const double reach=ankleRate*(time-stages().meet);
-        if (angle>reach) out.quaternion.slerp(catchPose,1-reach/angle);
-        clearRim(out,f,angle<=reach);
+        // The coarse stroke estimate uses a constant angular speed. On
+        // the millisecond mesh brake into the moving tangent instead of
+        // stopping at full speed. Limit the blend to a quarter of the
+        // available travel so a short intercept still respects the rate.
+        const double brake=model.refine ? min(.25*reach,5*ankleRate) : 0;
+        const double gap=angle-reach;
+        if (gap> -brake) {
+            const double remaining=gap>=brake ? 1-reach/angle : .25*sq(gap+brake)/(brake*angle);
+            out.quaternion.slerp(catchPose,remaining);
+        }
+        clearRim(out,f,gap<=-brake);
     }
 
     // At interception an ankle stop can turn the opposite edge back
