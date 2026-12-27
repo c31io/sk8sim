@@ -64,10 +64,31 @@ try {
   const goals=page.locator('#conditions'), overlay=page.locator('#condition-overlay');
   const leadMode=goals.getByLabel('Knee lead mode'), depthMode=goals.getByLabel('Toe below COM mode');
   const measuredLead=goals.locator('#follow-goals .condition span').last();
+  const loadedLead=goals.locator('#loaded-goals .condition span');
+  await click('Loaded lead');
+  const originalLead=await loadedLead.innerText();
+  await goals.getByLabel('Loaded lead mode').selectOption('preferred');
+  await goals.getByLabel('Loaded lead target').fill('30');
+  assert.equal(await loadedLead.innerText(),originalLead);
+  await click('Solve');
+  assert.equal(await leadMode.inputValue(),'auto');
+  const reached=await loadedLead.innerText();
+  assert.ok(parseInt(reached)>0 && parseInt(await measuredLead.innerText())<0 && await overlay.isVisible());
+  const hip=page.locator('#joints tr').filter({hasText:'Hip · N·m'}).locator('td');
+  const moments=await hip.allInnerTexts();
+  assert.ok(moments.every(value=>Number(value)>0));
+  await click('Goofy');
+  assert.equal(await loadedLead.innerText(),reached);
+  assert.deepEqual(await hip.allInnerTexts(),moments.reverse());
+  await click('Regular');
+  await click('Reset inputs');
+  await click('Solve');
+  assert.equal(await loadedLead.innerText(),originalLead);
   await click('Knee lead');
   const followTime=await page.inputValue('#time');
   const freeLead=await measuredLead.innerText();
-  assert.ok(parseInt(freeLead)<0 && await overlay.isVisible());
+  assert.equal(await leadMode.inputValue(),'auto');
+  assert.ok(Number.isFinite(parseInt(freeLead)) && await overlay.isVisible());
   const handle=overlay.locator('.handle');
   const ring=await handle.boundingBox();
   await page.mouse.move(ring.x+ring.width/2,ring.y+ring.height/2);
@@ -82,7 +103,7 @@ try {
   await click('Goofy');
   assert.equal(await measuredLead.innerText(),freeLead);
   await click('Solve');
-  assert.ok(parseInt(await measuredLead.innerText())>0);
+  assert.ok(Math.abs(parseInt(await measuredLead.innerText())-50)<Math.abs(parseInt(freeLead)-50));
   assert.equal(await page.inputValue('#time'),followTime);
   await click('Regular');
   await page.fill('#time','0');
@@ -192,19 +213,21 @@ try {
       const ctx = new OffscreenCanvas(img.width,img.height).getContext('2d');
       ctx.drawImage(img,0,0);
       const {data} = ctx.getImageData(0,img.height*.2,img.width,img.height*.6);
-      let grip = 0, left = 0, right = 0, leftX = 0, leftY = 0;
+      let grip = 0, left = 0, right = 0, leftX = 0, leftY = 0, rimX = img.width;
       for (let i = 0; i < data.length; i += 4) {
         const r = data[i], g = data[i+1], b = data[i+2];
         if (r < 75 && g < 75 && b < 95) grip++;
         // The soles use unlit materials; exclude shaded deck graphics.
         if (r>240 && Math.abs(r-g-5)<4 && b<18) {
           left++;
-          leftX+=(i/4)%img.width;
+          const x=(i/4)%img.width;
+          leftX+=x;
+          rimX=Math.min(rimX,x);
           leftY+=Math.floor(i/4/img.width);
         }
         if (Math.abs(r-177)<12 && Math.abs(g-r-15)<5 && Math.abs(b-g-1)<4) right++;
       }
-      return {grip,left,right,leftX:leftX/left,leftY:leftY/left};
+      return {grip,left,right,leftX:leftX/left,leftY:leftY/left,rimX};
     },png.toString('base64'));
   }
   const visible = await pixels();
@@ -240,8 +263,13 @@ try {
     await page.fill('#time','315');
     const knees=page.locator('#joints tr').filter({hasText:'Knee flexion'}).locator('td');
     const angles=await knees.allTextContents();
+    const effort=page.locator('#joints tr').filter({hasText:/Point \/ lift|Invert \/ evert|Toe in \/ out/}).locator('td');
+    const fractions=await effort.allTextContents();
+    assert.ok(fractions.length===6 && fractions.every(x=>/^-?\d+$/.test(x)));
     await click('Goofy');
     assert.deepEqual(await knees.allTextContents(),angles.reverse(),`${name} mirrors the solved knee angles`);
+    assert.deepEqual(await effort.allTextContents(),[1,0,3,2,5,4].map(i=>fractions[i]),
+      `${name} swaps ankle efforts without reversing their anatomical signs`);
     assert.equal(await pass.innerText(),clearance);
     await click('Regular');
     await click('Restart');
@@ -301,23 +329,30 @@ try {
   const ready=await pixels();
   await phase('Pop');
   const popTime=Number(await page.inputValue('#time'));
-  const strikeStart=parseInt(await page.locator('#sequence button').filter({hasText:/^Strike/}).locator('time').innerText());
-  await page.fill('#time',String(strikeStart));
+  const flickCard=page.locator('#sequence button').filter({hasText:/^Flick/});
+  const onset=parseInt(await flickCard.locator('time').innerText());
+  await page.fill('#time',String(onset));
   assert.equal(await liveWork(),takeoff[2],'flick begins at the end of takeoff');
-  await page.fill('#time',String(Math.round((popTime+strikeStart)/2)));
+  await phase('Strike');
+  const strike=Number(await page.inputValue('#time'));
+  await page.fill('#time',String(Math.round((popTime+onset)/2)));
   const sliding=await pixels();
   assert.ok(sliding.leftX<ready.leftX-25 && sliding.right>800,'front sole slides up the grip as the back foot pops');
-  await phase('Strike');
+  await phase('Flick');
+  const peakTime=Number(await page.inputValue('#time'));
+  assert.ok(onset<strike && strike<peakTime,'distinguish slide, wood impact and peak toe force');
   assert.equal(await arrows.count(),1);
   const flickBadge=await page.locator('#pushes text:visible').textContent();
   assert.match(flickBadge,/^L \d+ N$/);
   assert.equal(parseFloat(flickBadge.slice(1)),(await liveForce())[0]);
+  assert.ok((await flickCard.innerText()).includes(`${flickBadge.slice(2)} down at peak (${peakTime} ms)`));
   const flick=await pixels();
   const pin=await page.locator('#pushes .pin:visible').boundingBox();
   const toeX=pin.x+pin.width/2-(await stage.boundingBox()).x;
-  // The banked shoe is foreshortened from above. Its pressure marker
-  // must still lead the moving sole, not sit on its centroid.
-  assert.ok(toeX<flick.leftX-20 && flick.leftX<sliding.leftX && flick.leftY>sliding.leftY && flick.right>800,
+  // The toe can advance while the heel swings back. Track the leading
+  // yellow rim itself, and require the pin there rather than at midsole.
+  assert.ok(toeX<flick.leftX-20 && Math.abs(toeX-flick.rimX)<12 && flick.rimX<sliding.rimX &&
+    flick.leftY>sliding.leftY && flick.right>800,
     'the toe, not the middle of the shoe, should press the heel-side pocket');
   await click('3D');
   await stage.screenshot({path:'.playwright/slide.png'});
@@ -347,7 +382,7 @@ try {
     assert.equal(await live.innerText(),value,'seek to the ankle that actually took the peak load');
     assert.equal(Number(time)>flightTime,i>=2,'separate takeoff and landing peaks');
   }
-  await phase('Strike');
+  await phase('Flick');
   await stage.screenshot({path:'.playwright/kick-knee.png'});
   await click('Top');
   await stage.screenshot({path:'.playwright/kick-open.png'});

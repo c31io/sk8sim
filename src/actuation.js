@@ -1,9 +1,9 @@
 // Assumed per-limb capacities, not injury thresholds. Same on either side.
 export const capacities={kneeTorque:400,ankleTorque:200,kneeSpeed:26,ankleSpeed:24};
 export const channels=Object.keys(capacities);
-// Native sample in body/actuation.h: demands, measured reactions and
-// cumulative metabolic work. Reactions are not extra failure limits.
-const fields=[...channels,'ankleForce','ankleCompression','ankleShear'];
+// Native sample in body/actuation.h: demands, reactions, signed active
+// fractions, hip torque and cumulative work. Only the first four are hard limits.
+const fields=[...channels,'ankleForce','ankleCompression','ankleShear','plantarEffort','inversionEffort','twistEffort','hipTorque'];
 export const jointStride=fields.length+1;
 
 export function jointSamples(first,values) {

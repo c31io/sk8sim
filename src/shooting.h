@@ -65,10 +65,12 @@ typedef struct { V closure,angles,knee,ankle,axis; } Posture;
 typedef struct {
     V kneeInertia,ankleInertia,low,high;
     Posture nominal,dx,dy,dz;
+    V axis[3];
+    double preload[3],positive[3],negative[3];
 } Support;
 static Support supports[3*maxPulses];
 static V reference[3*maxPulses];
-static double demand[7];
+static double demand[10];
 EXPORT(supports) Support *supportData(void) { return supports; }
 EXPORT(supportSize) int supportSize(void) { return sizeof(Support)/sizeof(double); }
 EXPORT(demand) double *supportDemand(int i,double t,double u,int anchor,double dx,double dz) {
@@ -96,6 +98,7 @@ EXPORT(demand) double *supportDemand(int i,double t,double u,int anchor,double d
         const Frame *next=f+1;
         force.x=p.foot ? f->rightX+w*(next->rightX-f->rightX) : f->leftX+w*(next->leftX-f->leftX);
         force.z=p.foot ? f->rightZ+w*(next->rightZ-f->rightZ) : f->leftZ+w*(next->leftZ-f->leftZ);
+        if (p.shape==drivenFlick) force.y=-(f->left+w*(next->left-f->left));
     }
     double twist=p.foot ? f->rightTwist : f->leftTwist;
     double next=p.foot ? f[1].rightTwist : f[1].leftTwist;
@@ -113,5 +116,9 @@ EXPORT(demand) double *supportDemand(int i,double t,double u,int anchor,double d
     demand[4]=angles.x;
     demand[5]=angles.y;
     demand[6]=angles.z;
+    for (int j=0;j<3;j++) {
+        const double active=dot(s->axis[j],ankleMoment)+s->preload[j];
+        demand[7+j]=active/(active>=0 ? s->positive[j] : s->negative[j]);
+    }
     return demand;
 }

@@ -24,9 +24,28 @@ struct Limb {
     V hip,knee,ankle,heel,toe,pressure,push,couple;
     double flex,bend,bank;
 };
+// The shin is built from the boot by bend, tilt, twist (X, Z, Y).
+// Reverse the relative rotation for the moment on the foot. Positive
+// coordinates are plantarflexion, inversion and toe-in on either side.
+// These instantaneous axes need not be orthogonal: M·axis is the
+// generalized torque conjugate to that coordinate, not a basis change.
+struct Ankle {
+    V angle,axis[3];
+    void capture(const Link& l) {
+        const double side=l.i ? -1 : 1;
+        angle.set(-l.bend.value,side*l.tilt.value,side*l.twist.value);
+        axis[0]=l.bend.axis;
+        axis[1]=V(l.tilt.axis).multiplyScalar(-side);
+        axis[2]=V(l.twist.axis).multiplyScalar(-side);
+    }
+    V resolve(const V& moment) const {
+        return V(axis[0].dot(moment),axis[1].dot(moment),axis[2].dot(moment));
+    }
+};
 struct Sample: Limb {
     V shoulder,elbow,wrist;
     Motion motion;
+    Ankle joint;
 };
 
 // Express each link in its moving parent's frame. Rigid travel and rotation
@@ -44,6 +63,7 @@ void bodyMotion(const Pose& rig,const Sole* feet,Sample* pair,const V& origin) {
         p.shoulder=V(center).add(arm.socket);
         p.elbow=V(p.shoulder).addScaledVector(arm.upper,rig.humerus);
         p.wrist=V(p.elbow).addScaledVector(arm.fore,rig.forearm);
+        p.joint.capture(rig.links[i]);
         m.flex=p.flex;
         m.elbow=arm.upper.angleTo(arm.fore);
         m.shoulder.local=arm.upper;
@@ -207,6 +227,54 @@ double adjust(double q,double velocity,double moment,double peak,const Curve& cu
     return -.025*effort*curve.k*tan(curve.k*(clamp(q,low,high)-curve.optimum));
 }
 
+// Maciel et al. (2022), mean inversion/eversion relative to plantar
+// torque. For the unmeasured axial reserve assume 15% in either direction.
+// Reuse the shortening/braking curve shape; side and twist moments peak
+// at neutral and fall with excursion, not with world-space shoe heading.
+constexpr Curve invertor{34.8/140.2,1.399,0,.862,3.109,.189};
+constexpr Curve evertor{29.9/140.2,1.399,0,.862,3.109,.189};
+constexpr Curve rotator{.15,.862,0,.862,3.109,.189};
+struct AnkleLoad {
+    V preload,positive,negative;
+    // Restoring torque is -dU/dq. Add the gradient to inverse dynamics
+    // to get the active demand. Roy et al. (2011), Fig. 4, young healthy
+    // slopes in N m/rad. Assume weak reciprocal coupling: add
+    // 3 (toe-in - inversion/2)^2 - 2 plantar inversion to the energy.
+    static V elastic(const V& q,const V& delta) {
+        const double twist=6*(delta.z-.5*delta.y);
+        return V((q.x>0 ? 18.14 : 30.13)*delta.x-2*delta.y,
+            (q.y>0 ? 19.7 : 28.19)*delta.y-2*delta.x-.5*twist,twist);
+    }
+    AnkleLoad(const V& q,const V& v,double peak) {
+        preload=elastic(q,q);
+        positive.set(strength(-q.x,v.x,peak,plantar,-.6,.5),
+            strength(q.y,v.y,peak,invertor,-pi/6,pi/6),strength(q.z,v.z,peak,rotator,-pi/3,pi/3));
+        negative.set(strength(-q.x,-v.x,peak,dorsal,-.6,.5),
+            strength(q.y,-v.y,peak,evertor,-pi/6,pi/6),strength(q.z,-v.z,peak,rotator,-pi/3,pi/3));
+    }
+    double capacity(int j,double sign) const { return sign>=0 ? positive[j] : negative[j]; }
+    V fractions(V moment) const {
+        moment.add(preload);
+        for (int j=0;j<3;j++) moment[j]/=capacity(j,moment[j]);
+        return moment;
+    }
+    // Jacobian of one fraction wrt the three anatomical coordinates at
+    // fixed world moment and contraction rates. Rotating a proximal axis
+    // changes all downstream projections; q is foot relative to shin.
+    V derivative(const Ankle& joint,const V& turn,int j,double e) const {
+        const V& q=joint.angle;
+        V slope{};
+        slope[j]=1;
+        slope=elastic(q,slope);
+        for (int a=0;a<j;a++) slope[a]-=joint.axis[a].dot(turn);
+        slope.divideScalar(capacity(j,e));
+        const Curve& curve=j==0 ? (e>=0 ? plantar : dorsal) : j==1 ? invertor : rotator;
+        const double angle=j ? q[j] : -q.x;
+        if (j || (angle>-.6 && angle<.5))
+            slope[j]+=(j ? e : -e)*curve.k*tan(curve.k*(angle-curve.optimum));
+        return slope;
+    }
+};
 // Freeze the reference motion, not its effort. Each shooting trial changes
 // both the pressure lever and the force acting on it, including before pop.
 struct Support {
@@ -241,6 +309,14 @@ static Support drive[maxTime+1];
 } // namespace actuation
 
 // Direct entry points use the same rods and interval work as playback.
+extern "C" __attribute__((export_name("ankleResponse")))
+void ankleResponse(double peak,const V* input,V* out) {
+    const actuation::AnkleLoad load(input[0],input[1],peak);
+    out[0]=load.fractions(input[2]);
+    out[1]=V(load.preload).negate();
+    out[2]=load.positive;
+    out[3]=load.negative;
+}
 static_assert(sizeof(actuation::Motion)==34*sizeof(double));
 static_assert(sizeof(actuation::Limb)==27*sizeof(double));
 extern "C" __attribute__((export_name("energyIntegrator")))
@@ -252,8 +328,9 @@ void inverseDynamics(double mass,double step,const actuation::Limb* states,doubl
     actuation::Dynamics(mass,step).solve(states[0],states[1],states[2],states[3],states[4],out);
 }
 
-// Evaluate the projected links, not the target leg angles. Use the same
-// ankle-to-toe mass rod as the skin's centroid constraint.
+// Sagittal preconditioner for the first coarse passes. Evaluate projected
+// links with the same ankle-to-toe mass rod as the centroid constraint.
+// The loaded flick itself has three task-space rows on both meshes.
 void poseEffort(const Pose& rig,const Frame& frame,int knot,double* path,int start,double dt,const V& footOffset) {
     using namespace actuation;
     struct Projected: Limb { V lateral; };
@@ -300,19 +377,30 @@ void collocate(int foot,int t,double* supports) {
     Frame f{};
     // Sample the center last, so its projection supplies the nominal
     // posture as well as the center of the acceleration stencil.
+    V rate{};
+    Ankle joint{};
     constexpr int order[]={0,2,1};
     for (int j:order) {
         const int ms=t+10*(j-1);
         const Frame& frame=model.at(ms);
         sampleAt(body,feet,frame,ms);
         absolute(states[j],body.legs[foot],V(frame.x,0,frame.z));
+        joint.capture(pose.links[foot]);
         if (j==1) f=frame;
+        else rate.addScaledVector(joint.angle,j ? 50 : -50);
     }
     // Leave push and couple zero: playback's inverse dynamics then gives
     // the inertial part of the moment. Shooting adds the trial wrenches.
     const Moments out=Dynamics(model.riderMass,10).solve(states[0],states[1],states[2],states[1],states[1]);
     out.knee.toArray(supports);
     out.ankle.toArray(supports,3);
+    // Keep axes and force-length-velocity curves local to this support.
+    // Trial impulses still change the sign and magnitude on every axis.
+    const AnkleLoad load(joint.angle,rate,model.settings.ankleTorque);
+    for (int j=0;j<3;j++) joint.axis[j].toArray(supports,72+3*j);
+    load.preload.toArray(supports,81);
+    load.positive.toArray(supports,84);
+    load.negative.toArray(supports,87);
     const V pad=pressure(f,foot);
     const Link& link=pose.links[foot];
     V(link.flex.low,link.bend.low,-link.tilt.high).toArray(supports,6);
@@ -342,9 +430,10 @@ void collocate(int foot,int t,double* supports) {
 // Test every 1 ms interval. The 10 ms acceleration stencil keeps substep
 // contact chatter out of the second derivative. Do not filter the shoe
 // load or angular displacement. Endpoints use one-sided stencils.
+constexpr int jointStride=12;
 void jointDemand(double* values) {
     using namespace actuation;
-    constexpr int maxStep=10,stride=8;
+    constexpr int maxStep=10,stride=jointStride;
     static Sample ring[2*maxStep+1][2]{};
     const int finish=model.finish,step=finish/2<maxStep ? finish/2 : maxStep;
     const int size=2*step+1;
@@ -371,7 +460,12 @@ void jointDemand(double* values) {
             const Sample& prev=ring[(t ? t-1 : 0)%size][i];
             double* out=values+(2*t+i)*stride;
             dynamics.solve(ring[(mid-step)%size][i],ring[mid%size][i],ring[(mid+step)%size][i],leg,prev,out);
-            out[7]=t ? out[7-2*stride]+integrate(prev.motion,leg.motion) : 0;
+            const Ankle& joint=leg.joint;
+            const V rate=V(joint.angle).sub(prev.joint.angle).multiplyScalar(1000);
+            const AnkleLoad load(joint.angle,rate,model.settings.ankleTorque);
+            load.fractions(joint.resolve(leg.motion.ankle.moment)).toArray(out,7);
+            out[10]=leg.motion.hip.moment.length();
+            out[11]=t ? out[11-2*stride]+integrate(prev.motion,leg.motion) : 0;
             if (!model.refine && model.end && i==1 && t>=model.snap && t<=model.grips[i].free)
                 drive[t].capture(leg,prev,model.at(t));
         }

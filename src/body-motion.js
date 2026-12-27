@@ -61,8 +61,11 @@ export function bodySolver(wasm,view) {
       m.catchTime??-1,m.level??-1,m.height,m.riderMass,+refine,+m.airborne,
       s.hand,s.shoe,s.spinScale,s.kneeSpeed,s.ankleSpeed,s.kneeTorque,s.ankleTorque];
     input.set(header); n=header.length;
-    // Fit style only on the actual run. The reference motor and pressure
-    // strokes must be identical when comparing two follow-throughs.
+    // The loaded preference belongs to both reference and playback.
+    // Follow-through goals affect only the final articulated run.
+    const loaded=s.conditions?.loaded;
+    input[n++]=+(loaded?.mode==='preferred' && s.spinScale!==0);
+    input[n++]=loaded?.target??0;
     const stroke=refine && s.conditions && m.strike>0 && s.spinScale && s.guideScale &&
       m.pulses.find(p=>p.strike && !p.foot);
     if (stroke) {
@@ -99,13 +102,20 @@ export function bodySolver(wasm,view) {
   }
   const shoes=[0,1].map(()=>({position:new Vector3(),quaternion:new Quaternion()}));
   const tip=new Vector3();
+  function kneeLead(m,frame,time) {
+    const {knee}=poseAt(shoes,frame,time).legs[0];
+    tip.set(toe.x,0,toe.z).multiplyScalar(m.settings.shoe).applyQuaternion(shoes[0].quaternion).add(shoes[0].position);
+    return knee.x-tip.x;
+  }
   function measureFlick(m,first) {
+    if (m.trick!==2) return;
+    const peak=m.pulses.find(p=>p.vertical)?.peak;
+    if (peak<=m.finish) m.loadedLead=kneeLead(m,m.at(peak),peak);
     const time=m.flickTime;
     if (time===undefined || time>m.finish) return;
     const frame=m.at(time);
-    const {knee}=poseAt(shoes,frame,time).legs[0];
-    tip.set(toe.x,0,toe.z).multiplyScalar(m.settings.shoe).applyQuaternion(shoes[0].quaternion).add(shoes[0].position);
-    m.flick={depth:frame.riderY-tip.y,lead:knee.x-tip.x};
+    const lead=kneeLead(m,frame,time);
+    m.flick={depth:frame.riderY-tip.y,lead};
     // Check the final projected pose, not an optimizer knot. As with a
     // joint stop, no later catch counts if a fixed goal was infeasible.
     if (first && first.time<=time) return;

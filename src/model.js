@@ -43,6 +43,7 @@ export function preset(trick, shoe = .27) {
   // overrides just that component, not the other shoe or the impulse.
   const landing = feet.map(({side}) => trick>=2 ? {side} : {side,x:.205,z:.025,angle:9});
   const conditions=trick===2 ? {
+    loaded:{mode:'auto',target:.03},
     depth:{mode:'preferred',target:.60},
     lead:{mode:'auto',target:.05},
     catch:[mount,mount]
@@ -149,7 +150,7 @@ function experiment(solve,trick,settings,commands,drive) {
   if (pop>=0 && trick!==1) {
     const guide=feet[1-pop];
     const padRadius=.175*settings.shoe;
-    const width=24;
+    const width=commands.width??24;
     if (commands.scoop) {
       // One uninterrupted scoop from rebound to toe-off. Let pressure
       // roll in toward the bolts as the tail turns out under the shoe.
@@ -176,6 +177,11 @@ function experiment(solve,trick,settings,commands,drive) {
     if (flick) {
       stroke.motion=flick;
       stroke.driveGain=commands.driveGain*spinScale;
+      stroke.onset=commands.onset;
+      stroke.vertical=commands.vertical;
+      stroke.verticalGain=commands.driveGain;
+      stroke.rampIn=commands.rampIn;
+      stroke.rampOut=commands.rampOut;
     }
     if (commands.scoop && catchScale>0) {
       for (const i of [1-pop,pop]) {
@@ -672,13 +678,15 @@ export async function loadModel(bytes,ollieSearch) {
   // shooting, sweep the board without solving an entire rig per column.
   const spinPlans=new Map();
   function spinning(trick,conditions) {
-    // Only a changed catch preference calls for a new reference. Fixed
-    // coordinates override the resulting grip, just as in Foot setup.
+    // Loaded technique changes the reference stroke. Follow-through,
+    // manual landing coordinates and scale edits stay open-loop.
     const aims=conditions?.catch;
+    const loaded=conditions?.loaded.mode==='preferred' ? conditions.loaded.target : null;
     const previous=spinPlans.get(trick);
-    if (!previous || aims?.some((x,i)=>x!==previous.aims[i])) {
+    if (!previous || previous.loaded!==loaded || aims?.some((x,i)=>x!==previous.aims[i])) {
       const baseline=preset(trick);
       if (aims) baseline.conditions.catch=aims;
+      if (loaded!==null) baseline.conditions.loaded=conditions.loaded;
       const {share,commands:seed}=referenceDrive(trick);
       baseline.share=share;
       // Start near the mounts. Only the first, unarticulated pass uses
@@ -698,19 +706,22 @@ export async function loadModel(bytes,ollieSearch) {
         if (!commands.landing) for (const stroke of config.returns) stroke.estimate=true;
         // Roll-away replaces the live board inputs.
         if (articulate) search=undefined;
-        else if (search) search.relaunch(config.pulses);
+        else if (search) search.relaunch(config.pulses,trick===2 ? snap+overlap : undefined);
         else search=solve(config,true);
         const model=assemble(config,baseline,{articulate,run:search});
         model.obstacle=obstacleClearance(model);
         return model;
       });
-      spinPlans.set(trick,{aims:aims?.slice(),fit});
+      spinPlans.set(trick,{aims:aims?.slice(),loaded,fit});
     }
     return spinPlans.get(trick).fit;
   }
   function assemble(config,settings,{articulate=true,record,refine=false,run=solve(config)}={}) {
     const {trick}=config;
     let result=analyze(run,config);
+    // The motor runs on the rider clock. Convert only the pose/event
+    // offset after finding this trial's actual wood impact.
+    if (trick===2) for (const p of config.pulses) if (p.onset!==undefined) p.start=p.onset-result.strike;
     const catchTime=intercept(run,result,config,settings);
     if (catchTime!==null) result=analyze(run,config);
     const centerZ=run.at(config.snap).z;
@@ -720,6 +731,17 @@ export async function loadModel(bytes,ollieSearch) {
       drag,gripDirection:run.gripDirection};
     if (articulate) {
       Object.assign(model,takeoffPeaks(model));
+      if (trick===2 && refine && model.strike>=0) {
+        const p=model.pulses.find(p=>p.vertical);
+        const f={};
+        let peak=0;
+        for (let t=Math.ceil(p.onset-.25);t<p.onset+p.width-.25;t++) {
+          if (model.at(t,f).left>peak) {
+            peak=f.left;
+            p.peak=t;
+          }
+        }
+      }
       run.rider.fit(model,refine);
       if (refine && model.end) Object.assign(model,takeoffPeaks(model));
       if (refine || trick>=2) run.rider.measure(model,record);

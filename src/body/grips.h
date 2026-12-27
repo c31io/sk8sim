@@ -34,8 +34,8 @@ struct Plan {
     const Stroke *guide,*rear,*intercept;
     const RimPoint *bearing,*edge;
     bool flip,bone,sliding,shove,scooping,descending;
-    double initial,finalHeading,slideStart,off,flick,twist,leave,lead,scoopHeading,startToe;
-    V tip,firstAnchor,anklePivot,rails[4];
+    double initial,finalHeading,slideStart,engage,off,flick,twist,leave,lead,scoopHeading,startToe;
+    V tip,firstAnchor,anklePivot,approach,rails[4];
     Sole first,take,from,to,grip;
     Q startRotation,catchPose,airborne;
     double plantedLift,tipHeight,releaseY,startX,startZ,endX,endZ,duration;
@@ -126,7 +126,7 @@ struct Plan {
             z=mix(z,rear->point.z+rear->across*(u-.5),pad);
         }
         if (sliding) {
-            const double u=(time-slideStart)/(strike-slideStart);
+            const double u=(time-slideStart)/(engage-slideStart);
             progress=clamp((time-strike-guide->start+.25)/guide->width,0,1);
             x=mix(x,guide->point.x-guide->slide/2,ease(u))+progress*guide->slide;
             z=mix(z,guide->point.z,ease((u-.3)/.7));
@@ -134,7 +134,7 @@ struct Plan {
         }
         const bool setup=!sliding || shove || time<=snap;
         planted(out,f,x,z,angle,setup);
-        if (sliding && !shove && time>=strike) {
+        if (sliding && !shove && time>=engage) {
             // Use the same chord across the pocket as the force integrator.
             const double dy=guide->point.y-.024+guide->rise*(progress-.5)-profile(x,z);
             out.position.add(V(0,dy,0).applyQuaternion(board(f)));
@@ -161,16 +161,16 @@ struct Plan {
         }
         if (setup) clearRim(out,f,false);
         if (sliding && !shove) {
-            const double u=(time-slideStart)/(strike-slideStart);
+            const double u=(time-slideStart)/(engage-slideStart);
             const double corner=flick ? ease((u-.45)/.55)*min(1,abs(flick)) : 0;
-            drag(out,ease((time-snap)/(strike-snap)),corner,bone ? 1.02 : .86);
-            if (flick && time>=strike) {
+            drag(out,ease((time-snap)/(engage-snap)),corner,bone ? 1.02 : .86);
+            if (flick && time>=engage) {
                 // Pitch about the outer toe rather than swinging it through
                 // the kick. Keep that pivot as the grip starts to roll away.
                 const V& pivot=stages().kick ? anchor : tip;
                 out.position.add(V(pivot).applyQuaternion(out.quaternion));
                 if (stages().kick) out.quaternion.multiply(Q().setFromAxisAngle(X,.46*corner));
-                if (time>strike) out.quaternion.slerp(first.quaternion,.65*(time-strike)/guide->width);
+                if (time>engage) out.quaternion.slerp(first.quaternion,.65*(time-engage)/guide->width);
                 out.position.sub(V(pivot).applyQuaternion(out.quaternion));
             }
         }
@@ -192,17 +192,17 @@ struct Plan {
     }
 
     // Bank about the loaded shoe, then swing from the actual release
-    // position to the strike. Interpolating in the rotating deck frame
+    // position to first contact. Interpolating in the rotating deck frame
     // instead would add the board's angular velocity to the ankle's.
     void pushOff(Sole& out,const Frame& f,double time) {
-        const double snap=model.snap,strike=model.strike;
+        const double snap=model.snap;
         if (scooping && time>off) return scoopThrough(out,f,time);
-        if (!sliding || time<=snap || time>=strike) return contact(out,f,time);
-        const double u=(time-snap)/(strike-snap);
+        if (!sliding || time<=snap || time>=engage) return contact(out,f,time);
+        const double u=(time-snap)/(engage-snap);
         // Keep the guide flat until late in the handoff, then bank
         // steadily into the short shove stroke.
-        const double a=shove ? max(0,(time-snap-14)/(strike-snap-14)) : ease(u);
-        const double v=max(0,(time-leave)/(strike-leave));
+        const double a=shove ? max(0,(time-snap-14)/(engage-snap-14)) : ease(u);
+        const double v=max(0,(time-leave)/(engage-leave));
         // Blend a constant-speed crossing with smoothstep to ease both
         // ends without stopping the foot at the rising pocket.
         const double travel=shove ? v+.24*v*(1-v)*(2*v-1) : v*mix(lead,1,v);
@@ -212,9 +212,8 @@ struct Plan {
         auto& anchor=stages().anchor;
         anchor.copy(firstAnchor).multiplyScalar(a);
         out.position.sub(V(anchor).applyQuaternion(out.quaternion).multiplyScalar(1-travel));
-        // Lead the bank with the toe. Otherwise rotating the offset to
-        // the outside corner draws the ball backward before the flick.
-        if (model.trick==2) out.position.x-=model.end*.046*ease(u/.62)*(1-ease((u-.62)/.38));
+        // Match the incoming toe tangent to the moving pocket.
+        if (stages().kick) out.position.addScaledVector(approach,v*v*(1-v));
         if (model.trick==3) out.position.x-=model.end*.010*sq(sin(pi*u));
         clearRim(out,f,false);
     }
@@ -222,7 +221,7 @@ struct Plan {
     void launch(Sole& out,const Frame& f,double time) {
         pushOff(out,f,time);
         auto& g=stages();
-        if (g.kick && time<model.strike) g.anchor.lerp(V(0,0,shoe*.265),1-ease((time-leave)/(model.strike-leave)));
+        if (g.kick && time<engage) g.anchor.lerp(V(0,0,shoe*.265),1-ease((time-leave)/(engage-leave)));
     }
 
     // Meet the rising rail in a reachable world orientation. As the roll
@@ -273,6 +272,8 @@ struct Plan {
         // after its last newton of support. The hippie jump has no slide.
         slideStart=snap+model.overlap*(end ? .5 : 1);
         sliding=!foot->pop && guide && strike>slideStart;
+        // The saved force for pose t comes from the t + .25 ms substep.
+        engage=sliding && trick==2 ? strike+guide->start-.25 : strike;
         shove=rear && strike>slideStart;
         off=shove || sliding ? strike+guide->start+guide->width : foot->pop ? snap+model.popWidth : slideStart;
         flick=sliding && flip ? (trick==2 ? -1 : 1)*hand*spinScale : 0;
@@ -301,11 +302,20 @@ struct Plan {
         leave=snap+model.overlap-(shove ? 4 : 0);
         lead=bone || trick==3 ? .88 : g.kick ? .77 : .79;
         if (sliding) {
-            contact(first,model.at(strike),strike);
+            contact(first,model.at(engage),engage);
             firstAnchor=g.anchor;
             const auto& departure=model.at(leave);
             planted(take,departure,foot->x,foot->z,initial,true);
             clearRim(take,departure,false);
+            if (g.kick) {
+                // The bank has zero angular rate at engagement. The
+                // remaining derivative is travel times the pivot span.
+                V pivot=V(firstAnchor).applyQuaternion(first.quaternion).add(first.position);
+                Sole next;
+                contact(next,model.at(engage+1),engage+1);
+                V step=V(firstAnchor).applyQuaternion(next.quaternion).add(next.position).sub(pivot);
+                approach.subVectors(pivot,take.position).multiplyScalar(2-lead).addScaledVector(step,leave-engage);
+            }
         }
         contact(from,release,off);
         // Once the guide lifts, the same toe contact rolls toward the bolts.

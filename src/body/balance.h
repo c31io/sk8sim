@@ -127,6 +127,27 @@ static void initSchedule() {
     }
 }
 
+// Cache the guide rod's inertial moment for the next trajectory pass.
+// The uniform rod starts at the ankle: the two endpoint terms in
+// Dynamics::solve reduce to m/2 r × (a(2/3) - g). Match its 10 ms stencil.
+static V flickInertia[maxTime+1];
+static bool priorFlick;
+static void guideInertia(int t,const Frame& frame) {
+    constexpr int step=10;
+    static V position[2*step+1],lever[2*step+1];
+    const Link& l=links[0];
+    constexpr int size=2*step+1;
+    V& arm=lever[t%size];
+    arm.copy(l.rig.toe).applyQuaternion(l.foot);
+    V& at=position[t%size];
+    at.copy(l.rig.ankle).add(V(frame.x,0,frame.z)).addScaledVector(arm,2./3);
+    if (t<2*step) return;
+    const int mid=t-step;
+    V acc=V(at).add(position[(mid-step)%size]).addScaledVector(position[mid%size],-2).multiplyScalar(sq(1000./step));
+    acc.y+=9.81;
+    flickInertia[mid].crossVectors(lever[mid%size],acc).multiplyScalar(model.riderMass*footShare/2);
+}
+
 static void poseAt(double t,Body& body,Sole* soles,const Frame& frame,const double* initial,double* out=nullptr,int start=0) {
     // The loaded stance already sets the pelvis heading from both
     // feet. Don't counter-turn the waist (and tail) to accommodate
@@ -226,15 +247,20 @@ static void poseAt(double t,Body& body,Sole* soles,const Frame& frame,const doub
         loadAxis.set(-frame.rightForceX/frame.right,1,-frame.rightForceZ/frame.right);
         popLoad=.12*frame.right/1000*ease((t-model.snap+60)/70);
     }
-    if (planning && kick && t>=model.strike && t<model.grips[0].free && frame.left>0) {
-        pad.set(frame.leftPointX,frame.y+frame.leftPointY,frame.leftPointZ);
-        flickForce.set(frame.leftForceX,-frame.left,frame.leftForceZ).multiplyScalar(.6/model.settings.ankleTorque);
+    const double slide=model.snap+model.overlap;
+    if (planning && flip && t>=slide && t<model.grips[0].free && frame.left>0) {
+        flickPad.set(frame.leftPointX,frame.y+frame.leftPointY,frame.leftPointZ);
+        flickForce.set(frame.leftForceX,-frame.left,frame.leftForceZ);
+        flickCouple.copy(Y).applyQuaternion(Q(frame.qx,frame.qy,frame.qz,frame.qw)).multiplyScalar(frame.leftTwist);
+        if (priorFlick && t>=10 && t+10<=model.finish) flickCouple.add(flickInertia[int(t)]);
     } else flickForce=V();
     contact::limits(t,body,soles,frame.y,initial,!refining && (planning || out),frame);
     const double free=model.trick==1 ? 0 : clamp(min((t-model.release)/65,
         flip ? ease((meet-t-60)/80) : ease((meet-t)/70)),0,1);
     const double ground=clamp(max((model.snap-t)/100,(t-model.land)/70),0,1);
     solve(body,soles,armMotion(t,body),free,ground,watch,rise,frame.y,initial,out,start);
+    if (planning && flip && t>=slide-10 && t<model.grips[0].free+10 && t==floor(t/trajectory::dt)*trajectory::dt)
+        guideInertia(int(t),frame);
 }
 
 static const Frame& prepare(double t) {
@@ -253,6 +279,7 @@ static void fit(bool raised) {
     // Lower damping as the contacts close. A single step spans the
     // entire trajectory, including both sides of takeoff and touchdown.
     for (pass=0;pass<32;pass++) {
+        priorFlick=pass!=0;
         const double weight=.0002*pow(ease((pass-9)/18.0),3);
         for (int i=0;i<=last;i++) {
             const double t=min(i*dt,model.finish);
@@ -375,6 +402,7 @@ static void fitMotion() {
     const int iterations=shove ? 24 : kick ? 14 : ollie || heelCatch ? 12 : 5;
     const double momentumWeight=shove ? .06 : heelCatch ? .02 : ollie || kick ? .015 : .005;
     for (int j=0;j<iterations;j++) {
+        priorFlick=j!=0;
         for (int t=0;t<=model.finish;t++) {
             const Frame& frame=prepare(t);
             poseAt(t,fitBody,fitFeet,frame,dense+t*n,dense+t*n,t*n);

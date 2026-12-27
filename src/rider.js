@@ -35,6 +35,7 @@ function jointReadout() {
       <tr><th scope="row">Knee flexion</th><td></td><td></td></tr>
       <tr><th scope="row">Ankle bend</th><td></td><td></td></tr>
       <tr><th scope="row">Lateral bank</th><td></td><td></td></tr>
+      <tr><th scope="row">Hip · N·m</th><td></td><td></td></tr>
       <tr><th scope="row">Knee · N·m</th><td></td><td></td></tr>
       <tr><th scope="row">Ankle · N·m</th><td></td><td></td></tr>
       <tr><th scope="row">Knee · rad/s</th><td></td><td></td></tr>
@@ -42,6 +43,9 @@ function jointReadout() {
       <tr class="reaction"><th scope="row">Ankle force · N</th><td></td><td></td></tr>
       <tr><th scope="row">Compression · N</th><td></td><td></td></tr>
       <tr><th scope="row">Shear · N</th><td></td><td></td></tr>
+      <tr class="reaction"><th scope="row" title="Positive: point toes down. Negative: lift toes.">Point / lift · %</th><td></td><td></td></tr>
+      <tr><th scope="row" title="Positive: turn sole inward. Negative: turn sole outward.">Invert / evert · %</th><td></td><td></td></tr>
+      <tr><th scope="row" title="Positive: turn toes inward relative to shin. Negative: turn toes outward.">Toe in / out · %</th><td></td><td></td></tr>
     </tbody>
   </table>
   <div>
@@ -59,8 +63,8 @@ function jointReadout() {
     <tbody></tbody>
   </table>
   </div>`;
-  const [flex,bend,bank,...loads]=panel.querySelectorAll(':scope > table tbody tr');
-  const [force,compression,shear]=loads.slice(channels.length);
+  const [flex,bend,bank,hip,...loads]=panel.querySelectorAll(':scope > table tbody tr');
+  const [force,compression,shear,point,invert,twist]=loads.slice(channels.length);
   const [legs,upper,total,external]=panel.querySelectorAll('#momentum tbody tr');
   const state={};
   function value(cell,text) {
@@ -81,9 +85,13 @@ function jointReadout() {
       value(bend.cells[i+1],degrees(leg.bend));
       value(bank.cells[i+1],degrees(leg.bank));
       model.joints.read(time,i,state);
+      value(hip.cells[i+1],state.hipTorque.toFixed(1));
       value(force.cells[i+1],Math.round(state.ankleForce));
       value(compression.cells[i+1],Math.round(state.ankleCompression));
       value(shear.cells[i+1],Math.round(state.ankleShear));
+      value(point.cells[i+1],Math.round(100*state.plantarEffort));
+      value(invert.cells[i+1],Math.round(100*state.inversionEffort));
+      value(twist.cells[i+1],Math.round(100*state.twistEffort));
       for (let j=0;j<channels.length;j++) {
         const key=channels[j],cell=loads[j].cells[i+1];
         value(cell,state[key].toFixed(1));

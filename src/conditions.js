@@ -3,6 +3,7 @@ import { mount } from './geometry.js';
 import { toe } from './sole.js';
 
 const goals=[
+  {key:'loaded',name:'Loaded lead',min:0,max:90},
   {key:'depth',name:'Toe below COM',min:400,max:850},
   {key:'lead',name:'Knee lead',min:-150,max:150},
   {foot:0,name:'Front catch',min:110,max:240},
@@ -18,12 +19,13 @@ export function conditionEditor(edit,inspect) {
   const dot=svg.querySelector('.result-dot'), handle=svg.querySelector('.handle');
   const event=panel.querySelector('#inspect-goal');
   let settings,model,selected=0,time,drag,result;
-  const rows=goals.map(({name,min,max},i)=>{
+  const rows=goals.map(({name,min,max,key},i)=>{
     const row=document.createElement('div');
     row.className='condition';
     row.innerHTML=`<button>${name}</button><select aria-label="${name} mode"><option value="auto">Auto</option><option value="preferred">Preferred</option><option value="fixed">Fixed</option></select>
       <output></output><input type="range" aria-label="${name} target" min="${min}" max="${max}" step="5"><span></span>`;
-    panel.querySelector(i<2 ? '#follow-goals' : '#catch-goals').append(row);
+    if (key==='loaded') row.querySelector('option[value=fixed]').remove();
+    panel.querySelector(key==='loaded' ? '#loaded-goals' : key ? '#follow-goals' : '#catch-goals').append(row);
     const button=row.querySelector('button'), mode=row.querySelector('select'), slider=row.querySelector('input');
     button.onclick=()=>select(i);
     mode.onchange=()=>change(i,mode.value,Number(slider.value)/1000);
@@ -47,20 +49,24 @@ export function conditionEditor(edit,inspect) {
   function side(foot=0) { return model.settings.hand<0 ? 1-foot : foot; }
   function measurement(i) {
     const {key,foot}=goals[i];
+    if (key==='loaded') return peakTime()<=model.finish ? model.loadedLead : null;
     if (key) return model.flickTime<=model.finish ? model.flick?.[key] : null;
     return model.landing ? Math.abs(model.landing.feet[side(foot)].x) : null;
   }
+  function peakTime() { return model.pulses.find(p=>p.vertical)?.peak; }
   function setEvent() {
-    time=selected<2 ? model.flickTime : model.landing && model.land;
+    const {key}=goals[selected];
+    time=key==='loaded' ? peakTime() : key ? model.flickTime : model.landing && model.land;
     event.disabled=time==null || time>model.finish;
-    event.textContent=event.disabled ? 'Not reached in this run' : `Inspect ${selected<2?'flick':'landing'} · ${time} ms`;
+    const label=key==='loaded' ? 'peak load' : key ? 'follow-through' : 'landing';
+    event.textContent=event.disabled ? 'Not reached in this run' : `Inspect ${label} · ${time} ms`;
   }
   function select(i) {
     const previous=selected;
     selected=i;
     update(previous); update(i);
     setEvent();
-    inspect(i<2,time);
+    inspect(!!goals[i].key,time);
   }
   event.onclick=()=>select(selected);
   function change(i,mode,value) {
@@ -97,7 +103,7 @@ export function conditionEditor(edit,inspect) {
     const {key,foot}=goals[selected];
     const i=side(foot);
     const sole=soles[i];
-    if (key==='lead') {
+    if (key==='lead' || key==='loaded') {
       point.copy(body.legs[i].knee);
       axis.set(1,0,0);
     } else if (key==='depth') {

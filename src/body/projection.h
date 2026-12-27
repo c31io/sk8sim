@@ -1,5 +1,6 @@
 #pragma once
 #include "core.h"
+#include "actuation.h"
 #include "contacts.h"
 #include "trajectory.h"
 
@@ -32,10 +33,11 @@ double popPhase,popAlignment,bone,coordination,kickWidth,ready,flick,followThrou
 bool followKnot;
 double lowArm,highArm,minArmSpan,openingWeight,popLoad,brace,lift;
 V loadAxis,pad,acrossPush,flickForce;
+V flickCouple,flickPad;
 
 // Launch: 6 ankle coordinates, 8 collision and joint envelopes,
-// 6 pop levers, 4 arm reaches, 3 ankle alignment rows, up to 6 flick
-// rows, knee spacing and 2 rail gaps. The guide moment and free ankle
+// 6 pop levers, 4 arm reaches, 3 ankle alignment rows, up to 8 flick
+// rows, knee spacing and 2 rail gaps. Loaded ankle and free follow-through
 // rows don't overlap. Recovery replaces pop levers with knee tracking.
 double r[maxRows], A[maxRows][maxRows+1];
 
@@ -476,6 +478,16 @@ int kneeSpacing(int row,double ground) {
     r[row]=weight*(spread ? d-kickWidth : loaded ? delta.x-stance : d-clearance);
     return row+1;
 }
+// Target minus knee lead along travel. The root cancels; only the
+// shank and the ankle-to-corner arm contribute to the derivative.
+double leadError(int row,Link& l,double target) {
+    const double shoe=model.settings.shoe;
+    const V arm=V(toe.x*shoe,0,toe.z*shoe).sub(l.rig.offset).applyQuaternion(l.foot);
+    clearRow(row);
+    for (Param* p:l.chain) if (p!=&l.flex) p->jac[row]=V().crossVectors(p->axis,l.shin).x;
+    for (Param* p:l.boot) p->jac[row]+=V().crossVectors(p->axis,arm).x;
+    return l.shin.x+arm.x+target;
+}
 // A single task-space observation, not an angle track. The station is
 // relative to COM; the knee-to-corner vector cancels root translation.
 // For an equality, update the Lagrange multiplier on the dense grid.
@@ -499,34 +511,57 @@ int followGoal(int row,Link& l) {
         for (Param* p:l.boot) p->jac[row]=V().crossVectors(p->axis,arm).y;
         residual(s.depth,h.value+(l.rollRoom ? l.pivot.y : 0)+arm.y+s.depth.target);
     }
-    if (s.lead.mode) {
-        V arm=V(tip).sub(l.rig.offset).applyQuaternion(l.foot);
+    if (s.lead.mode) residual(s.lead,leadError(row,l,s.lead.target));
+    return row;
+}
+// Differentiate the pressure lever and the axes it loads together. Use
+// the latest path's angular rates and inertial wrench as fixed coefficients
+// for this linearization, just as the shooting stencil does.
+int ankleEffort(int row,Link& l,int start) {
+    using namespace actuation;
+    Ankle joint{};
+    joint.capture(l);
+    const V& q=joint.angle;
+    const double side=l.i ? -1 : 1;
+    V v{};
+    if (pass && start) {
+        const int n=params.length;
+        const double* prev=trajectory::path+start-n;
+        const bool centered=start+n<trajectory::count;
+        const double* next=prev+(centered ? 2*n : n);
+        auto delta=[&](const Param& p) { return next[p.index]-prev[p.index]; };
+        v.set(-delta(l.bend),side*delta(l.tilt),side*delta(l.twist));
+        v.multiplyScalar((centered ? 500. : 1000.)/trajectory::dt);
+    }
+    const V moment=V(flickPad).sub(l.rig.ankle).cross(flickForce).add(flickCouple);
+    const AnkleLoad load(q,v,model.settings.ankleTorque);
+    const V effort=load.fractions(joint.resolve(moment));
+    // Use the same log-effort loss as the initializer. Fade the contact cost
+    // with pressure so passive preload cannot step at the end of a pulse.
+    const double weight=.6*min(1,-flickForce.y/(model.riderMass*9.81))/sqrt(1+effort.lengthSq());
+    for (int j=0;j<3;j++) {
+        const V& axis=joint.axis[j];
+        const double e=effort[j],scale=weight/load.capacity(j,e);
         clearRow(row);
-        for (Param* p:l.chain) if (p!=&l.flex) p->jac[row]=V().crossVectors(p->axis,l.shin).x;
-        for (Param* p:l.boot) p->jac[row]+=V().crossVectors(p->axis,arm).x;
-        residual(s.lead,l.shin.x+arm.x+s.lead.target);
+        r[row]=weight*e;
+        V turn=V(axis).cross(moment);
+        for (Param* p:l.boot) {
+            V shift{};
+            contact::derivative(l,p->axis,shift);
+            p->jac[row]=scale*(p->axis.dot(turn)-shift.cross(flickForce).dot(axis));
+        }
+        const V d=load.derivative(joint,turn,j,e);
+        l.bend.jac[row]=-weight*d.x;
+        l.tilt.jac[row]=side*weight*d.y;
+        l.twist.jac[row]=side*weight*d.z;
+        row++;
     }
     return row;
 }
+
 int flickStyle(int row) {
     Link &lead=links[0], &rear=links[1];
     if (kick) {
-        // Minimize ankle moment around the loaded corner. Differentiate
-        // the moving ankle, not the pressure point fixed to the pocket.
-        if (flickForce.lengthSq()) {
-            V moment=V(lead.rig.ankle).sub(pad).cross(flickForce);
-            for (int k=0;k<3;k++) {
-                clearRow(row+k);
-                r[row+k]=moment[k];
-            }
-            for (Param* p:lead.boot) {
-                V lever{};
-                contact::derivative(lead,p->axis,lever);
-                lever.cross(flickForce);
-                for (int k=0;k<3;k++) p->jac[row+k]=lever[k];
-            }
-            row+=3;
-        }
         // Resist winding the free ankle up against a stop. The penalty
         // grows with fractional range, not a prescribed recovery angle.
         if (lead.freedom) {
@@ -827,6 +862,17 @@ void planRows(int start,int rows,double free,double ground) {
             clearRow(rows);
             p->jac[rows]=popAlignment;
             r[rows++]=popAlignment*p->value;
+        }
+    }
+    if (flickForce.lengthSq()) {
+        rows=ankleEffort(rows,links[0],start);
+        const Goal& loaded=model.settings.loaded;
+        if (kick && loaded.mode) {
+            // Squared loss proportional to actual downward load. A
+            // weightless toe has no target, even inside the drive window.
+            r[rows]=leadError(rows,links[0],loaded.target);
+            scaleRows(rows,rows+1,4*sqrt(-flickForce.y/(model.riderMass*9.81)));
+            rows++;
         }
     }
     if (flip) rows=flickStyle(rows);

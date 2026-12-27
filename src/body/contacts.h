@@ -282,7 +282,8 @@ int clearRail(Link& l,int row,double* r) {
     if (l.rollRoom) lever.sub(V(l.pad).applyQuaternion(l.foot));
     lever.cross(outward);
     for (Param* p:params) p->jac[row]=0;
-    const double weight=corner ? 24 : 6;
+    // A loaded pivot can't trade rim penetration for a shorter lever.
+    const double weight=corner ? 100 : 6;
     for (Param* p:l.station) p->jac[row]=weight*p->axis.dot(outward);
     for (Param* p:l.boot) p->jac[row]=weight*p->axis.dot(lever);
     r[row]=weight*gap;

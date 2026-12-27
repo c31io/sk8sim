@@ -208,7 +208,7 @@ function drawEffort(model) {
   if (transfer && takeoff>snap+transfer) label(snap+transfer,'Pop');
   if (strike>=0 && strike<caught) {
     const pulse=model.pulses.find(p=>p.strike && p.foot===model.lead);
-    if (pulse) label(Math.min(caught,strike+pulse.start+pulse.width/2),stroke);
+    if (pulse) label(Math.min(caught,pulse.peak??(strike+pulse.start+pulse.width/2)),stroke);
   }
   if (caught<land) label(caught,recovery);
   if (rolling>land) {
@@ -318,8 +318,14 @@ function breakdown(m, seek) {
           const turn=Math.round(Math.abs(m.at(m.level).yaw)*180/Math.PI);
           phases.push([m.level,'Level',`Deck passes through level at ${turn}° of turn. ${pop.side} foot finishes the scoop and clears the rail.`]);
         }
+      } else if (pulse?.vertical) {
+        const {peak,onset,width}=pulse;
+        const detail=peak===undefined ? 'No guide pressure.' :
+          `${guide.side} toe · ${width.toFixed(1)} ms drive · ${newtons(m.at(peak)[guide.side])} down at peak (${peak} ms).`;
+        phases.push([Math.round(onset),'Flick',detail,peak]);
+        phases.push([Math.round(m.strike),'Strike',`The tail hits the ground at ${m.strike} ms.`]);
       } else if (pulse) {
-        const action=m.trick===2 ? 'flicks off the toe' : m.trick===3 ? 'flicks off the heel' : 'slides up the kick on its outside edge';
+        const action=m.trick===3 ? 'flicks off the heel' : 'slides up the kick on its outside edge';
         const peak=Math.round(m.strike+pulse.start+pulse.width/2);
         phases.push([Math.round(m.strike),'Strike',`The ${guide.side} foot ${action} · ${newtons(m.at(peak)[guide.side])} down at mid-stroke.`,peak]);
       }
@@ -367,7 +373,7 @@ function breakdown(m, seek) {
     phases.push([m.release, 'Lift off', 'Release both feet together. The wheels stay on the ground.']);
     phases.push([Math.round((m.release+m.land)/2), 'Clear', 'The unloaded deck keeps rolling under the jump.']);
   }
-  if (m.trick===1) phases.sort((a,b)=>a[0]-b[0]);
+  if (m.trick===1 || m.trick===2) phases.sort((a,b)=>a[0]-b[0]);
   const label = m.requested ? (m.conditionMiss ? 'Condition missed' : 'Joint limit') :
     bite!==null && bite<=m.land ? 'Wheel bite' : !pop ? 'Rolling' : !m.airborne ? 'No launch' : m.inFlight ? 'Still airborne' : m.wheels ? 'Wheel contact' : 'Deck contact';
   if (m.requested) {

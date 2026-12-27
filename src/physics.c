@@ -92,23 +92,31 @@ typedef struct {
 } Pulse;
 enum { halfSine, flat, sampled, scoop, passive, drivenScoop, drivenFlick };
 static int toeDriven(Pulse p) { return p.shape==drivenScoop || p.shape==drivenFlick; }
-static struct { double gain,velocity[3201][2]; } drive;
+static struct {
+    double gain,velocity[3201][2];
+    double intervals,rise,fall,verticalGain,vertical[3201];
+} drive;
 EXPORT(toeMotion) double *toeMotion(void) { return &drive.gain; }
 extern void gripSlope(double x,double z,double *slope);
 
 // The free toe velocity is relative to the rider, not the ground. A
-// compliant drive resists the speed lost to the moving kick. Resolve
-// traction on the actual concave, preserving the commanded vertical load.
-static V toeForce(Body *b,Axes a,V r,V rider,V point,double elapsed,double down,double forward,double sideways) {
-    int i=(int)elapsed;
-    double u=elapsed-i;
+// compliant drive resists the speed lost to the moving kick. In a flick
+// the sole also yields vertically: impedance times closing speed produces
+// compression. A scoop still prescribes the vertical component.
+static V toeForce(Body *b,Axes a,V r,V rider,Pulse p,double phase,double down,double forward,double sideways) {
+    int flick=p.shape==drivenFlick;
+    double sample=flick ? phase*drive.intervals : phase*p.duration;
+    int i=(int)sample;
+    double u=sample-i;
     V v=sub(add(b->v,cross(invI(a,b->L),r)),rider);
     double (*toe)[2]=drive.velocity;
     double x=toe[i][0]+u*(toe[i+1][0]-toe[i][0]);
     double z=toe[i][1]+u*(toe[i+1][1]-toe[i][1]);
-    V force={(forward*x-sideways*z-v.x)*drive.gain,-1,(sideways*x+forward*z-v.z)*drive.gain};
+    double y=-1;
+    if (flick) y=(drive.vertical[i]+u*(drive.vertical[i+1]-drive.vertical[i])-v.y)*drive.verticalGain;
+    V force={(forward*x-sideways*z-v.x)*drive.gain,y,(sideways*x+forward*z-v.z)*drive.gain};
     double slope[2];
-    gripSlope(point.x,point.z,slope);
+    gripSlope(p.point.x,p.point.z,slope);
     V n=rotate(a,unit((V){slope[0],1,slope[1]}));
     double load=-dot(force,n);
     if (load<=0) return (V){0};
@@ -116,15 +124,21 @@ static V toeForce(Body *b,Axes a,V r,V rider,V point,double elapsed,double down,
     double shear=dot(tangent,tangent),limit=.8*load;
     if (shear>limit*limit) {
         force=sub(mul(tangent,limit/sqrt(shear)),mul(n,load));
-        if (force.y>=0) return (V){0};
     }
-    return mul(force,-down/force.y);
+    if (force.y>=0) return (V){0};
+    return mul(force,flick ? down : -down/force.y);
 }
 
 static double envelope(Pulse p,double u) {
     // A continuous scoop builds as the tail rises, then unloads once.
     // Integral of u³(1-u) is 1/20; retain the half-sine's 2/pi area.
     if (p.shape==scoop || p.shape==drivenScoop) return 40/pi*u*u*u*(1-u);
+    if (p.shape==drivenFlick) {
+        // Unit-area impedance window with independent smooth ramps.
+        // The reference impulse uses the same 2/pi convention as a sine.
+        double s=clamp(u/drive.rise,0,1)*clamp((1-u)/drive.fall,0,1);
+        return (2/pi)*s*s*(3-2*s)/(1-.5*(drive.rise+drive.fall));
+    }
     return p.shape==flat ? 1 : sin(pi*u);
 }
 static V pressurePoint(Pulse p,double u) {
@@ -384,7 +398,7 @@ static void balance(Body *b,Axes a,Rider *r,Shoe shoes[2],V shear,double blend) 
     }
 }
 
-// Spin shooting changes only the impulses at and after strike. Save the
+// Spin shooting can change the slide before impact. Save the
 // state entering each whole millisecond, including the previous half-step's
 // wheel and grip impulses. Reconstructing COM from a deck sample would round
 // it a second time and perturb the finite differences.
@@ -495,7 +509,7 @@ static double integrate(int count,int end,int resume,int trial,int from,int thro
             if (sideways) force=(V){forward*force.x-sideways*force.z,force.y,sideways*force.x+forward*force.z};
             V r=rotate(a,p.point);
             if (toeDriven(p)) {
-                force=toeForce(&b,a,r,rider.v,p.point,elapsed,-force.y,forward,sideways);
+                force=toeForce(&b,a,r,rider.v,p,u,-force.y,forward,sideways);
             } else if (p.shape==passive) {
                 // The settling foot supplies pressure, not another shove.
                 // Regularized friction against the moving patch in the

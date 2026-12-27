@@ -13,7 +13,7 @@ export function shooting(wasm,view) {
   }
   function leg(i,t,u,anchor,dx=0,dz=0) {
     const address=wasm.demand(i,t,u,anchor,dx,dz);
-    return demand??=view(address,7);
+    return demand??=view(address,10);
   }
   function shoot(controls,evaluate,passes) {
     const n=controls.length;

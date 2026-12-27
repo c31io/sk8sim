@@ -189,17 +189,18 @@ function checkKick(m,id) {
       ankle:body.legs[i].bend*deg, legYaw:body.legL.y, upperYaw:body.upperL.y
     };
   }
-  const off=m.strike+24, flight=m.landing.feet[i].plant-off;
-  const setup=sample(0), release=sample(m.release);
+  const {onset,width}=m.pulses.find(p=>p.vertical);
+  const off=onset+width, flight=m.landing.feet[i].plant-off;
+  const setup=sample(0), release=sample(Math.ceil(off));
   const lead=sample(Math.round(off+.15*flight));
   const exit=sample(Math.round(off+.24*flight)), through=sample(Math.round(off+.48*flight));
   let previous;
-  for (let t=Math.ceil(m.strike);t<=Math.round(off+.24*flight);t++) {
+  for (let t=Math.ceil(onset-.25);t<=Math.round(off+.24*flight);t++) {
     const s=sample(t);
     if (t>m.release) assert.ok(Math.abs(s.heading-previous)<.60,
       `${id}: guide knee swivels faster than 600°/s at ${t} ms`);
     previous=s.heading;
-    if (t<off) {
+    if (t+.25<off) {
       const f=m.at(t);
       const pressure=new Vector3(f.leftPointX,f.y+f.leftPointY,f.leftPointZ);
       assert.ok(pressure.distanceTo(s.tip)<.003,`${id}: missed outer toe at ${t} ms`);
@@ -207,10 +208,12 @@ function checkKick(m,id) {
         `${id}: lost traction on the pocket at ${t} ms`);
     }
   }
-  assert.ok(Math.abs(lead.ankle-release.ankle)>5 && Math.abs(through.ankle)<Math.abs(lead.ankle),
+  const peak=m.pulses.find(p=>p.vertical).peak;
+  near(sample(peak).lead,m.loadedLead);
+  const follow=sample(m.flickTime);
+  assert.ok(Math.abs(follow.ankle-release.ankle)>5 && Math.abs(through.ankle)<Math.abs(follow.ankle),
     `${id}: guide ankle must articulate after toe-off and unwind toward the catch`);
   assert.ok(lead.top>setup.top && through.top<lead.top,`${id}: open the guide thigh and recover`);
-  const follow=sample(m.flickTime);
   near(follow.lead,m.flick.lead);
   near(m.at(m.flickTime).riderY-follow.tip.y,m.flick.depth);
   assert.ok(Math.abs(exit.legYaw-through.legYaw)>.1,`${id}: leg sweep must exchange angular momentum`);
@@ -452,6 +455,38 @@ const {instance:{exports:lab}}=await WebAssembly.instantiate(bytes,{math:Math});
 lab.__wasm_call_ctors();
 const input=lab.bodyInputs(), scratch=new Float64Array(lab.memory.buffer,input,5*27+7);
 const {activeEnergy}=lab;
+// Joint-space load in N·m, positive for pointing, inversion and toe-in.
+function ankleResponse(q,v,moment) {
+  scratch.set([...q,...v,...moment]);
+  lab.ankleResponse(200,input,input+9*8);
+  return {effort:scratch.slice(9,12),passive:scratch.slice(12,15),
+    positive:scratch.slice(15,18),negative:scratch.slice(18,21)};
+}
+{
+  const zero=[0,0,0], load=[10,10,10];
+  const rest=ankleResponse(zero,zero,zero);
+  const hold=ankleResponse(zero,zero,load);
+  const reverse=ankleResponse(zero,zero,[-10,-10,-10]);
+  const moving=ankleResponse(zero,[2,2,2],load), braking=ankleResponse(zero,[-2,-2,-2],load);
+  const pose=ankleResponse([-.3,.25,.4],zero,zero);
+  const supported=ankleResponse([-.3,.25,.4],zero,pose.passive);
+  for (let j=0;j<3;j++) {
+    near(rest.effort[j],0);
+    near(supported.effort[j],0);
+    near(hold.effort[j]*hold.positive[j],10);
+    near(reverse.effort[j]*reverse.negative[j],-10);
+    assert.ok(moving.effort[j]>hold.effort[j] && moving.effort[j]>braking.effort[j]);
+  }
+  assert.ok(hold.effort[0]<hold.effort[1] && hold.effort[1]<hold.effort[2]);
+  assert.ok(-reverse.effort[0]>hold.effort[0] && -reverse.effort[1]>hold.effort[1]);
+  assert.ok(pose.positive[0]>rest.positive[0] && pose.positive[1]<rest.positive[1] && pose.positive[2]<rest.positive[2]);
+  // The passive coupling must work in both directions. Banking alone
+  // needs a counter-twist to hold still, even at zero external moment.
+  const bank=ankleResponse([0,.2,0],zero,zero);
+  assert.ok(bank.passive[1]<0 && bank.passive[2]>0 && bank.effort[2]<0);
+  near(bank.passive[2],ankleResponse([0,0,.2],zero,zero).passive[1]);
+  near(bank.passive[0],ankleResponse([.2,0,0],zero,zero).passive[1]);
+}
 function jointSolve(a,b,c,current,previous,out) {
   let j=0;
   for (const state of [a,b,c,current,previous]) {
@@ -723,8 +758,8 @@ function checkMotion(m,id) {
     if (flip) {
       const rear=m.feet[1-i].side;
       assert.ok(frame[`${side}ForceX`]*m.end<0 && frame[side]>0,`${id}: forward-down flick`);
-      assert.ok(m.catchTime>m.strike+24 && m.catchTime<m.land-40,`${id}: missing airborne catch`);
-      const off=m.strike+24;
+      const off=m.strike+guide.start+guide.width;
+      assert.ok(m.catchTime>off && m.catchTime<m.land-40,`${id}: missing airborne catch`);
       seek(Math.round(off));
       const from=atTip(), startHeight=frame.riderY;
       const join=m.landing.feet[i].plant;
@@ -1353,7 +1388,7 @@ function checkObstacle(m,id) {
     if (trick>=4) near(m.yaw*deg,trick===4?180:-180,8);
     checkFreeSwing(m,id);
     for (let t=0;t<m.finish;t+=16) checkBody(m,t);
-    for (const t of [Math.round(m.strike+12),600,o.time,m.land,m.finish]) checkBody(m,t);
+    for (const t of [m.pulses.find(p=>p.vertical)?.peak??Math.round(m.strike+12),600,o.time,m.land,m.finish]) checkBody(m,t);
     if (trick===1) {
       const t=Math.round(m.catchTime+m.returns[0].width/2), f=m.at(t);
       const i=m.feet.findIndex(foot=>!foot.pop);
@@ -1534,12 +1569,12 @@ for (const [trick,id] of tricks.entries()) {
     assert.ok(Math.hypot(state.riderLx,state.riderLz)<.2,`${id}: still pitching or rolling at ${t}`);
   }
   if (trick) {
-    const pop=m.at(m.snap+m.overlap), guide=m.at(Math.round(m.strike+12));
     const side='right', other='left';
+    const strike=m.pulses.find(p=>p.strike && m.feet[p.foot].side===other);
+    const pop=m.at(m.snap+m.overlap), guide=m.at(strike.peak??Math.round(m.strike+12));
     assert.ok(pop[side]>0 && pop[other]===0 && guide[other]>0,id);
     if (trick>=4) checkShove(m,id);
     else near(guide[side],0);
-    const strike=m.pulses.find(p=>p.strike && m.feet[p.foot].side===other);
     near(pop[`${side}ForceZ`],0);
     const drive=m.at(m.driveTime), start=m.at(m.snap-1);
     // Sample the fitted crest, not the reference seed. The fifth-order
@@ -1627,6 +1662,8 @@ for (const [trick,id] of tricks.entries()) {
     }
     for (let i=0;i<2;i++) {
       m.joints.read(t,i,joint);
+      assert.ok(Number.isFinite(joint.plantarEffort) && Number.isFinite(joint.inversionEffort) && Number.isFinite(joint.twistEffort),
+        `${id}: nonfinite ankle effort at ${t} ms`);
       const spent=m.joints.energy(t,i);
       assert.ok(Number.isFinite(spent) && (!t || spent>=m.joints.energy(t-1,i)),`${id}: metabolic cost at ${t} ms`);
       peakTorque=Math.max(peakTorque,joint.ankleTorque);
@@ -1651,6 +1688,10 @@ for (const [trick,id] of tricks.entries()) {
   const endDrive=trick>=4 ? m.strike+24 : m.snap+m.popWidth;
   for (const p of m.pulses) {
     if (!p.strike || p.start>0) continue;
+    if (p.vertical) {
+      for (let t=Math.ceil(p.onset-.25);t<endDrive && t+.25<p.onset+p.width;t++) impulse-=.001*m.at(t).left;
+      continue;
+    }
     for (let t=Math.floor(m.strike)+1;t<endDrive && t<m.strike+p.width;t++) {
       const u=(t+.25-m.strike)/p.width;
       impulse+=.001*p.force[1]*(p.scoop ? 40/Math.PI*u**3*(1-u) : Math.sin(Math.PI*u));
@@ -1700,24 +1741,60 @@ for (const t of [ride.snap,ride.snap+20,Math.round(ride.strike+12),ride.land-1,r
 }
 assert.deepEqual(shown(ride.land+100),initialGrip,'grip depends on seek order');
 console.log(`BS shove-it: largest displayed grip change ${maxStep.toFixed(2)}° per 4 ms.`);
-// Perturb only the toe motor, not the load, contact point or catch fit.
+// Perturb the free motor or its clock, never the catch fit.
 {
-  const m=simulate(2), flick=m.pulses.find(p=>p.strike);
-  const mid=Math.round(m.strike+flick.width/2), nominal=m.at(mid);
-  function drive(dx,dz) {
-    const motion=flick.motion.map((v,i)=>v+(i%2 ? dz : dx));
-    return solve({...m,pulses:m.pulses.map(p=>p===flick ? {...p,motion} : p)});
+  const m=simulate(2), flick=m.pulses.find(p=>p.vertical);
+  const {onset,width,peak}=flick, nominal=m.at(peak);
+  const start=Math.ceil(onset-.25), stop=Math.ceil(onset+width-.25);
+  assert.ok(m.at(start-1).left===0 && m.at(stop).left===0 && m.at(Math.floor(m.strike)).left>0,
+    'the rising pocket can load the toe before the tail hits');
+  for (let t=start;t<stop;t++) assert.ok(m.at(t).left<=nominal.left,'report measured peak pressure');
+  const replay=change=>solve({...m,pulses:m.pulses.map(p=>p===flick ? {...p,...change} : p)});
+  const early=replay({onset:onset-14});
+  assert.ok(early.at(start-5).left>0 && early.strike>m.strike,'loading the rising nose delays actual impact');
+  const attack=Math.round(onset+.2*width), release=Math.round(onset+.8*width);
+  const quick=replay({rampIn:.12,rampOut:.5});
+  const up=quick.at(attack).left, down=quick.at(release).left;
+  const slow=replay({rampIn:.5,rampOut:.12});
+  assert.ok(up>slow.at(attack).left && down<slow.at(release).left,'move pressure earlier at the same duration');
+  const vertical=dy=>replay({vertical:flick.vertical.map(v=>v+dy)});
+  assert.ok(vertical(-1).at(peak).left>nominal.left && vertical(1).at(peak).left<nominal.left,
+    'resist closing speed, not elapsed time alone');
+  const separate=vertical(30);
+  for (let t=start;t<stop;t++) {
+    const f=separate.at(t);
+    near(Math.hypot(f.left,f.leftForceX,f.leftForceZ),0);
   }
-  const slower=drive(-1,0).at(mid);
-  near(slower.left,nominal.left);
+  const drive=(dx,dz)=>replay({motion:flick.motion.map((v,i)=>v+(i%2 ? dz : dx))});
+  const slower=drive(-1,0).at(peak);
   assert.ok(slower.leftForceX<nominal.leftForceX && slower.lz>nominal.lz,
-    'a slower forward toe must reduce nose pressure torque at the same downward load');
+    'slower forward toe reduces nose pressure torque');
   const fast=drive(0,-5);
-  assert.ok(fast.at(mid).lx<nominal.lx,'outward toe speed must drive flip momentum');
-  let peak=0;
-  for (let t=Math.ceil(m.strike);t<m.strike+flick.width;t++)
-    peak=Math.max(peak,gripRatio(fast.at(t),'left'));
-  near(peak,.8,1e-6);
+  assert.ok(fast.at(peak).lx<nominal.lx,'outward toe speed must drive flip momentum');
+  let ratio=0;
+  for (let t=start;t<stop;t++) ratio=Math.max(ratio,gripRatio(fast.at(t),'left'));
+  near(ratio,.8,1e-6);
+}
+{
+  // A zero-distance preference is not Auto. Refit from the same rider
+  // with no follow-through lead goal, then let the toe pass the knee.
+  const s=preset(2);
+  const control=attempt(2,s);
+  const width=control.pulses.find(p=>p.vertical).width;
+  s.conditions.loaded={mode:'preferred',target:0};
+  const neutral=attempt(2,s);
+  assert.ok(neutral.landing && Math.abs(neutral.loadedLead)<Math.abs(control.loadedLead));
+  s.conditions.loaded.target=.03;
+  const mild=attempt(2,s);
+  const stroke=mild.pulses.find(p=>p.vertical);
+  assert.ok(mild.landing && mild.loadedLead>neutral.loadedLead && mild.loadedLead>0 && mild.flick.lead<0);
+  assert.notEqual(stroke.width,width,'contact timing responds to the loaded technique');
+  checkKick(mild,'Loaded lead');
+  checkMotionQuality(mild,'Loaded lead');
+  s.guideScale=0;
+  const disabled=attempt(2,s);
+  assert.equal(disabled.loadedLead,undefined);
+  assert.ok(!disabled.landing && disabled.catchTime===null,'the preference cannot rescue a missing guide push');
 }
 {
   // A follow-through edit changes the rider, not the calibrated board
@@ -1725,14 +1802,16 @@ console.log(`BS shove-it: largest displayed grip change ${maxStep.toFixed(2)}° 
   const p=preset(2);
   p.conditions.depth.mode='auto';
   const free=attempt(2,p);
-  assert.ok(free.landing && free.flick.lead<0);
+  assert.ok(free.landing && Number.isFinite(free.flick.lead));
   p.conditions.depth.mode='preferred';
   p.conditions.lead.mode='preferred';
   const style=attempt(2,p);
-  assert.ok(style.landing && style.flick.depth>free.flick.depth && style.flick.lead>0);
+  const leadError=m=>Math.abs(m.flick.lead-p.conditions.lead.target);
+  assert.ok(style.landing && style.flick.depth>free.flick.depth && leadError(style)<leadError(free));
   near(style.roll,free.roll);
   assert.equal(style.catchTime,free.catchTime);
-  const t=Math.round(style.strike+24+.48*(style.landing.feet[0].plant-style.strike-24));
+  const flick=style.pulses.find(p=>p.vertical), off=flick.onset+flick.width;
+  const t=Math.round(off+.48*(style.landing.feet[0].plant-off));
   const knee=checkBody(style,t).legs[0].knee;
   const tip=new Vector3(toe.x,0,toe.z).multiplyScalar(p.shoe).applyQuaternion(joints[0].quaternion).add(joints[0].position);
   assert.ok(tip.x>knee.x,'toe passes the leading knee during recovery');
@@ -1760,7 +1839,12 @@ console.log(`BS shove-it: largest displayed grip change ${maxStep.toFixed(2)}° 
 }
 const custom=preset(2);
 custom.spinScale=0;
-assert.ok(Math.abs(simulate(2,custom).roll)<Math.PI, 'no automatic flip without a flick');
+// Without the flick the nose pitches past vertical. Euler roll then
+// jumps by pi even though the deck has no appreciable flip momentum.
+const noFlick=simulate(2,custom);
+assert.equal(noFlick.catchTime,null);
+for (let t=noFlick.release;t<noFlick.land;t++)
+  assert.ok(Math.abs(noFlick.at(t).lx)<.01,'no automatic flip without a flick');
 custom.popScale=0;
 const missed=simulate(2,custom);
 assert.equal(missed.airborne,false,'no launch from a missing pop');

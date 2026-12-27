@@ -11,6 +11,7 @@
 
 #define EXPORT(name) extern "C" __attribute__((export_name(#name)))
 extern "C" unsigned char* samples();
+extern "C" int supportSize();
 
 namespace rider {
 // Reserve the banded solve in BSS. Only the active prefix is touched;
@@ -85,6 +86,7 @@ EXPORT(planBody) void planBody() {
     model.height=*p++; model.riderMass=*p++; model.refine=*p++; model.airborne=*p++;
     Settings& s=model.settings;
     s.hand=*p++; s.shoe=*p++; s.spinScale=*p++; s.kneeSpeed=*p++; s.ankleSpeed=*p++; s.kneeTorque=*p++; s.ankleTorque=*p++;
+    s.loaded={int(*p++),*p++,0};
     s.flickTime=*p++;
     if (s.flickTime>=0) {
         s.depth={int(*p++),*p++,0};
@@ -129,15 +131,16 @@ EXPORT(fitBody) void fitBody(double focus) {
 }
 
 EXPORT(supportKnots) void supportKnots(double* dest,int count) {
+    const int stride=supportSize();
     const double* p=input;
     constexpr double phases[]={.1,.5,.9};
     for (int j=0;j<count;++j,p+=3) for (double u:phases) {
         collocate(int(p[0]),round(model.strike+p[1]+p[2]*u-.25),dest);
-        dest+=72;
+        dest+=stride;
     }
 }
 EXPORT(jointLoads) double* jointLoads(int record) {
-    static double values[(maxTime+1)*16];
+    static double values[(maxTime+1)*2*jointStride];
     recordingEnabled=record;
     jointDemand(values);
     return values;

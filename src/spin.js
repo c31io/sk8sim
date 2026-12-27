@@ -20,18 +20,19 @@ function slip(p,u,f) {
   return Math.max(0,Math.sqrt(Math.max(0,X*X+Y*Y+Z*Z-pressure*pressure))-.78*pressure);
 }
 
-// Assumed free speed (m/s) lost per unit horizontal force / downward load.
+// Assumed speed loss (m/s) per unit of nominal drive, before grip limits.
 const driveSpeed=3;
 // Measure the velocity of the sole material at the loaded patch. A moving
 // center of pressure alone is not foot motion. Fit a linear motor lead over
 // the stroke to initialize the compliant drive against that moving deck.
 function toeDrive(body,p,shoes) {
   const velocity=new Float64Array(2*(p.width+1));
+  const vertical=p.scoop ? null : new Float64Array(p.width+1);
   const shoe=shoes[p.foot], q=new Quaternion(), before=new Quaternion(), lastRotation=new Quaternion();
   const origin=new Vector3(), ankle=new Vector3(), last=new Vector3(), deck=new Vector3();
   const pad=new Vector3(), point=new Vector3(), v=new Vector3(), board=new Vector3();
   const f={},start=Math.round(body.strike+p.start);
-  let x=0,z=0,dx=0,dz=0,w=0,ww=0;
+  let x=0,y=0,z=0,dx=0,dy=0,dz=0,w=0,ww=0;
   for (let i=0;i<=p.width;i++) {
     const t=start+i, u=i/p.width;
     body.at(t,f);
@@ -49,6 +50,11 @@ function toeDrive(body,p,shoes) {
         .applyQuaternion(lastRotation).add(last).sub(pad).multiplyScalar(-1000);
       velocity[2*i]=v.x; velocity[2*i+1]=v.z;
       const d=u-.5;
+      if (vertical) {
+        vertical[i]=v.y;
+        y+=board.y-v.y;
+        dy+=d*(board.y-v.y);
+      }
       x+=board.x-v.x; z+=board.z-v.z;
       dx+=d*(board.x-v.x); dz+=d*(board.z-v.z);
       w+=d; ww+=d*d;
@@ -56,9 +62,12 @@ function toeDrive(body,p,shoes) {
     before.copy(q); deck.copy(origin); last.copy(ankle); lastRotation.copy(shoe.quaternion);
   }
   velocity[0]=velocity[2]; velocity[1]=velocity[3];
+  if (vertical) vertical[0]=vertical[1];
   const n=p.width;
   const rateX=(n*dx-w*x)/(n*ww-w*w), rateZ=(n*dz-w*z)/(n*ww-w*w);
-  return {velocity,rateX,rateZ,leadX:(x-w*rateX)/n-driveSpeed*p.force[0]/p.force[1],
+  const rateY=(n*dy-w*y)/(n*ww-w*w);
+  return {velocity,vertical,rateX,rateY,rateZ,leadY:(y-w*rateY)/n-driveSpeed,
+    leadX:(x-w*rateX)/n-driveSpeed*p.force[0]/p.force[1],
     leadZ:(z-w*rateZ)/n-driveSpeed*p.force[2]/p.force[1]};
 }
 
@@ -129,21 +138,25 @@ export function spinFlight(trick,seed,evaluate) {
   }
   const body=evaluate(commands,true), {settings}=body;
   const first=body.pulses.findIndex(p=>p.strike);
-  const strokes=body.pulses.slice(first).concat(body.returns);
   const origin=phases.length*first;
-  optimizer.collocate(strokes,optimizer.supports.subarray(origin*optimizer.supportSize));
-  // Squared normalized moment plus squared normalized joint power. Freeze
-  // the measured 1 ms speeds in this local model; trial moments still vary
-  // with both the contact wrench and the projected posture.
   const f={}, state={}, effort=[];
-  for (const p of strokes) for (const u of phases) {
-    body.joints.read(body.strike+p.start+p.width*u-.25,p.foot,state);
-    // A long hold shouldn't cost as little as a brief pressure peak at
-    // the same torque. Integrate the squared effort over its duration.
-    const weight=freeTilt ? Math.sqrt(p.width/24) : 1;
-    effort.push(weight*Math.hypot(1,state.kneeSpeed/settings.kneeSpeed)/settings.kneeTorque,
-      weight*Math.hypot(1,state.ankleSpeed/settings.ankleSpeed)/settings.ankleTorque);
+  let strokes,neutral;
+  function collocate(reference) {
+    strokes=reference.pulses.slice(first).concat(reference.returns);
+    neutral=commands.landing.map(g=>({...g}));
+    optimizer.collocate(strokes,optimizer.supports.subarray(origin*optimizer.supportSize));
+    // Recompute inertial and strength estimates at the fitted times.
+    // Duration of the variable flick is applied inside each trial.
+    effort.length=0;
+    for (const p of strokes) for (const u of phases) {
+      reference.joints.read(reference.strike+p.start+p.width*u-.25,p.foot,state);
+      const weight=freeTilt ? Math.sqrt(p.width/24) : 1;
+      effort.push(weight*Math.hypot(1,state.kneeSpeed/settings.kneeSpeed)/settings.kneeTorque);
+      if (shove || p!==strokes[0])
+        effort.push(weight*Math.hypot(1,state.ankleSpeed/settings.ankleSpeed)/settings.ankleTorque);
+    }
   }
+  collocate(body);
   // Sample the solved knees in deck coordinates across the transfer.
   // Minimize transverse shin levers, not distance from a preset stance.
   const supports=[], shoes=[0,1].map(()=>({position:new Vector3(),quaternion:new Quaternion()}));
@@ -163,11 +176,21 @@ export function spinFlight(trick,seed,evaluate) {
     toe=toeDrive(body,strokes[0],shoes);
     commands.motion=new Float64Array(toe.velocity.length);
     commands.driveGain=1/driveSpeed;
+    if (kick) {
+      commands.vertical=new Float64Array(toe.vertical.length);
+      for (const key of ['leadY','rateY'])
+        controls.push({key,value:toe[key],scale:.03,lo:-8,hi:8});
+      // Absolute rider time, not a negative delay from an impact that
+      // this very contact can move. Start from the reference stroke.
+      controls.push({key:'onset',value:body.strike,scale:2,lo:body.snap+body.overlap+15,hi:body.strike+12},
+        {key:'width',value:strokes[0].width,scale:4,lo:16,hi:80});
+      for (const key of ['rampIn','rampOut'])
+        controls.push({key,value:.36,scale:.05,lo:.12,hi:.5});
+    }
     for (const key of ['leadX','leadZ','rateX','rateZ'])
       controls.push({key,value:toe[key],scale:.03,lo:-8,hi:8});
   }
   const rad=Math.PI/180;
-  const neutral=commands.landing.map(g=>({...g}));
   let rows;
 
   function residual(x,r,trial,pass) {
@@ -179,6 +202,7 @@ export function spinFlight(trick,seed,evaluate) {
     if (toe) {
       for (let i=0;i<commands.motion.length;i+=2) {
         const d=i/(commands.motion.length-2)-.5;
+        if (kick) commands.vertical[i/2]=toe.vertical[i/2]+commands.leadY+d*commands.rateY;
         commands.motion[i]=toe.velocity[i]+commands.leadX+d*commands.rateX;
         commands.motion[i+1]=toe.velocity[i+1]+commands.leadZ+d*commands.rateZ;
       }
@@ -189,11 +213,25 @@ export function spinFlight(trick,seed,evaluate) {
     if (!m.wheels || m.obstacle.clearance===null || (shove && m.level===null) || stop+(commands.holdWidth??0)>=land) {
       // A missed contact has no valid articulated stencil. Keep the active
       // residual dimension for the line search and reject this step.
+      if (rows===undefined) throw new Error('Spin reference did not reach the catch and landing');
       r.length=rows;
       r.fill(0); r[0]=1e4;
       return;
     }
     r.length=0;
+    if (kick) {
+      // Integrate squared load and pressure slew, including both edges.
+      // Reference scales: 100 N and 10 N/ms over the seed stroke.
+      const {onset,width}=m.pulses[first];
+      let load=0,rate=0,previous=0;
+      for (let t=Math.floor(onset);t<=Math.ceil(onset+width);t++) {
+        at(t,f);
+        load+=f.left*f.left+f.leftForceX*f.leftForceX+f.leftForceZ*f.leftForceZ;
+        rate+=(f.left-previous)**2;
+        previous=f.left;
+      }
+      r.push(Math.sqrt(load/24)/100,Math.sqrt(rate/24)/10);
+    }
     // Momentum and slip immediately before impact, never the rebounding
     // truck's impulse. Integrated angles disambiguate a missed revolution.
     at(land-1,f);
@@ -249,11 +287,16 @@ export function spinFlight(trick,seed,evaluate) {
         dz=p.point[2]-p.grip.z-(ref.point[2]-ref.grip.z)+length*(Math.cos(b)-Math.cos(a));
       }
       let flex,bend,bank;
+      const duration=p.vertical ? Math.sqrt(p.width/24) : 1;
       for (const u of phases) {
         const t=m.strike+p.start+u*p.width;
-        const [gap,limit,knee,ankle,q,b,h]=optimizer.leg(knot++,t,u,!trial && !pass,dx,dz);
-        r.push(gap/.001,limit/.015,knee*effort[index++],ankle*effort[index++],
-          Math.max(0,Math.abs(knee)-settings.kneeTorque)/10,Math.max(0,ankle-settings.ankleTorque)/5,
+        const [gap,limit,knee,ankle,q,b,h,plantar,banking,twist]=optimizer.leg(knot++,p.vertical ? t-.25 : t,u,!trial && !pass,dx,dz);
+        r.push(gap/.001,limit/.015,knee*effort[index++]*duration);
+        // The rolling edge can load the weak axes even with a short
+        // resultant lever. Retain the independent raw torque stop.
+        if (!shove && i===first) r.push(plantar*duration,banking*duration,twist*duration);
+        else r.push(ankle*effort[index++]);
+        r.push(Math.max(0,Math.abs(knee)-settings.kneeTorque)/10,Math.max(0,ankle-settings.ankleTorque)/5,
           slip(p,u,at(t-.25,f))/2);
         if (flex!==undefined) {
           const rate=Math.abs(q-flex)*2500/p.width;
@@ -266,6 +309,13 @@ export function spinFlight(trick,seed,evaluate) {
     }
     rows=r.length;
   }
-  optimizer.shoot(controls,residual,freeTilt ? 16 : 3);
+  const fitted=optimizer.shoot(controls,residual,16);
+  if (kick) {
+    // The toe-off and catch knots can move well outside the seed stroke.
+    // Refresh the articulated stencil, not the free motor or its clock.
+    collocate(evaluate(commands,true));
+    for (let i=0;i<controls.length;i++) controls[i].value=fitted[i];
+    optimizer.shoot(controls,residual,8);
+  }
   return commands;
 }

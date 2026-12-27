@@ -99,7 +99,7 @@ export async function dynamics(bytes) {
   const view = (address,length) => new Float64Array(wasm.memory.buffer,address,length);
   const raw = view(wasm.samples(),3201*frameStride);
   const curves=[0,1].map(i=>view(wasm.curve(i),3200));
-  const toe=view(wasm.toeMotion(),1+2*3201);
+  const toe=view(wasm.toeMotion(),5+3*3201);
   const initial = view(wasm.state(),32);
   const stride=15;
   const commands = view(wasm.inputs(),wasm.capacity()*stride);
@@ -110,18 +110,28 @@ export async function dynamics(bytes) {
   contactHull(view(wasm.probes(),18*4));
   const {at,gripDirection}=boardSamples(raw);
   function pack(pulses) {
-    pulses.forEach(({start,width,point,force,foot=0,strike=false,flat=false,curve,scoop,motion,driveGain,passive,slide=0,rise=0,across=0,brakeRadius=0},i) => {
+    pulses.forEach(({start,width,point,force,foot=0,strike=false,flat=false,curve,scoop,motion,driveGain,
+      onset,vertical,verticalGain,rampIn,rampOut,passive,slide=0,rise=0,across=0,brakeRadius=0},i) => {
       if (curve) {
         if (curve.length!==2*width) throw new RangeError('Expected two force samples per millisecond');
         curves[foot].set(curve);
       }
       if (motion) {
-        if (motion.length!==2*(Math.ceil(width)+1)) throw new RangeError('Expected toe velocities through release');
+        const count=motion.length/2, offset=1+2*3201;
+        if (count<2 || count>3201 || count!==(scoop ? Math.ceil(width)+1 : vertical.length))
+          throw new RangeError('Expected toe velocities through release');
         toe[0]=driveGain;
         toe.set(motion,1);
+        toe[offset]=count-1;
+        if (vertical) {
+          toe[offset+1]=rampIn;
+          toe[offset+2]=rampOut;
+          toe[offset+3]=verticalGain;
+          toe.set(vertical,offset+4);
+        }
       }
       const shape=motion ? (scoop ? 5 : 6) : passive ? 4 : scoop ? 3 : curve ? 2 : +flat;
-      commands.set([start,width,...point,...force,foot,+strike,shape,slide,rise,across,brakeRadius],i*stride);
+      commands.set([onset??start,width,...point,...force,foot,+(strike && onset===undefined),shape,slide,rise,across,brakeRadius],i*stride);
     });
     return pulses.length;
   }
@@ -141,7 +151,7 @@ export async function dynamics(bytes) {
     }
     const strike=replay(pulses,0);
     return {strike,at,raw,duration,integrate,gripDirection,optimizer,rider,
-      relaunch:commands=>replay(commands,Math.floor(strike)),
+      relaunch(commands,from=Math.floor(strike)) { this.strike=replay(commands,from); },
       catchAt:replay,
       snapshot:finish=>raw.slice(0,(finish+1)*frameStride),
       flight:(contacts,end,linear)=>wasm.flight(pack(contacts),end,linear)};
