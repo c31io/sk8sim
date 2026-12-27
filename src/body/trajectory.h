@@ -6,9 +6,9 @@ namespace rider::trajectory {
 // parameters that rotate that link couple across the two-knot band.
 constexpr int capacity=(maxTime+1)*maxParams;
 constexpr int maxJoints=sizeof(tracks[0].joints.data)/sizeof(Param*);
-// Four independent f64x2 accumulators per column update. Unaligned
+// Eight independent f64x2 accumulators per column update. Unaligned
 // groups can straddle the last nonzero, so pad each factor column.
-constexpr int lanes=8;
+constexpr int lanes=16;
 using Block=double __attribute__((vector_size(lanes*sizeof(double))));
 static Block load(const double* p) {
     Block v;
@@ -47,6 +47,7 @@ struct Rotation {
     void row(int start,int first,const V& delta,const double* coeff,double w) const {
         for (int j=first;j<3*size;j++) {
             const int x=start+offsets[j];
+            if (low[x]==high[x]) continue;
             const V& a=*axes[j];
             const double scale=w*coeff[j];
             rhs[x]-=scale*a.dot(delta);
@@ -135,12 +136,20 @@ void linearize(int start,int rows,const double* residual) {
         path[i]=p.value;
         low[i]=p.low;
         high[i]=p.high;
+        // A pinned coordinate is already at its bound. Its zero step
+        // contributes nothing, unlike a free joint hitting an active stop.
+        double* row=matrix+i*stride;
+        if (p.low==p.high) {
+            rhs[i]=0;
+            __builtin_memset(row,0,stride*sizeof(double));
+            continue;
+        }
         const double* a=p.jac;
         double b=0;
         for (int r=0;r<rows;r++) b-=a[r]*residual[r];
         rhs[i]=b;
-        double* row=matrix+i*stride;
         for (int k=0;k<=j;k++) {
+            if (low[start+k]==high[start+k]) { row[j-k]=0; continue; }
             const double* c=params[k]->jac;
             double dot=0;
             for (int r=0;r<rows;r++) dot+=a[r]*c[r];
@@ -225,8 +234,9 @@ static void solve() {
         __builtin_memset(col+(last-i+1),0,(lanes-1)*sizeof(double));
         for (int d=1;d<=last-i;d+=lanes) {
             Block values=load(col+d);
+            const double* prev=col;
             for (int k=i-1;k>=0 && end[k]>=i+d;k--) {
-                const double* prev=band+k*pitch+(i-k);
+                prev-=pitch-1;
                 values-=load(prev+d)*prev[0];
             }
             values*=inv;
