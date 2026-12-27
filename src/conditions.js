@@ -19,6 +19,11 @@ export function conditionEditor(edit,inspect) {
   const dot=svg.querySelector('.result-dot'), handle=svg.querySelector('.handle');
   const event=panel.querySelector('#inspect-goal');
   let settings,model,selected=0,time,drag,result;
+  const switches=panel.querySelectorAll('input[type=checkbox]');
+  for (const input of switches) input.onchange=()=>{
+    settings.conditions[input.name]=input.checked;
+    edit();
+  };
   const rows=goals.map(({name,min,max,key},i)=>{
     const row=document.createElement('div');
     row.className='condition';
@@ -145,6 +150,14 @@ export function conditionEditor(edit,inspect) {
     setup(inputs,run) {
       settings=inputs; model=run;
       if (!settings.conditions) return;
+      for (const input of switches) input.checked=settings.conditions[input.name];
+      const readout=panel.querySelector('#recruitment');
+      readout.hidden=!model.recruitment;
+      if (model.recruitment) {
+        const values=model.recruitment.map(p=>p && p.time<=model.finish ?
+          `${Math.round(100*p.extension)}% / ${Math.round(100*p.flexion)}%` : '—');
+        readout.textContent=`Planned knee extension / flexion · peak ${values[0]} · toe-off ${values[1]} · follow-through ${values[2]}`;
+      }
       goals.forEach((_,i)=>update(i));
       setEvent();
       panel.querySelector('#goal-results').textContent=(model.conditionMiss || model.joints.first) && !model.requested ? 'Requested' : 'Recorded';

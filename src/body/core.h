@@ -23,6 +23,7 @@ struct Foot { double x,z,angle,bank,plant; bool pop; };
 struct Goal { int mode; double target,dual; };
 struct Settings {
     double hand,shoe,spinScale,kneeSpeed,ankleSpeed,kneeTorque,ankleTorque,flickTime;
+    bool activation,reach;
     Goal loaded,depth,lead;
     Foot feet[2];
 };

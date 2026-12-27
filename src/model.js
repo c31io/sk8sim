@@ -43,6 +43,7 @@ export function preset(trick, shoe = .27) {
   // overrides just that component, not the other shoe or the impulse.
   const landing = feet.map(({side}) => trick>=2 ? {side} : {side,x:.205,z:.025,angle:9});
   const conditions=trick===2 ? {
+    activation:false,reach:true,
     loaded:{mode:'auto',target:.03},
     depth:{mode:'preferred',target:.60},
     lead:{mode:'auto',target:.05},
@@ -678,15 +679,16 @@ export async function loadModel(bytes,ollieSearch) {
   // shooting, sweep the board without solving an entire rig per column.
   const spinPlans=new Map();
   function spinning(trick,conditions) {
-    // Loaded technique changes the reference stroke. Follow-through,
-    // manual landing coordinates and scale edits stay open-loop.
+    // The actuator model and reach seed enter both meshes. Follow-through
+    // goals, manual landing coordinates and scale edits stay open-loop.
     const aims=conditions?.catch;
     const loaded=conditions?.loaded.mode==='preferred' ? conditions.loaded.target : null;
     const previous=spinPlans.get(trick);
-    if (!previous || previous.loaded!==loaded || aims?.some((x,i)=>x!==previous.aims[i])) {
+    const {activation,reach}=conditions??{};
+    if (!previous || previous.loaded!==loaded || previous.activation!==activation ||
+        previous.reach!==reach || aims?.some((x,i)=>x!==previous.aims[i])) {
       const baseline=preset(trick);
-      if (aims) baseline.conditions.catch=aims;
-      if (loaded!==null) baseline.conditions.loaded=conditions.loaded;
+      if (conditions) Object.assign(baseline.conditions,{activation,reach,catch:aims,loaded:conditions.loaded});
       const {share,commands:seed}=referenceDrive(trick);
       baseline.share=share;
       // Start near the mounts. Only the first, unarticulated pass uses
@@ -712,7 +714,7 @@ export async function loadModel(bytes,ollieSearch) {
         model.obstacle=obstacleClearance(model);
         return model;
       });
-      spinPlans.set(trick,{aims:aims?.slice(),loaded,fit});
+      spinPlans.set(trick,{aims:aims?.slice(),loaded,activation,reach,fit});
     }
     return spinPlans.get(trick).fit;
   }

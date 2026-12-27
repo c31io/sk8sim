@@ -430,8 +430,10 @@ struct Plan {
         lift=apex-(from.position.y+to.position.y)/2;
         // Follow the outside toe past the heel-side corner before drawing
         // it back over the rising rail. Reach is relative to the rider.
-        sideReach=(g.kick ? .175 : .12)*flick+sweep;
-        alongReach=(g.kick ? -.22 : -.275)*end*abs(flick);
+        if (!g.kick || model.settings.reach) {
+            sideReach=(g.kick ? .175 : .12)*flick+sweep;
+            alongReach=(g.kick ? -.22 : -.275)*end*abs(flick);
+        }
         ankleFlick=trick==3 ? -.24*hand*flick : 0;
         bankFlick=trick==3 ? -.45*end*flick : 0;
     }

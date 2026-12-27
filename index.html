@@ -145,8 +145,11 @@
             <h3>Flick contact</h3>
             <p>Prefer the knee ahead of the outer toe under pressure. Recorded at peak load.</p>
             <div id="loaded-goals"></div>
+            <label class="check"><input type="checkbox" name="activation"> Muscle activation · guide knee and ankle</label>
+            <p id="recruitment" hidden></p>
             <h3>Flick follow-through</h3>
             <p>Toe depth below the skater’s center of mass and knee lead after toe-off.</p>
+            <label class="check"><input type="checkbox" name="reach"> Forward and heel-side reach estimate</label>
             <div id="follow-goals"></div>
             <h3>Catch over the trucks</h3>
             <p>Distance from deck center toward each end. The feet hold these positions through landing.</p>
@@ -175,6 +178,8 @@
     <h3>Kickflip conditions</h3>
     <p>Select a measurement to seek to it. The solid dot is the result; the dashed line and ring show the target. Drag along the measurement axis or use the slider. Auto removes the goal. Preferred trades it against the other objectives. Fixed tests a required value, not a guarantee that the attempt will work.</p>
     <p>Positive lead means the knee is ahead of the outside toe along the original travel direction. Loaded lead is an optional technique preference, not a joint limit. The fit weighs the squared distance from the target in proportion to the guide foot’s downward force during the flick. The preference ends when pressure disappears. Changing it refits the reference stroke and catch. The recorded value is measured at peak downward force, not averaged over the slide.</p>
+    <p>Muscle activation is an experiment. The guide knee and each ankle axis have opposing muscle groups. The fit can excite both before the load arrives. Each group builds activity with a 10 ms time constant and relaxes with 40 ms, including across toe-off. These are assumed <a href="https://opensimconfluence.atlassian.net/wiki/spaces/OpenSim/pages/53090590/First-Order+Activation+Dynamics">first-order time scales</a>, not measurements of this skater. The fit penalizes excitation and the difference between available muscle moments and those required by the motion. This is a soft cost, not a new joint stop. Knee percentages show the last plan’s extensor and flexor activity, not the measured net torque or an added energy cost.</p>
+    <p>Turn off the reach estimate to remove the forward and heel-side offsets from the guide shoe’s search region. The search starts from an arc between release and catch, with bounded adjustments and deck clearance. Without those offsets the rail can pass directly under the shoe. The fit then resists rapid shoe rotation more strongly and gradually releases the toe pivot’s extra clearance stiffness. Both checkboxes refit the reference stroke. Set both follow-through goals to Auto to test the swing without a toe depth or knee lead target.</p>
     <p>Follow-through is measured one fifth of the way from toe-off to the guide catch, or toward the end of flight if it misses. Toe depth is vertical distance below the rider’s center of mass. Leave Knee lead on Auto to see whether the toe passes the knee without a separate follow-through goal. A fixed miss by more than 1 mm stops playback before that sample. Inspect requested motion to see the rejected fit.</p>
     <p>Preferred catch distances change the reference fit. Fixed uses the same longitudinal override as Foot setup → Landing, without changing the reference effort. Neither a fixed position nor a preferred one guarantees the board will be caught. The measured distances are shown at touchdown.</p>
     <h3>Rider views</h3>

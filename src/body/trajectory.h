@@ -164,6 +164,23 @@ void couple(int start,const V* jac,const V& error,double weight) {
     }
 }
 
+// A scalar inverse-dynamics row on three successive poses of one
+// tracked leg. Its joints have the same bandwidth as its thigh track.
+void chainRow(int start,int first,int size,const double* jac,double error,double weight) {
+    for (int j=0;j<3*size;j++) {
+        if (!jac[j]) continue;
+        const int i=start+first+(j/size)*n+j%size;
+        if (low[i]==high[i]) continue;
+        const double a=weight*jac[j];
+        rhs[i]-=a*error;
+        double* row=matrix+i*stride;
+        for (int k=0;k<=j;k++) {
+            const int column=start+first+(k/size)*n+k%size;
+            row[i-column]+=a*jac[k];
+        }
+    }
+}
+
 // Factor only the free variables. Store L by column so that successive
 // rows of the same dot product update can use SIMD. Keep the original
 // reduction order: newest first for off-diagonals, oldest first for the

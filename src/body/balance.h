@@ -3,6 +3,7 @@
 #include "projection.h"
 #include "arms.h"
 #include "centroid.h"
+#include "activation.h"
 
 namespace rider {
 namespace projection {
@@ -255,6 +256,11 @@ static void poseAt(double t,Body& body,Sole* soles,const Frame& frame,const doub
         if (priorFlick && t>=10 && t+10<=model.finish) flickCouple.add(flickInertia[int(t)]);
     } else flickForce=V();
     contact::limits(t,body,soles,frame.y,initial,!refining && (planning || out),frame);
+    // The neutral shoe arc can intersect the rising rail. Resist whipping
+    // the boot around it instead of moving the free station. Use the boot
+    // and shank smoothing scales from the scoop, with no heading goal.
+    if (kick && !model.settings.reach)
+        links[0].sole->weight=mix(.008,refining ? .22 : .12,links[0].freedom);
     const double free=model.trick==1 ? 0 : clamp(min((t-model.release)/65,
         flip ? ease((meet-t-60)/80) : ease((meet-t)/70)),0,1);
     const double ground=clamp(max((model.snap-t)/100,(t-model.land)/70),0,1);
@@ -287,8 +293,10 @@ static void fit(bool raised) {
             double* knot=coarse+i*n;
             poseAt(t,fitBody,fitFeet,frame,pass ? knot : nullptr,knot,i*n);
             centroid(i*n,frame,fitBody.center,t,weight);
+            if (kick && model.settings.activation) activation::capture(i,pass,frame);
             if (pass && pass<5 && t==i*dt) poseEffort(pose,frame,i,coarse,(i-1)*n,dt,footOffset);
         }
+        if (kick && model.settings.activation) activation::fit(pass);
         const double decay=pow(.7,pass);
         trajectory::advance(.036*decay+.0003,.002*decay+.00004);
     }
@@ -411,7 +419,9 @@ static void fitMotion() {
             const double transfer=heelCatch ? .01*ease((model.land-t)/150) :
                 ollie ? .05*ease((model.release+model.popWidth-t)/model.popWidth) : 0;
             centroid(t*n,frame,fitBody.center,t,momentumWeight+transfer);
+            if (kick && model.settings.activation) activation::capture(t,j,frame);
         }
+        if (kick && model.settings.activation) activation::fit(j);
         trajectory::advance(.003,.01);
     }
     planning=false;

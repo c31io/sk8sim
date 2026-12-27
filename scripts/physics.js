@@ -669,6 +669,29 @@ const rest=solve({velocity:[0,0,0],duration:200}).at(200);
 near(rest.y,.082,.0002); near(rest.vy,0,.001);
 console.log('Free fall, linear/angular impulse, angular momentum, rest contact and relative wind passed.');
 
+// Inversion exchanges the grip and graphic sides. Test the solid
+// laminate, including the ends of the shoe away from the marker.
+function checkLaminate(m,id,off,join) {
+  const point=new Vector3(), origin=new Vector3(), inverse=new Quaternion(), localSole=new Quaternion();
+  const feet=[0,1].map(()=>({position:new Vector3(),quaternion:new Quaternion()})), f={};
+  for (let t=Math.ceil(off);t<=join;t++) {
+    m.at(t,f);
+    m.poseAt(feet,f,t);
+    inverse.set(f.qx,f.qy,f.qz,f.qw).invert();
+    for (const [j,foot] of feet.entries()) {
+      origin.copy(foot.position);
+      origin.y-=f.y;
+      origin.applyQuaternion(inverse);
+      localSole.multiplyQuaternions(inverse,foot.quaternion);
+      for (const p of rim) {
+        point.set(j?-p.x:p.x,0,p.z).multiplyScalar(m.settings.shoe).applyQuaternion(localSole).add(origin);
+        if (Math.abs(point.z)>halfWidth(point.x)) continue;
+        assert.ok(Math.abs(point.y-profile(point.x,point.z))>=.006,`${id}: shoe ${j} cut through deck at ${t} ms`);
+      }
+    }
+  }
+}
+
 function checkMotion(m,id) {
   const move = m.poseAt;
   const feet = [0,1].map(()=>({position:new Vector3(),quaternion:new Quaternion()}));
@@ -774,21 +797,7 @@ function checkMotion(m,id) {
         assert.ok((knee.x-ankle.x)*m.end>.20 && Math.abs(ankle.z-knee.z)<.08,
           `${id}: drive the heel forward in line with the knee`);
       }
-      // Inversion exchanges the grip and graphic sides. Test the solid
-      // laminate, including the ends of the shoe away from the marker.
-      const point=new Vector3(), localSole=new Quaternion();
-      for (let t=Math.ceil(off);t<=join;t++) {
-        seek(t);
-        for (const [j,foot] of feet.entries()) {
-          const origin=onBoard(j);
-          localSole.multiplyQuaternions(inverse,foot.quaternion);
-          for (const p of rim) {
-            point.set(j?-p.x:p.x,0,p.z).multiplyScalar(m.settings.shoe).applyQuaternion(localSole).add(origin);
-            if (Math.abs(point.z)>halfWidth(point.x)) continue;
-            assert.ok(Math.abs(point.y-profile(point.x,point.z))>=.006,`${id}: shoe ${j} cut through deck at ${t} ms`);
-          }
-        }
-      }
+      checkLaminate(m,id,off,join);
       for (let t=Math.round(m.catchTime)-65;t<=m.catchTime;t+=3) {
         seek(t);
         const board=new Quaternion(frame.qx,frame.qy,frame.qz,frame.qw);
@@ -1795,6 +1804,40 @@ console.log(`BS shove-it: largest displayed grip change ${maxStep.toFixed(2)}° 
   const disabled=attempt(2,s);
   assert.equal(disabled.loadedLead,undefined);
   assert.ok(!disabled.landing && disabled.catchTime===null,'the preference cannot rescue a missing guide push');
+}
+{
+  // Fit the free swing without either horizontal offset or a depth
+  // target. Muscle activity cannot disappear at release, even with
+  // simultaneous recruitment of the opposing group.
+  const s=preset(2);
+  s.conditions.loaded={mode:'preferred',target:.03};
+  s.conditions.depth.mode='auto';
+  s.conditions.reach=false;
+  function freeSwing() {
+    const m=attempt(2,s);
+    const pulse=m.pulses.find(p=>p.vertical);
+    assert.ok(m.landing && m.catchTime<m.landing.feet[0].plant && !m.joints.first);
+    checkLaminate(m,'Free reach',pulse.onset+pulse.width,m.landing.feet[0].plant);
+    checkMotionQuality(m,'Free reach');
+    return m;
+  }
+  const depth=freeSwing().flick.depth;
+  s.conditions.activation=true;
+  const active=freeSwing();
+  const [peak,off,follow]=active.recruitment;
+  assert.ok(peak.time<off.time && off.time<follow.time && follow.time===active.flickTime);
+  assert.ok(peak.extension+peak.flexion>0 && Math.abs(active.flick.depth-depth)>1e-6,
+    'recruitment must affect motion, not just the readout');
+  for (const [a,b] of [[peak,off],[off,follow]]) {
+    const dt=b.time-a.time;
+    for (const group of ['extension','flexion']) {
+      assert.ok(b[group]>=a[group]*Math.exp(-dt/40)-1e-10);
+      assert.ok(b[group]<=1-(1-a[group])*Math.exp(-dt/10)+1e-10);
+    }
+  }
+  s.guideScale=0;
+  const missed=attempt(2,s);
+  assert.ok(!missed.recruitment && !missed.landing && missed.catchTime===null);
 }
 {
   // A follow-through edit changes the rider, not the calibrated board

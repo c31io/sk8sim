@@ -47,7 +47,7 @@ EXPORT(canPlant) int plant(int t,double hand,double shoe,double x,double z,doubl
 
 // A single sequential packet, shared with body-motion.js. Pulse lists
 // are separate because landing integration replaces the launch commands.
-static double input[80+2*maxStrokes*22];
+static double input[84+2*maxStrokes*22];
 EXPORT(bodyInputs) double* bodyInputs() { return input; }
 EXPORT(outline) void outline(int count) {
     const double* p=input;
@@ -86,6 +86,7 @@ EXPORT(planBody) void planBody() {
     model.height=*p++; model.riderMass=*p++; model.refine=*p++; model.airborne=*p++;
     Settings& s=model.settings;
     s.hand=*p++; s.shoe=*p++; s.spinScale=*p++; s.kneeSpeed=*p++; s.ankleSpeed=*p++; s.kneeTorque=*p++; s.ankleTorque=*p++;
+    s.activation=*p++; s.reach=*p++;
     s.loaded={int(*p++),*p++,0};
     s.flickTime=*p++;
     if (s.flickTime>=0) {
@@ -146,6 +147,17 @@ EXPORT(jointLoads) double* jointLoads(int record) {
     return values;
 }
 EXPORT(poses) RecordedPose* poses() { return recording; }
+
+// Guide knee on the last planning mesh, not the net inverse-dynamics
+// load reported on the projected skeleton.
+EXPORT(kneeRecruitment) double* kneeRecruitment(int t) {
+    if (!model.refine || !model.settings.activation || t<activation::first || t>activation::last) return nullptr;
+    const auto& p=activation::groups[0][t];
+    input[0]=p.agonist.activity; input[1]=p.antagonist.activity;
+    input[2]=p.agonist.excitation; input[3]=p.antagonist.excitation;
+    input[4]=p.error()*model.settings.kneeTorque;
+    return input;
+}
 
 EXPORT(driveEffort) double* driveEffort(int start,int end) {
     static double effort[2*(maxTime+1)];

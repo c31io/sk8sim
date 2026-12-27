@@ -7,7 +7,7 @@ import { poseReader, poseStride } from './pose.js';
 // The board and rider share linear memory. Send contact events once per
 // fit, not a JS object or a callback for every iteration at every knot.
 export function bodySolver(wasm,view) {
-  const input=view(wasm.bodyInputs(),80+2*wasm.capacity()*22);
+  const input=view(wasm.bodyInputs(),84+2*wasm.capacity()*22);
   let n=0;
   for (const p of rim) { input[n++]=p.x; input[n++]=p.z; }
   for (const p of [outside,forefoot,toe,heel]) { input[n++]=p.x; input[n++]=p.z; input[n++]=p.a; }
@@ -63,6 +63,8 @@ export function bodySolver(wasm,view) {
     input.set(header); n=header.length;
     // The loaded preference belongs to both reference and playback.
     // Follow-through goals affect only the final articulated run.
+    input[n++]=+!!s.conditions?.activation;
+    input[n++]=+!!s.conditions?.reach;
     const loaded=s.conditions?.loaded;
     input[n++]=+(loaded?.mode==='preferred' && s.spinScale!==0);
     input[n++]=loaded?.target??0;
@@ -107,15 +109,22 @@ export function bodySolver(wasm,view) {
     tip.set(toe.x,0,toe.z).multiplyScalar(m.settings.shoe).applyQuaternion(shoes[0].quaternion).add(shoes[0].position);
     return knee.x-tip.x;
   }
+  function recruitment(t) {
+    if (!wasm.kneeRecruitment(t)) return null;
+    return {time:t,extension:input[0],flexion:input[1],extendDrive:input[2],flexDrive:input[3],error:input[4]};
+  }
   function measureFlick(m,first) {
     if (m.trick!==2) return;
-    const peak=m.pulses.find(p=>p.vertical)?.peak;
+    const pulse=m.pulses.find(p=>p.vertical), peak=pulse?.peak;
     if (peak<=m.finish) m.loadedLead=kneeLead(m,m.at(peak),peak);
     const time=m.flickTime;
     if (time===undefined || time>m.finish) return;
     const frame=m.at(time);
     const lead=kneeLead(m,frame,time);
     m.flick={depth:frame.riderY-tip.y,lead};
+    if (m.settings.conditions.activation && peak!=null) {
+      m.recruitment=[peak,Math.ceil(pulse.onset+pulse.width),time].map(recruitment);
+    }
     // Check the final projected pose, not an optimizer knot. As with a
     // joint stop, no later catch counts if a fixed goal was infeasible.
     if (first && first.time<=time) return;

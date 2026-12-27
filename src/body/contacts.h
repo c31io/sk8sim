@@ -282,8 +282,10 @@ int clearRail(Link& l,int row,double* r) {
     if (l.rollRoom) lever.sub(V(l.pad).applyQuaternion(l.foot));
     lever.cross(outward);
     for (Param* p:params) p->jac[row]=0;
-    // A loaded pivot can't trade rim penetration for a shorter lever.
-    const double weight=corner ? 100 : 6;
+    // The reaching shoe clears the rail on its toe pivot. With a neutral
+    // arc the rail can still be passing under the sole as the pivot ends.
+    // Transfer stiffness continuously there, keeping the same rim gap.
+    const double weight=corner ? (model.settings.reach ? 100 : 6+94*l.rollRoom) : 6;
     for (Param* p:l.station) p->jac[row]=weight*p->axis.dot(outward);
     for (Param* p:l.boot) p->jac[row]=weight*p->axis.dot(lever);
     r[row]=weight*gap;
