@@ -139,12 +139,12 @@ EXPORT(jointLoads) double* jointLoads(int record) {
 }
 EXPORT(poses) RecordedPose* poses() { return recording; }
 
-EXPORT(sweepEffort) double* sweepEffort(int start,int end) {
+EXPORT(driveEffort) double* driveEffort(int start,int end) {
     static double effort[2*(maxTime+1)];
     Frame frame{};
     for (int t=start;t<=end;t++) {
         __builtin_memcpy(&frame,samples()+frameSize*t,frameSize);
-        actuation::sweep[t].effort(frame,effort+2*t);
+        actuation::drive[t].effort(frame,effort+2*t);
     }
     return effort;
 }

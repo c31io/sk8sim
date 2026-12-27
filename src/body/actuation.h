@@ -237,7 +237,7 @@ struct Support {
         out[1]=a/(a>=0 ? point : raise);
     }
 };
-static Support sweep[maxTime+1];
+static Support drive[maxTime+1];
 } // namespace actuation
 
 // Direct entry points use the same rods and interval work as playback.
@@ -372,8 +372,8 @@ void jointDemand(double* values) {
             double* out=values+(2*t+i)*stride;
             dynamics.solve(ring[(mid-step)%size][i],ring[mid%size][i],ring[(mid+step)%size][i],leg,prev,out);
             out[7]=t ? out[7-2*stride]+integrate(prev.motion,leg.motion) : 0;
-            if (!model.refine && model.trick>=4 && i==1 && t>=model.snap && t<model.catchTime)
-                sweep[t].capture(leg,prev,model.at(t));
+            if (!model.refine && model.end && i==1 && t>=model.snap && t<=model.grips[i].free)
+                drive[t].capture(leg,prev,model.at(t));
         }
     }
 }

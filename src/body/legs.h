@@ -3,20 +3,9 @@
 
 namespace rider {
 namespace legs {
-// Preferred pop-leg direction cosines and signed hip hike (fraction of
-// pelvis width) before and after guide transfer. Mirror with end/hand.
-// These tune posture, not the launch impulse or the time of impact.
-struct Drive { double forward,side,from,to,lead; };
-constexpr Drive drives[]={
-    {},
-    {.32,-.18,.88,-.34,-.25},
-    {.301,-.203,.93,-.281,-.348},
-    {.45,-.03,.84,-.27,-.02},
-};
-static V ankleOffset,toePad;
+static V ankleOffset;
 static double stance,kick,shortest,longest,minCos,maxCos;
 static int pop;
-static double transfer(double t) { return t<=-2 ? 0 : t<2 ? sq(t+2)/8 : t; }
 static double reach(double c) { return sqrt(sq(thigh)+sq(shin)+2*thigh*shin*c); }
 
 // In tracking camera coordinates, sit back as the legs tuck rather than
@@ -28,44 +17,6 @@ static V pelvis(const Frame& f,double hand,double soleHeight) {
     // Lengthen through the trunk before touchdown rather than lock the knees.
     const double extend=clamp((f.riderY-soleHeight-.96)/.145,0,1);
     return V(f.riderX-f.x,f.riderY-.187+.067*u+.06*hinge-.066*extend,f.riderZ-f.z-hand*back);
-}
-
-// Keep the toe fixed in the requested sole path. Open the leg in its
-// current bend plane, and solve back up to the hip from that contact.
-// Both anatomical stops are reached at the integrated ground strike.
-static void extendPop(Leg& leg,Sole& foot,double amount,const Drive& drive) {
-    Q& q=foot.quaternion;
-    const double flex=leg.flex+amount*(5*rad-leg.flex);
-    const double length=sqrt(thigh*thigh+shin*shin+2*shin*thigh*cos(flex));
-    V axis,pole;
-    axis.subVectors(leg.hip,leg.ankle).normalize();
-    pole.subVectors(leg.knee,leg.ankle);
-    pole.addScaledVector(axis,-pole.dot(axis)).normalize();
-    axis.x+=amount*(-model.end*drive.forward-axis.x);
-    axis.z+=amount*(model.settings.hand*drive.side-axis.z);
-    axis.y=sqrt(1-axis.x*axis.x-axis.z*axis.z);
-    pole.addScaledVector(axis,-axis.dot(pole)).normalize();
-    const double along=(length*length+shin*shin-thigh*thigh)/(2*length);
-    V tibia=axis;
-    tibia.multiplyScalar(along).addScaledVector(pole,sqrt(shin*shin-along*along)).divideScalar(shin);
-    V local=tibia;
-    local.applyQuaternion(Q(q).invert());
-    const double angle=atan2(local.z,local.y);
-    leg.bend=angle-amount*(angle+50*rad);
-    const double bank=asin(clamp(local.x,-1,1));
-    leg.bank=clamp(bank,-30*rad,30*rad);
-    V pivot=toePad;
-    pivot.applyQuaternion(q).add(foot.position);
-    q.multiply(Q().setFromAxisAngle(X,angle-leg.bend));
-    if (leg.bank!=bank) {
-        const V target(0,sin(leg.bend),-cos(leg.bend));
-        q.multiply(Q().setFromAxisAngle(target,bank-leg.bank));
-    }
-    foot.position.copy(pivot).sub(V(toePad).applyQuaternion(q));
-    leg.ankle.copy(ankleOffset).applyQuaternion(q).add(foot.position);
-    leg.knee.copy(tibia).multiplyScalar(shin).add(leg.ankle);
-    leg.hip.copy(axis).multiplyScalar(length).add(leg.ankle);
-    leg.flex=flex;
 }
 
 struct Swing {
@@ -201,7 +152,6 @@ void initLegs() {
     using namespace legs;
     const Settings& settings=model.settings;
     ankleOffset.set(0,.075,-.35*settings.shoe);
-    toePad.set(0,0,popToeFraction*settings.shoe);
     minCos=cos(150*rad); maxCos=cos(5*rad);
     shortest=reach(minCos); longest=reach(maxCos);
     // Outward shoe angles use their difference for the toe bisector.
@@ -221,7 +171,7 @@ void posture(Body& body,Sole* feet,const Frame& f,double time,double pointToe) {
     using namespace legs;
     const int end=model.end, trick=model.trick;
     const double hand=model.settings.hand, shoe=model.settings.shoe;
-    const double snap=model.snap, strike=model.strike, catchTime=model.catchTime;
+    const double snap=model.snap, catchTime=model.catchTime;
     const bool bone=trick==1;
     const double shift=bone ? .073 : .042, extend=bone ? .079 : .095;
     Swing swing{};
@@ -265,8 +215,15 @@ void posture(Body& body,Sole* feet,const Frame& f,double time,double pointToe) {
         // Rotate about the pelvis center, never lengthen a leg or move
         // the integrated rider COM to close a reach error.
         tilt=-end*hand*.59*exp(-sq((t-58)/36));
+        if (model.grips[pop].free<=snap+model.popWidth) {
+            // A departing toe doesn't have to stay down to sweep the
+            // board. Start the hips level, with the rise of the COM
+            // carried by the legs instead of an ever deeper trunk hinge.
+            const double rise=drive*ease((f.riderY-f.y-.60)/.28);
+            tilt*=1-rise;
+            body.pelvis.y=mix(body.pelvis.y,body.center.y,rise);
+        }
     }
-    // A low landing squat alone must not trigger the extension.
     if (bone) {
         // Keep the knee tucked out over the rear shoe until the pull back.
         if (catchTime>=0) swing.returning=ease((time-catchTime-10)/40);
@@ -290,7 +247,6 @@ void posture(Body& body,Sole* feet,const Frame& f,double time,double pointToe) {
         // Sit back before the incoming truck passes under the tucked heel.
         body.pelvis.z+=hand*(.03*swing.fold-.44*shoe*ease((t+150)/85)*unwind);
     }
-    const double dt=time-strike;
     swing.setHipAxis(tilt);
     body.pelvis.x-=end*.14*sweep;
     body.pelvis.y-=.10*swing.fold+.083*sweep;
@@ -321,10 +277,7 @@ void posture(Body& body,Sole* feet,const Frame& f,double time,double pointToe) {
         body.pelvis.y+=u*(body.center.y-.083-body.pelvis.y);
         body.pelvis.z+=u*(body.center.z-hand*.12-body.pelvis.z);
     }
-    const bool drive=strike>0 && trick>=1 && trick<=3;
-    const double extension=drive ? (dt<0 ? ease(1+dt/(kick ? 132 : 172)) : sq(1-ease(dt/(kick ? 170 : 191)))) : 0;
-    for (int j=0;j<2;j++) {
-        const int i=j ? 1-pop : pop;
+    for (int i=0;i<2;i++) {
         Leg& leg=body.legs[i];
         leg.hip=body.pelvis;
         const double point=i==pop ? 0 : pointToe;
@@ -337,18 +290,6 @@ void posture(Body& body,Sole* feet,const Frame& f,double time,double pointToe) {
             // of the sole away from the solved ankle.
             leg.hip=body.pelvis;
             swing.solve(leg,feet[i],i,anchor,point);
-        }
-        if (i==pop && extension) {
-            const Drive& drive=drives[trick];
-            extendPop(leg,feet[i],extension,drive);
-            // Pivot about the extended hip before solving the other leg.
-            // The guide rises with its unloading stroke.
-            const double start=snap+model.overlap-2, finish=kick ? 1 : 2;
-            const double v=(transfer(time-start)-transfer(dt-finish))/(strike+finish-start);
-            double hike=drive.from+(drive.to-drive.from)*v*(1+drive.lead*(1-v));
-            if (trick==3) hike+=1.23*ease(dt/60);
-            swing.setHipAxis(tilt+extension*(end*hand*asin(hike)-tilt));
-            body.pelvis.copy(leg.hip).addScaledVector(swing.hipAxis,i ? 1 : -1);
         }
     }
 }

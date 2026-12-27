@@ -125,7 +125,7 @@ function driveSetup(solve,trick,settings,commands) {
     ...setup};
 }
 
-function experiment(solve,trick,settings,commands=inputs(trick),drive) {
+function experiment(solve,trick,settings,commands,drive) {
   const config=drive ? {...drive,pulses:drive.pulses.slice(),returns:[]} : driveSetup(solve,trick,settings,commands);
   const {pulses,returns,end}=config;
   const {feet,spinScale,guideScale,catchScale}=settings;
@@ -566,17 +566,14 @@ export async function loadModel(bytes,ollieSearch) {
   // The ollie has a distinct release before the guide starts to drag.
   // Cancel the pitch impulse there, not after the leveling stroke.
   const drive=new Map();
-  function referenceDrive(trick) {
-    if (drive.has(trick)) return drive.get(trick);
-    const p=preset(trick);
-    p.share=.5;
+  function balanceDrive(trick,p,commands) {
     const ollie=trick===1, stop=ollie ? snap+popWidth : snap+240;
     for (let pass=0;pass<(ollie ? 4 : 2);pass++) {
-      const c=experiment(solve,trick,p), run=solve({...c,duration:stop});
+      const c=experiment(solve,trick,p,commands), run=solve({...c,duration:stop});
       const [a,b]=c.pulses;
       let impulse=0;
       for (let j=0;j<2*(snap+overlap);j++) impulse+=a.curve[j]+b.curve[j];
-      impulse=(impulse-(inputs(trick).snapForce??0)*overlap)/2000;
+      impulse=(impulse-(commands.snapForce??0)*overlap)/2000;
       let leverage=(a.point[0]-b.point[0])*impulse;
       let budget=run.at(stop).riderLz;
       if (!ollie) {
@@ -591,8 +588,41 @@ export async function loadModel(bytes,ollieSearch) {
       }
       p.share=Math.min(.90,Math.max(.10,p.share-budget/leverage));
     }
-    drive.set(trick,p.share);
-    return p.share;
+  }
+  function referenceDrive(trick) {
+    if (drive.has(trick)) return drive.get(trick);
+    const p=preset(trick), commands={...inputs(trick)};
+    p.share=.5;
+    balanceDrive(trick,p,commands);
+    if (trick && !commands.scoop) {
+      // A separate pop ends before the airborne contacts. Fit its share
+      // of the jump impulse on the original drive, not an edited attempt.
+      // Preserve the board's upward speed and pitch momentum at toe-off
+      // while trading the short snap against the longer two-foot push.
+      const off=snap+popWidth;
+      const c=experiment(solve,trick,p,commands);
+      c.duration=off+150;
+      c.returns=[];
+      const run=solve(c), {optimizer,rider}=run;
+      const start={...analyze(run,c),...c,settings:p,feet:p.feet,finish:c.duration,catchTime:null};
+      const target=run.at(off);
+      rider.fit(start,false);
+      rider.captureDrive();
+      const f={};
+      optimizer.shoot([{value:commands.snapForce,scale:10,lo:0,hi:1040}],([peak],r)=>{
+        commands.snapForce=peak;
+        const trial=driveSetup(solve,trick,p,commands);
+        solve({...trial,duration:off}).at(off,f);
+        r.length=0;
+        r.push((f.vy-target.vy)/.20,(f.lz-target.lz)/.10);
+        const effort=optimizer.driveEffort(snap,off-1);
+        for (let t=snap;t<off;t++) r.push(.1*effort[2*t],.1*effort[2*t+1]);
+      },6);
+      balanceDrive(trick,p,commands);
+    }
+    const plan={share:p.share,commands};
+    drive.set(trick,plan);
+    return plan;
   }
   // Fit a reference effort, then perturb it open-loop just like the other
   // experiments. Don't silently rescue a disabled pop, guide or catch.
@@ -615,10 +645,11 @@ export async function loadModel(bytes,ollieSearch) {
     const {shoe,landing}=settings;
     const key=[shoe,...landing.flatMap(p=>[p.x,p.z,p.angle])].join('/');
     if (key!==stance) {
-      const baseline={...preset(1,shoe),landing,share:referenceDrive(1)};
-      const launch=solve({...experiment(solve,1,baseline),duration:snap+110});
+      const {share,commands}=referenceDrive(1);
+      const baseline={...preset(1,shoe),landing,share};
+      const launch=solve({...experiment(solve,1,baseline,commands),duration:snap+110});
       reference=ollieFlight(launch,baseline,contacts=>{
-        const trial=experiment(solve,1,baseline);
+        const trial=experiment(solve,1,baseline,commands);
         applyContacts(trial,contacts,baseline);
         return assemble(trial,baseline);
       },ollieSearch);
@@ -632,11 +663,11 @@ export async function loadModel(bytes,ollieSearch) {
   function spinning(trick) {
     if (!spinPlans.has(trick)) {
       const baseline=preset(trick);
-      baseline.share=referenceDrive(trick);
+      const {share,commands:seed}=referenceDrive(trick);
+      baseline.share=share;
       // Start near the mounts. Only the first, unarticulated pass uses
       // the drift estimate. All subsequent trials supply both stations.
       baseline.landing=baseline.feet.map(({side})=>({side,x:.205,z:trick>=4 ? 0 : .025,angle:9}));
-      const seed=inputs(trick);
       let drive,search,peak,rollOff,travel;
       const fit=spinFlight(trick,seed,(commands,articulate=false)=>{
         if (commands.landing) baseline.landing=commands.landing;
@@ -681,8 +712,9 @@ export async function loadModel(bytes,ollieSearch) {
     return model;
   }
   return (trick,settings=preset(trick),record) => {
-    if (settings.share===null) settings={...settings,share:referenceDrive(trick)};
-    const commands=trick>=2 ? spinning(trick) : inputs(trick);
+    const plan=referenceDrive(trick);
+    if (settings.share===null) settings={...settings,share:plan.share};
+    const commands=trick>=2 ? spinning(trick) : plan.commands;
     if (commands.landing) {
       const landing=commands.landing.map((grip,i)=>({...grip,...settings.landing[i]}));
       settings={...settings,landing};

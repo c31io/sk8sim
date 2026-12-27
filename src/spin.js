@@ -203,7 +203,7 @@ export function spinFlight(trick,seed,evaluate) {
       // Keep the reference grid fixed across Jacobian columns even if
       // wheel unloading moves the strike by a half-step.
       const end=Math.floor(body.strike+strokes[0].width);
-      const demand=optimizer.sweepEffort(m.snap,end);
+      const demand=optimizer.driveEffort(m.snap,end);
       for (let t=m.snap;t<=end;t++) r.push(.1*demand[2*t],.1*demand[2*t+1]);
       // Leave enough bend to absorb the landing. Interpolate the last
       // fraction of a millisecond before the wheels take load.

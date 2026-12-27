@@ -118,12 +118,12 @@ void limits(double t,Body& body,Sole* soles,double deckY,const double* seed,bool
         l.freedom=ease(slack/95);
         if (model.drag) {
             // A planted rear toe is a pivot, not a welded shoe. Transfer
-            // to the free station after the loaded ankle reaches extension.
+            // to the free station as the pressure disappears.
             if (l.i) {
                 const double unload=ease((l.off-t)/30);
                 l.rollRoom=.32*ease((t-model.snap+60)/62)*unload;
                 if (l.rollRoom) {
-                    l.pad.copy(g.anchor).multiplyScalar(unload);
+                    l.pad.copy(g.anchor);
                     l.pivot.copy(l.pad).applyQuaternion(sole.quaternion);
                 }
             }
@@ -215,7 +215,7 @@ void project(Link& l,Body& body,double deckY,Sole& sole) {
     // A rolling contact can seat the rim before the pressure pad.
     // Close the unilateral gap and differentiate about the loaded pad.
     l.support=0;
-    if (l.rollRoom && (shove || (model.trick==2 && l.i && !l.freedom))) {
+    if (l.rollRoom && (shove || (l.i && !l.freedom))) {
         // The turning rail can still touch the shoe just after toe-off.
         const double gap=rimClearance(l.ball,l.foot,inverse,deckY,l.i ? -1 : 1,shoe,&lever,l.freedom!=0);
         l.support=clamp((.0015-gap)/.002,0,1);

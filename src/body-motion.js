@@ -78,6 +78,11 @@ export function bodySolver(wasm,view) {
       }
     }
   }
+  // Keep the reference moments in WASM. No joint readouts or recording
+  // are consumed for the short launch fit.
+  function captureDrive() {
+    wasm.jointLoads(0);
+  }
   function measure(m,record=false) {
     const values=view(wasm.jointLoads(record),2*jointStride*(m.finish+1)).slice();
     let first=null;
@@ -100,5 +105,5 @@ export function bodySolver(wasm,view) {
   function canPlant(time,s,g,i,hand,bank=g.bank??0) {
     return wasm.canPlant(time,s.hand,s.shoe,g.x,g.z,g.angle,i,hand,bank);
   }
-  return {fit,measure,collocate,canPlant};
+  return {fit,captureDrive,measure,collocate,canPlant};
 }

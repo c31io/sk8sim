@@ -9,12 +9,13 @@ namespace projection {
 // Project a smoothed trajectory, not the previous displayed pose. A seek
 // gets the same bend plane as playback, and the projection at display
 // time preserves the mass and contacts even between knots.
-// Resolve the extension into the strike on the 5 ms half-step of
+// Resolve the pressure transfer on the 5 ms half-step of
 // the inverse-dynamics stencil, including when the trucks are leaned.
 constexpr int dt=5;
 static int last,n;
 static const Stroke* scoop;
-static double toeOff,focus,meet,maxFold,guideFlight,toeRelease,straightBend;
+static double toeOff,focus,meet,maxFold,guideFlight,toeRelease;
+static double driveImpulse[maxTime+1];
 static bool catchSupport,heelCatch;
 static Body fitBody;
 static Sole fitFeet[2];
@@ -90,18 +91,20 @@ static void initSchedule() {
     ollie=model.trick==1 && model.strike>0;
     flip=(model.trick==2 || model.trick==3) && model.strike>0;
     kick=flip && model.trick==2;
-    if (ollie || flip) {
-        // A straight foot puts the pop toe pad on the shin line. Its
-        // angle depends on shoe length, not the plantarflexion stop.
-        const Link& rear=links[1];
-        const V& ankle=rear.rig.offset;
-        straightBend=max(rear.bend.low,-atan2(popToeFraction*model.settings.shoe-ankle.z,ankle.y));
-    }
     kickWidth=abs(model.feet[0].x-model.feet[1].x)+.04;
     shove=model.trick>=4;
     scoop=nullptr;
     if (shove) for (const Stroke& p:model.pulses) if (p.scoop) { scoop=&p; break; }
     toeOff=scoop ? model.strike+scoop->width : -1;
+    if (model.end && !scoop) {
+        // Use the snap impulse to weight the free toe's follow-through.
+        // A continuing sweep still has its own pressure and shear.
+        double impulse=0;
+        for (int t=model.snap;t<=model.finish && t<model.snap+model.popWidth;t++) {
+            impulse+=model.at(t).right;
+            driveImpulse[t]=impulse;
+        }
+    }
     last=(model.finish+dt-1)/dt;
     fitBody={}; fitFeet[0]={}; fitFeet[1]={};
     contact::init();
@@ -147,11 +150,11 @@ static void poseAt(double t,Body& body,Sole* soles,const Frame& frame,const doub
         // flight. A scoop is already returning as the rear toe lets go.
         const double phase=(t-toeRelease)/(g.meet-toeRelease);
         const double recovery=ease(heelCatch ? 2*phase-1 : phase);
-        l.tracking=(heelCatch ? 2.3 : .42)*recovery*recovery*(1-rise);
+        l.tracking=(heelCatch ? 2.8 : .42)*recovery*recovery*(1-rise);
         // Slow the rear boot as the heel catch approaches without
         // welding its orientation to the incoming grip in mid-air.
         if (heelCatch && refining && l.i) {
-            l.sole->weight=.008+.12*recovery;
+            l.sole->weight=.06+.12*recovery;
             l.sole->speed=recovery && t<g.meet ? 10 : 0;
         }
     }
@@ -169,7 +172,7 @@ static void poseAt(double t,Body& body,Sole* soles,const Frame& frame,const doub
         // Dampen the actual hinge direction through release, then ease
         // that cost away as the guide leg reaches its airborne heading.
         for (Link& l:links) {
-            const double heading=kick && !l.i ? .06+.68*(1-ease(3.8*sweep)) : ollie ? .60 : .06;
+            const double heading=kick && !l.i ? .06+.68*(1-ease(3.8*sweep)) : ollie ? (refining ? 1.5 : .60) : .06;
             l.plane->weight=(refining && ollie ? .04*(1-flight) : 0)+flight*heading;
             // Carry the thigh smoothly through the heel-to-guide load
             // transfer when refining the much shorter contact intervals.
@@ -177,24 +180,15 @@ static void poseAt(double t,Body& body,Sole* soles,const Frame& frame,const doub
         }
         coordination=flip ? 0 : .16*ease((t-model.release)/160)*ease((model.land-t)/100);
         const double distance=abs(t-model.strike);
-        // Use the same terminal reach rate on approach and rebound.
-        // Open the cone faster farther from impact so the popping knee
-        // can start extending without a last-instant straightening burst.
+        // Fade the hinge alignment and flick style around the transfer.
         const double curvature=flip ? 180 : t<model.strike ? 175 : 290;
         const double d=max(0,distance-1);
-        extension=max(0,1-d*(1+(flip ? d : distance)/curvature)/(flip ? 180 : 160));
+        popPhase=max(0,1-d*(1+(flip ? d : distance)/curvature)/(flip ? 180 : 160));
         // The heelflip counterloads an already aligned rear leg. Otherwise
         // let the shoe bank on the tail until the pop pressure unloads.
         const bool heel=flip && !kick;
         const double width=model.popWidth;
-        popAlignment=heel ? extension : .40*extension*ease((t-model.snap-width)/width);
-        popBend=(38-88*(kick ? extension : sq(extension)))*rad;
-        if (t>=model.strike) {
-            // Keep the toe pointed as the knee lifts, then relax the
-            // ankle for the tuck. The heel stroke clears the nose earlier.
-            const double recover=ease((t-model.strike-(heel ? width : 1.25*width))/(2*width));
-            popBend=min(popBend,mix(straightBend,38*rad,recover));
-        }
+        popAlignment=heel ? popPhase : .40*popPhase*ease((t-model.snap-width)/width);
         bone=model.drag ? 1-ease((abs(t-maxFold)-5)/105) : 0;
     }
     if (flip) {
@@ -215,7 +209,13 @@ static void poseAt(double t,Body& body,Sole* soles,const Frame& frame,const doub
     // Use the shear itself, not a unit vector that persists at toe-off.
     if (planning && scoop) acrossPush.set(frame.rightForceZ,0,-frame.rightForceX)
         .multiplyScalar(t>=model.strike && t<toeOff ? (refining ? 1 : .35)/50 : 0);
-    popLoad=0;
+    popLoad=brace=0;
+    if (planning && model.end && t>=model.snap && !scoop) {
+        const double off=model.snap+model.popWidth;
+        const double recovery=ease((t-off)/(3*model.popWidth));
+        const double load=driveImpulse[round(min(t,off-1))]/model.popWidth;
+        brace=(refining && flip ? 1.4 : .6)*(1-recovery)*load/model.settings.ankleTorque;
+    }
     lift=ollie ? .70*ease((t-model.snap+180)/140)*ease((model.strike+105-t)/115) : 0;
     // Keep both hands open through the catch. A scoop can still
     // counter the deck's yaw without driving one hand back down.
@@ -334,13 +334,14 @@ static void fitMotion() {
     // The shooting model only needs the coarse collocation stencil.
     if (!model.refine) return;
     // Interpolation and closure at a non-knot strike can change angular
-    // momentum. Re-solve on the inverse-dynamics grid with the already
-    // joined stations fixed, not a second independent fit per frame.
+    // momentum. Re-solve on the inverse-dynamics grid. Let free stations
+    // adjust around the pop rather than compensating with ankle rotation.
     for (Track& track:tracks) {
         if (track.fineWeight) track.weight=track.fineWeight;
         // Preserve the link accelerations through the transfer even
         // when the pressure handoff falls between planning knots.
         if (ollie && track.orientation) track.weight*=2;
+        if (ollie && track.orientation==&links[1].foot) track.weight=.04;
         // Don't transfer a corrected shin rotation into a whip of the
         // trunk or arms during the pop and heel-to-guide handoff.
         if (heelCatch) {
@@ -367,18 +368,20 @@ static void fitMotion() {
     for (Link& l:links) {
         l.flex.weight=.5;
         l.flex.rate/=dt; l.tilt.rate/=dt; l.bend.rate/=dt;
+        if (ollie) for (Param* p:l.station) p->weight=.002;
     }
     planning=true;
     refining=true;
     const int iterations=shove ? 24 : kick ? 14 : ollie || heelCatch ? 12 : 5;
-    const double momentumWeight=shove ? .06 : heelCatch ? .02 : .005;
+    const double momentumWeight=shove ? .06 : heelCatch ? .02 : ollie ? .015 : .005;
     for (int j=0;j<iterations;j++) {
         for (int t=0;t<=model.finish;t++) {
             const Frame& frame=prepare(t);
             poseAt(t,fitBody,fitFeet,frame,dense+t*n,dense+t*n,t*n);
             // Match the extra push-off resistance with tighter momentum
             // closure, easing back to the landing cost as both feet seat.
-            const double transfer=heelCatch ? .01*ease((model.land-t)/150) : 0;
+            const double transfer=heelCatch ? .01*ease((model.land-t)/150) :
+                ollie ? .05*ease((model.release+model.popWidth-t)/model.popWidth) : 0;
             centroid(t*n,frame,fitBody.center,t,momentumWeight+transfer);
         }
         trajectory::advance(.003,.01);

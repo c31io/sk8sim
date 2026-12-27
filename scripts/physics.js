@@ -135,15 +135,29 @@ function execute(trick) {
       }
     }
   }
-  if (trick>=1 && trick<=3) {
-    const i=run.feet.findIndex(foot=>foot.pop);
-    const leg=checkBody(run,Math.round(run.strike)).legs[i];
-    near(leg.flex*deg,5,.01);
-    near(leg.bend*deg,-50,.01);
-  }
+  if (trick) checkPop(run,id);
   if (trick===1) checkExtension(run,id);
   checkMotionQuality(run,id);
   return run;
+}
+
+// Measure the push, not an endpoint pose. The wood can strike after the
+// shoe has left the tail. Extending only then cannot drive the board.
+function checkPop(m,id) {
+  const i=m.feet.findIndex(foot=>foot.pop), side=m.feet[i].side;
+  const start=checkBody(m,m.snap).legs[i];
+  const knee=start.flex, ankle=start.bend;
+  let flex=knee, bend=ankle, paired=0, load=0;
+  const frame={};
+  for (let t=m.snap+1;t<=Math.round(m.strike);t++) {
+    const leg=m.poseAt(joints,m.at(t,frame),t).legs[i];
+    if (leg.flex<flex && leg.bend<bend) paired+=frame[side];
+    load+=frame[side];
+    flex=leg.flex;
+    bend=leg.bend;
+  }
+  assert.ok(paired>.5*load,`${id}: most of the snap impulse needs both joints extending`);
+  assert.ok((knee-flex)*deg>20 && (ankle-bend)*deg>10,`${id}: ineffective extension into the pop`);
 }
 
 // Project the two reference markers, not the anatomical knee angle:

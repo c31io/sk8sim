@@ -7,8 +7,8 @@ export function shooting(wasm,view) {
   const bounds=view(wasm.bounds(),columns*2), supports=view(wasm.supports(),wasm.capacity()*3*supportSize);
   const cost=a=>{let s=0;for (const y of a) s+=y*y;return s;};
   let step,demand,effort;
-  function sweepEffort(start,end) {
-    const address=wasm.sweepEffort(start,end);
+  function driveEffort(start,end) {
+    const address=wasm.driveEffort(start,end);
     return effort??=view(address,2*3201);
   }
   function leg(i,t,u,anchor,dx=0,dz=0) {
@@ -51,5 +51,5 @@ export function shooting(wasm,view) {
     evaluate(x,r,false,passes);
     return x;
   }
-  return {shoot,leg,sweepEffort,supports,supportSize,maxCells:wasm.capacity()/2};
+  return {shoot,leg,driveEffort,supports,supportSize,maxCells:wasm.capacity()/2};
 }

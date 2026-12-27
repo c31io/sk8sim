@@ -28,15 +28,14 @@ double mobility[8];
 Q travel;
 bool planning,overhead,refining,ollie,flip,kick,shove;
 int pass;
-double extension,popAlignment,popBend,bone,coordination,pointToe,kickWidth,ready,braced,flick,followThrough;
-double lowArm,highArm,minArmSpan,openingWeight,popLoad,lift;
+double popPhase,popAlignment,bone,coordination,pointToe,kickWidth,ready,braced,flick,followThrough;
+double lowArm,highArm,minArmSpan,openingWeight,popLoad,brace,lift;
 V loadAxis,pad,acrossPush;
 
-// Two ankle positions, two arm/leg and two arm/head gaps, two hip and
-// two shoulder envelopes, two pop lever components, knee separation,
-// two rail clearances, two knee tracking rows, four free-sole tilt
-// components, five style rows and two pop alignment rows. Pop and
-// recovery don't overlap.
+// The largest launch block is a flip: 6 ankle coordinates, 8 collision
+// and joint envelopes, 6 load levers, 4 arm reaches, 3 ankle alignment
+// rows, 5 flick rows, knee spacing and 2 rail gaps. Recovery replaces
+// the load levers with knee tracking and free sole tilt.
 double r[maxRows], A[maxRows][maxRows+1];
 
 void angle(Param& p,double low,double high,double weight) {
@@ -45,8 +44,8 @@ void angle(Param& p,double low,double high,double weight) {
 void init() {
     planning=overhead=refining=ollie=flip=kick=shove=false;
     pass=0;
-    extension=popAlignment=bone=coordination=pointToe=kickWidth=ready=braced=flick=followThrough=0;
-    lowArm=highArm=openingWeight=popLoad=lift=0;
+    popPhase=popAlignment=bone=coordination=pointToe=kickWidth=ready=braced=flick=followThrough=0;
+    lowArm=highArm=openingWeight=popLoad=brace=lift=0;
     travel.identity();
     loadAxis=pad=acrossPush=V();
     V mid=bind.hip[0];
@@ -460,10 +459,10 @@ int kneeSpacing(int row,double ground) {
     bool loaded=(kick || shove) && ground>0 && delta.x<stance;
     // A pointed toe needs a knee lead, not a split. Prefer staying
     // within the planted stance as the rear leg folds. Don't fight
-    // the vertical separation demanded by full extension at impact.
+    // the vertical separation as the tail drops away.
     bool spread=kick && d>kickWidth;
     if (!loaded && d>=clearance && !spread) return row;
-    double weight=spread ? .60*(1-extension) : shove ? 6 : flip ? 4 : 1;
+    double weight=spread ? .60*(1-popPhase) : shove ? 6 : flip ? 4 : 1;
     if (loaded && !spread) normal.copy(X);
     else normal.copy(delta).normalize();
     normal.multiplyScalar(weight);
@@ -499,16 +498,16 @@ int flickStyle(int row) {
     // Open both knees into the heel stroke, the guide leading. As
     // the foot passes the knee it is the shin that reaches forward.
     row=direction(row,lead,lead.shin,X,.26,.9*flick*followThrough);
-    row=direction(row,lead,lead.thigh,X,.125,.8*flick);
+    row=direction(row,lead,lead.thigh,X,.125,2*flick);
     row=direction(row,rear,rear.thigh,X,.075,.40*flick);
     // Keep a small forward knee lead as the leg opens. Otherwise the
     // solver can satisfy both axes by turning the whole leg back.
-    if (rear.thigh.x<.03) row=direction(row,rear,rear.thigh,X,.03,7*flick*extension);
+    if (rear.thigh.x<.03) row=direction(row,rear,rear.thigh,X,.03,7*flick*popPhase);
     // Near extension, the rear thigh barely moves when the knee
     // swivels. Couple the two hinge axes through the outgoing flick,
     // leaving their common turn free.
     if (!flick) return row;
-    double weight=.05*flick;
+    double weight=.16*flick;
     clearRow(row);
     for (Link& l:links) {
         V along{};
@@ -523,7 +522,7 @@ int flickStyle(int row) {
 // A bent leg can supply a finite moment; it is not a two-force strut.
 int popLine(int row) {
     if (!popLoad) return row;
-    const Link& rear=links[1];
+    Link& rear=links[1];
     V hit{};
     hit.addVectors(root,rear.offset).sub(pad);
     for (int k=0;k<=2;k+=2) {
@@ -539,6 +538,29 @@ int popLine(int row) {
         }
         row++;
     }
+    // Transmit the push through the whole chain. Resolve the moment at
+    // the ankle and knee from the contact end, so extending either joint
+    // changes the lever without prescribing an angle or moving the COM.
+    const V ankle=V(rear.rig.ankle).sub(pad);
+    const V knee=V(ankle).sub(rear.shin);
+    const double a=popLoad*1000/model.settings.ankleTorque;
+    const double b=popLoad*1000/model.settings.kneeTorque;
+    for (int k=0;k<=2;k+=2) {
+        const double slope=loadAxis[k];
+        clearRow(row); clearRow(row+1);
+        r[row]=a*(ankle[k]-slope*ankle.y);
+        r[row+1]=b*(knee[k]-slope*knee.y);
+        for (Param* p:rear.chain) {
+            if (p==&rear.flex) break;
+            V delta{};
+            if (p==&rear.toe || p==&rear.roll || p==&rear.pitch)
+                contact::derivative(rear,p->axis,delta);
+            p->jac[row]=a*(delta[k]-slope*delta.y);
+            delta.sub(V().crossVectors(p->axis,rear.shin));
+            p->jac[row+1]=b*(delta[k]-slope*delta.y);
+        }
+        row+=2;
+    }
     return row;
 }
 
@@ -553,15 +575,13 @@ void prepareLeg(Link& l,const Leg& leg,const Sole& sole,double ground,double ris
     l.bend.high=(planning && !l.tracking ? 35 : 38)*rad;
     l.tilt.high=(planning ? 27 : 30)*rad;
     l.tilt.low=-l.tilt.high;
-    // Intersect the normal joint box with the reach envelope at the
-    // wood impact and the boned tuck. The optimizer remains free to
-    // choose the bend plane, hip hike, trunk and shoulder motion.
+    // Only the guide's airborne technique limits reach. A pop has the
+    // same knee and ankle range whether or not it continues into a scoop.
     if (ollie || flip) {
-        l.flex.high=min(l.flex.high,(150-(i ? 145*extension : 112*bone))*rad);
         if (i) {
-            l.bend.high=min(l.bend.high,popBend);
             l.tilt.low=max(l.tilt.low,(-30+15*bone)*rad);
         } else {
+            l.flex.high=min(l.flex.high,(150-112*bone)*rad);
             // Point the whole boot along the shin. At full toe reach
             // neither banking nor twisting the ankle can substitute for
             // opening the knee. Restore that freedom as the toe relaxes.
@@ -579,6 +599,10 @@ void prepareLeg(Link& l,const Leg& leg,const Sole& sole,double ground,double ris
     // folds. Close the boot's range with its own contact, not the end
     // of the flick, which would lock its orientation before touchdown.
     double swingRoom=kick ? free+roll*(1-free) : max(roll,ollie || shove || flip ? l.freedom : free);
+    // Unlock the remaining rotation continuously as the rear shoe
+    // leaves the tail. The maximum of two ramps pinches the free ankle
+    // just when the rolling pivot is giving way to the swing.
+    if (flip && !kick && i) swingRoom=roll+l.freedom*(1-roll);
     l.toe.high=swingRoom*35*rad; l.toe.low=-l.toe.high;
     l.roll.high=swingRoom*30*rad; l.roll.low=-l.roll.high;
     l.pitch.high=swingRoom*38*rad; l.pitch.low=-l.pitch.high;
@@ -683,7 +707,7 @@ void planRows(int start,int rows,double free,double ground) {
         swivel.jac[rows]=lift*along.crossVectors(Y,delta).x;
         r[rows++]=lift*delta.x;
     }
-    double weight=refining ? (shove ? 160 : 70) :
+    double weight=refining ? (shove || ollie ? 160 : 70) :
         1-.8*free*clamp((18-pass)/14.0,0,1)+7*clamp((pass-18)/10.0,0,1);
     if (weight!=1) scaleRows(0,6,weight);
     for (int i=0;i<2;i++) rows=shoulderLimit(i,rows);
@@ -696,6 +720,14 @@ void planRows(int start,int rows,double free,double ground) {
         l.bend.jac[rows]=coordination;
         l.flex.jac[rows]=-.34*coordination;
         r[rows++]=coordination*(l.bend.value-.34*(l.flex.value-40*rad));
+    }
+    // Skim the grip during the draw-back. The guide is unloaded, so
+    // penalize separation without planting the sole or adding pressure.
+    if (bone && links[0].freedom && !refining) {
+        Param& gap=*links[0].station[2];
+        clearRow(rows);
+        gap.jac[rows]=3*bone;
+        r[rows++]=3*bone*gap.value;
     }
     // A folded pop leg has to clear its own heel. Prefer a forward
     // shin component instead of prescribing a rear shoe translation.
@@ -734,6 +766,17 @@ void planRows(int start,int rows,double free,double ground) {
         along.crossVectors(delta,acrossPush);
         for (Param* p:rear.boot) p->jac[rows]=p->axis.dot(along);
         rows++;
+    }
+    // Prefer a short ankle lever for compression transmitted along the
+    // shin. Resolve the toe lever about the plantarflexion axis in the
+    // shoe frame; neither knee reach nor a joint stop is a target.
+    if (brace) {
+        const V& ankle=rear.rig.offset;
+        const double toe=popToeFraction*model.settings.shoe-ankle.z;
+        const double c=cos(rear.bend.value),s=sin(rear.bend.value);
+        clearRow(rows);
+        rear.bend.jac[rows]=brace*(ankle.y*c-toe*s);
+        r[rows++]=brace*(ankle.y*s+toe*c);
     }
     // Bank and axial twist separate the ankle and knee hinge axes.
     // Resist both on the pop leg without restricting the guide shoe.
@@ -798,7 +841,7 @@ void solve(Body& body,Sole* soles,const Upper& upper,double free,double ground,d
     tuck.value=swivel.value=open.value=swing.value=reach.value=0;
     for (Link& l:links) prepareLeg(l,body.legs[l.i],soles[l.i],ground,rise,free,seed!=nullptr);
     if (seed) for (Param* p:params) {
-        if (refining && p->spatial) p->low=p->high=seed[p->index];
+        if (refining && p->spatial && (!ollie || !popPhase)) p->low=p->high=seed[p->index];
         p->value=clamp(seed[p->index],p->low,p->high);
     }
     for (int iter=0;;iter++) {
