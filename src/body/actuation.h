@@ -118,7 +118,24 @@ V hinge(const V& hip,const V& knee,const V& ankle) {
     return V(hip).sub(knee).cross(V(ankle).sub(knee)).normalize();
 }
 
-struct Moments { V ankle,knee,force; double extension; };
+struct Moments {
+    V ankle,knee,force,axis;
+    double extension;
+    void measure(const Limb& leg,const Limb& prev,double* out) const {
+        out[0]=abs(extension);
+        out[1]=ankle.length();
+        // Great-circle angle of the shin in sole coordinates includes banking.
+        out[2]=1000*abs(leg.flex-prev.flex);
+        const double h=sq(sin((leg.bank-prev.bank)/2))+
+            cos(leg.bank)*cos(prev.bank)*sq(sin((leg.bend-prev.bend)/2));
+        out[3]=2000*asin(sqrt(min(1,h)));
+        const V shin=V(leg.ankle).sub(leg.knee);
+        const double length=shin.length();
+        out[4]=force.length();
+        out[5]=force.dot(shin)/length;
+        out[6]=V(shin).cross(force).length()/length;
+    }
+};
 struct Dynamics {
     double mass,scale;
     Dynamics(double mass,double step):mass(mass),scale(sq(1000/step)) {}
@@ -126,7 +143,7 @@ struct Dynamics {
     // Absolute endpoint accelerations, including motion of the tracking
     // origin. Only playback samples include upper limbs and joint work.
     template<class State>
-    Moments solve(const State& a,const State& b,const State& c,auto& leg,const Limb& prev,double* out=nullptr) const {
+    Moments solve(const State& a,const State& b,const State& c,auto& leg) const {
         auto accelerate=[&](auto k) {
             V acc=V(a.*k).sub(b.*k).add(V(c.*k).sub(b.*k)).multiplyScalar(scale);
             acc.y+=9.81;
@@ -147,35 +164,24 @@ struct Dynamics {
         rod(leg.ankle,leg.heel,leg.toe,ah,at,footShare);
         Moments result{};
         result.ankle=moment;
-        if (out) out[1]=moment.length();
-        if constexpr (requires { leg.motion; }) leg.motion.ankle.moment=moment;
 
         // Shank on foot = m(a_COM - g) - board on foot. Resolve in the
         // moving shin frame: positive toward the ankle means compression.
         const V force=V(ah).add(at).multiplyScalar(mass*footShare/2).add(leg.push);
         result.force=force;
         const V shinArm=V(leg.ankle).sub(leg.knee);
-        const V cross=V(shinArm).cross(force);
-        if (out) {
-            const double length=shinArm.length();
-            out[4]=force.length();
-            out[5]=force.dot(shinArm)/length;
-            out[6]=cross.length()/length;
-        }
-        // The same cross product translates the foot wrench to the knee.
-        moment.add(cross);
+        moment.add(V(shinArm).cross(force));
         V reaction{};
         if constexpr (requires { leg.motion; })
             reaction=V(force).addScaledVector(ak,mass*shinShare/2).addScaledVector(aa,mass*shinShare/2);
         rod(leg.knee,leg.knee,leg.ankle,ak,aa,shinShare);
-        result.extension=moment.dot(hinge(leg.hip,leg.knee,leg.ankle));
+        result.axis=hinge(leg.hip,leg.knee,leg.ankle);
+        result.extension=moment.dot(result.axis);
         result.knee=moment;
-        if (out) out[0]=abs(result.extension);
         if constexpr (requires { leg.motion; }) {
             // Carry the full distal wrench to the hip before adding thigh
             // inertia. Only the knee itself is a one-axis hinge.
             Motion& m=leg.motion;
-            m.extension=result.extension;
             const V hip=accelerate(&Sample::hip);
             moment.add(V(leg.knee).sub(leg.hip).cross(reaction));
             rod(leg.hip,leg.hip,leg.knee,hip,ak,thighShare);
@@ -191,17 +197,51 @@ struct Dynamics {
             rod(leg.shoulder,leg.shoulder,leg.elbow,shoulder,elbow,armShare*upperFraction);
             m.shoulder.moment=moment;
         }
-        if (out) {
-            // Angular motion relative to the adjoining link, not deck rotation.
-            // Great-circle angle of the shin in sole coordinates includes banking.
-            out[2]=1000*abs(leg.flex-prev.flex);
-            const double h=sq(sin((leg.bank-prev.bank)/2))+
-                cos(leg.bank)*cos(prev.bank)*sq(sin((leg.bend-prev.bend)/2));
-            out[3]=2000*asin(sqrt(min(1,h)));
-        }
         return result;
     }
 };
+
+// Opposite forces along the pressure span change neither resultant nor
+// moment. The full inverse moments (including inertia) are affine in
+// this one scalar. Use the nominal 2:1 knee/ankle strength ratio; a
+// weaker user limit must still be able to stop the requested motion.
+static double shareGrip(int t,Sample* legs,Moments* loads,double previous) {
+    const bool landing=model.landing && t>model.land;
+    if (!landing && t>=model.snap) return 0;
+    const V span=V(legs[0].pressure).sub(legs[1].pressure);
+    struct Slope { V hip,ankle; double knee; } slope[2];
+    double gradient=0,curvature=0,room=inf;
+    for (int i=0;i<2;i++) {
+        const Sample& l=legs[i];
+        const Moments& m=loads[i];
+        room=min(room,-.8*l.push.y-hypot(l.push.x,l.push.z));
+        if (room<=0) return 0;
+        auto lever=[&](const V& joint) { return V(l.pressure).sub(joint).cross(span); };
+        Slope& d=slope[i];
+        d={lever(l.hip),lever(l.ankle),lever(l.knee).dot(m.axis)};
+        gradient+=(i ? -1 : 1)*(d.hip.dot(l.motion.hip.moment)+d.knee*m.extension+4*d.ankle.dot(m.ankle));
+        curvature+=d.hip.lengthSq()+sq(d.knee)+4*d.ankle.lengthSq();
+    }
+    if (!curvature) return 0;
+    // Unload before the commanded snap. An 8 ms response resists abrupt
+    // changes of effort, but shrinking friction bounds apply immediately.
+    const double u=landing ? 1 : ease((model.snap-t)/80);
+    const double cap=room/(hypot(span.x,span.z)+.8*abs(span.y));
+    const double target=u*clamp(-gradient/curvature,-cap,cap);
+    static const double response=1-exp(-1./8);
+    const double pull=t ? clamp(mix(previous,target,response),-u*cap,u*cap) : target;
+    for (int i=0;i<2;i++) {
+        const double k=i ? -pull : pull;
+        const Slope& d=slope[i];
+        legs[i].push.addScaledVector(span,k);
+        legs[i].motion.hip.moment.addScaledVector(d.hip,k);
+        loads[i].force.addScaledVector(span,k);
+        loads[i].ankle.addScaledVector(d.ankle,k);
+        loads[i].extension+=d.knee*k;
+    }
+    storeGrip(t,legs[0].push,legs[1].push);
+    return pull;
+}
 
 // Anderson et al. (2007), Eq. 9 and Table 3, 18–25 F active curves.
 // https://pmc.ncbi.nlm.nih.gov/articles/PMC6820133/  Use the shape and
@@ -326,7 +366,8 @@ double energyIntegrator(const actuation::Motion* pair) {
 }
 extern "C" __attribute__((export_name("inverseDynamics")))
 void inverseDynamics(double mass,double step,const actuation::Limb* states,double* out) {
-    actuation::Dynamics(mass,step).solve(states[0],states[1],states[2],states[3],states[4],out);
+    const auto load=actuation::Dynamics(mass,step).solve(states[0],states[1],states[2],states[3]);
+    load.measure(states[3],states[4],out);
 }
 
 // Sagittal preconditioner for the first coarse passes. Evaluate projected
@@ -355,7 +396,7 @@ void poseEffort(const Pose& rig,const Frame& frame,int knot,double* path,int sta
         if (knot<2) continue;
         const Projected& a=ring[(knot+1)%3][i];
         const Projected& b=ring[(knot+2)%3][i];
-        const Moments demand=dynamics.solve(a,b,p,b,a);
+        const Moments demand=dynamics.solve(a,b,p,b);
         const double m=demand.extension,n=demand.ankle.dot(b.lateral);
         const double knee=(a.flex-p.flex)*500/dt,ankle=(a.bend-p.bend)*500/dt;
         path[start+l.flex.index]+=adjust(b.flex,m>=0 ? knee : -knee,m,settings.kneeTorque,
@@ -392,7 +433,7 @@ void collocate(int foot,int t,double* supports) {
     }
     // Leave push and couple zero: playback's inverse dynamics then gives
     // the inertial part of the moment. Shooting adds the trial wrenches.
-    const Moments out=Dynamics(model.riderMass,10).solve(states[0],states[1],states[2],states[1],states[1]);
+    const Moments out=Dynamics(model.riderMass,10).solve(states[0],states[1],states[2],states[1]);
     out.knee.toArray(supports);
     out.ankle.toArray(supports,3);
     // Keep axes and force-length-velocity curves local to this support.
@@ -442,6 +483,7 @@ void jointDemand(double* values) {
     Sole feet[2]{};
     Body body{};
     int next=0;
+    double pull=0;
     for (int t=0;t<=finish;t++) {
         const int mid=t<step ? step : t>finish-step ? finish-step : t;
         for (;next<=mid+step;next++) {
@@ -456,11 +498,18 @@ void jointDemand(double* values) {
             }
             bodyMotion(pose,feet,pair,origin);
         }
+        Sample* pair=ring[t%size];
+        Moments loads[2];
+        for (int i=0;i<2;i++)
+            loads[i]=dynamics.solve(ring[(mid-step)%size][i],ring[mid%size][i],ring[(mid+step)%size][i],pair[i]);
+        if (model.refine) pull=shareGrip(t,pair,loads,pull);
         for (int i=0;i<2;i++) {
-            Sample& leg=ring[t%size][i];
+            Sample& leg=pair[i];
             const Sample& prev=ring[(t ? t-1 : 0)%size][i];
             double* out=values+(2*t+i)*stride;
-            dynamics.solve(ring[(mid-step)%size][i],ring[mid%size][i],ring[(mid+step)%size][i],leg,prev,out);
+            loads[i].measure(leg,prev,out);
+            leg.motion.ankle.moment=loads[i].ankle;
+            leg.motion.extension=loads[i].extension;
             const Ankle& joint=leg.joint;
             const V rate=V(joint.angle).sub(prev.joint.angle).multiplyScalar(1000);
             const AnkleLoad load(joint.angle,rate,model.settings.ankleTorque);

@@ -786,7 +786,7 @@ export async function loadModel(bytes,ollieSearch) {
       drag,gripDirection:run.gripDirection};
     if (articulate) {
       if (trick===2 && model.pulses.some(p=>p.onset!==undefined)) model.tail=run.response();
-      Object.assign(model,takeoffPeaks(model));
+      model.feet=settings.feet;
       if (trick===2 && refine && model.strike>=0) {
         const p=model.pulses.find(p=>p.onset!==undefined);
         const f={};
@@ -799,8 +799,8 @@ export async function loadModel(bytes,ollieSearch) {
         }
       }
       run.rider.fit(model,refine);
-      if (refine && model.end) Object.assign(model,takeoffPeaks(model));
-      if (refine || trick>=2) run.rider.measure(model,record);
+      if (refine || trick>=2) run.rider.measure(model,refine,record);
+      Object.assign(model,takeoffPeaks(model));
       if (record) model.frames=run.snapshot(model.finish);
     } else {
       model.optimizer=run.optimizer;

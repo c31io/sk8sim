@@ -86,6 +86,7 @@ struct Bind {
 extern Bind bind;
 double* trajectoryStorage(int doubles);
 void recordPose(const Body&,const Sole*,int);
+void storeGrip(int t,const V& left,const V& right);
 double segmentDistanceSq(const V& origin,const V& direction,const V& a,const V& b,V& near,V& obstacle);
 V closestPoint(const V& a,const V& b,const V& p);
 extern Model model;

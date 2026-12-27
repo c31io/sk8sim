@@ -3,38 +3,6 @@
 #include "motion.h"
 
 namespace rider {
-// Equal and opposite traction along the pressure span has zero net
-// force and moment on both bodies. Minimize loaded joint moments within
-// the friction remaining at the more lightly loaded shoe.
-static void distribute(Frame& f,int t,bool landing) {
-    if (!f.left || !f.right) return;
-    Body b{}; Sole feet[2];
-    sampleAt(b,feet,f,t);
-    V span(f.leftPointX-f.rightPointX,f.leftPointY-f.rightPointY,f.leftPointZ-f.rightPointZ);
-    double moment=0,stiffness=0,room=inf;
-    for (int i=0;i<2;++i) {
-        const V point=i ? V(f.rightPointX,f.y+f.rightPointY,f.rightPointZ) : V(f.leftPointX,f.y+f.leftPointY,f.leftPointZ);
-        const V force=i ? V(f.rightForceX,-f.right,f.rightForceZ) : V(f.leftForceX,-f.left,f.leftForceZ);
-        room=min(room,-.8*force.y-hypot(force.x,force.z));
-        auto joint=[&](const V& center) {
-            const V arm=V().subVectors(point,center),slope=V().crossVectors(arm,span);
-            moment+=(i ? 1 : -1)*slope.dot(V().crossVectors(arm,force));
-            stiffness+=slope.lengthSq();
-        };
-        const Leg& l=b.legs[i];
-        joint(l.hip);
-        if (landing) { joint(l.knee); joint(l.ankle); }
-    }
-    if (room<=0 || !stiffness) return;
-    const double cap=room/(hypot(span.x,span.z)+.8*abs(span.y));
-    // Hand over to the toe motor without overriding its fitted traction.
-    const double u=!landing && (model.trick>=4 || model.settings.legPop) ? ease((model.snap-t)/80) : 1;
-    span.multiplyScalar(u*clamp(moment/stiffness,-cap,cap));
-    f.left-=span.y; f.right+=span.y;
-    f.leftForceX+=span.x; f.leftForceZ+=span.z;
-    f.rightForceX-=span.x; f.rightForceZ-=span.z;
-}
-
 // Flat, double-only worker record. The UI only interpolates/reflects
 // recorded outputs; it never re-solves the body for a camera or frame.
 struct RecordedSide {

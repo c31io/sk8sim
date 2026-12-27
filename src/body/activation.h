@@ -117,7 +117,7 @@ static void capture(int i,int pass,const Frame& frame) {
     if (i<=first) return;
     const Knot &a=ring[(i+1)%3], &b=ring[(i+2)%3];
     const Dynamics dynamics(model.riderMass,dt);
-    const Moments m=dynamics.solve(a,b,c,b,a);
+    const Moments m=dynamics.solve(a,b,c,b);
     const int center=i-1;
     const auto& s=model.settings;
     const double speed=(a.flex-c.flex)*500/dt;

@@ -92,13 +92,6 @@ export function bodySolver(wasm,view) {
     wasm.fitBody(obstacleClearance(m).time);
     m.poseAt=poseAt;
     if (refine && m.trick===2) popAngles(m);
-    if (refine && m.landing) {
-      const f={};
-      for (let t=m.land+1;t<=m.finish;t++) {
-        m.at(t,f);
-        for (const p of m.landing.feet) if (f[p.side]>p.peak) { p.peak=f[p.side]; p.time=t; }
-      }
-    }
   }
   // Keep the reference moments in WASM. No joint readouts or recording
   // are consumed for the short launch fit.
@@ -162,8 +155,15 @@ export function bodySolver(wasm,view) {
       }
     }
   }
-  function measure(m,record=false) {
+  function measure(m,refine,record=false) {
     const values=view(wasm.jointLoads(record),2*jointStride*(m.finish+1)).slice();
+    if (refine && m.landing) {
+      const f={};
+      for (let t=m.land+1;t<=m.finish;t++) {
+        m.at(t,f);
+        for (const p of m.landing.feet) if (f[p.side]>p.peak) { p.peak=f[p.side]; p.time=t; }
+      }
+    }
     let first=null;
     for (let i=0;i<values.length && !first;i+=jointStride) for (let j=0;j<channels.length;j++) {
       const key=channels[j], demand=values[i+j], limit=m.settings[key];

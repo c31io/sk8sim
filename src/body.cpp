@@ -124,16 +124,16 @@ EXPORT(fitBody) void fitBody(double focus) {
     model.focus=focus;
     initArms();
     initBalance();
-    if (!model.refine) return;
-    for (int t=0;t<=model.finish;++t) {
-        const bool landing=model.landing && t>model.land;
-        if (!landing && (!model.end || t>=model.snap+(model.settings.legPop ? 0 : model.overlap))) continue;
-        Frame& f=timeline[t];
-        distribute(f,t,landing);
-        unsigned char* dest=samples()+t*frameSize;
-        __builtin_memcpy(dest+__builtin_offsetof(Frame,left),&f.left,2*sizeof(double));
-        __builtin_memcpy(dest+__builtin_offsetof(Frame,leftForceX),&f.leftForceX,4*sizeof(double));
-    }
+}
+
+void storeGrip(int t,const V& left,const V& right) {
+    Frame& f=timeline[t];
+    f.left=-left.y; f.right=-right.y;
+    f.leftForceX=left.x; f.leftForceZ=left.z;
+    f.rightForceX=right.x; f.rightForceZ=right.z;
+    unsigned char* dest=samples()+t*frameSize;
+    __builtin_memcpy(dest+__builtin_offsetof(Frame,left),&f.left,2*sizeof(double));
+    __builtin_memcpy(dest+__builtin_offsetof(Frame,leftForceX),&f.leftForceX,4*sizeof(double));
 }
 
 EXPORT(supportKnots) void supportKnots(double* dest,int count) {
