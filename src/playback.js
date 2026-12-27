@@ -38,16 +38,14 @@ function reflectMotor(motor) {
   return mirrored;
 }
 function reflectLeg(leg) {
-  const path=leg.path.slice(), effort=leg.effort.slice();
-  for (let i=0;i<path.length;i+=18) {
-    // Joint centers and velocity are polar. Both hinge axes are axial.
-    for (const k of [2,5,8,9,10,12,13,17]) path[i+k]*=-1;
-  }
+  const effort=leg.effort.slice(), stance=leg.stance.slice();
+  stance[2]*=-1;
+  stance[5]*=-1;
   for (let i=0;i<effort.length;i+=5) {
     effort[i]*=-1;
     effort[i+1]*=-1;
   }
-  return {...leg,path,effort};
+  return {...leg,effort,stance};
 }
 function reflectRun(m) {
   const {landing,settings,obstacle}=m;

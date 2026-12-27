@@ -139,7 +139,27 @@ struct Plan {
             const double dy=guide->point.y-.024+guide->rise*(progress-.5)-profile(x,z);
             out.position.add(V(0,dy,0).applyQuaternion(board(f)));
         }
-        if (foot->pop) {
+        if (foot->pop && model.settings.legPop) {
+            const auto& frame=rear::trace.samples[round(2*clamp(time-snap,0,model.popWidth))];
+            if (time>=snap) {
+                out.position.set(f.riderX-f.x,f.riderY,f.riderZ-f.z).add(frame.ball);
+                out.quaternion=frame.shoe;
+                if (f.right) {
+                    anchor.set(f.rightPointX,f.y+f.rightPointY,f.rightPointZ).sub(out.position)
+                        .applyQuaternion(Q(frame.shoe).invert());
+                    anchor.y=0;
+                } else anchor=rear::trace.releasePad;
+                return;
+            }
+            const double load=ease((time-snap+100)/100);
+            out.quaternion.slerp(frame.shoe,load);
+            V point=model.pulses[i].point;
+            point.y-=.018;
+            point.applyQuaternion(board(f));
+            point.y+=f.y;
+            anchor.copy(toePad).multiplyScalar(load);
+            out.position.lerp(point,load).sub(V(anchor).applyQuaternion(out.quaternion));
+        } else if (foot->pop) {
             // Plantarflex into the rebound. Do not drive the entire ankle
             // through the kick's pitch change when the wood hits the floor.
             const double rise=shove ? ease((time-snap+82)/95) : ease((time-snap+60)/102);
@@ -151,18 +171,6 @@ struct Plan {
             // Roll over the toe pad instead of driving it through the wood
             // as the heel rises. The scoop continues from that same pivot.
             anchor.set(0,0,shove ? shoe*.26*pad : shoe*popToeFraction*rise);
-            if (model.settings.legPop) {
-                // Roll onto the actual rim over the pressure station. The
-                // fitted ankle rotates about this material point; the ball
-                // marker need not coincide with the point on the grip.
-                const double load=ease((time-snap+100)/100);
-                V point=model.pulses[i].point;
-                point.y-=.018;
-                point.applyQuaternion(board(f));
-                point.y+=f.y;
-                out.position.lerp(point,load);
-                anchor.lerp(toePad,load);
-            }
             out.position.sub(V(anchor).applyQuaternion(out.quaternion));
         } else if (shove && time>=strike) {
             // Press the rising pocket with the outside forefoot, not the
@@ -171,7 +179,7 @@ struct Plan {
             anchor.set(side*.17*shoe,0,0);
             out.position.sub(V(anchor).applyQuaternion(out.quaternion));
         }
-        if (setup && !(model.settings.legPop && foot->pop && time>=snap)) clearRim(out,f,false);
+        if (setup) clearRim(out,f,false);
         if (sliding && !shove) {
             const double u=(time-slideStart)/(engage-slideStart);
             const double corner=flick ? ease((u-.45)/.55)*min(1,abs(flick)) : 0;
@@ -277,7 +285,7 @@ struct Plan {
         side=i==0 ? 1 : -1;
         foot=&model.feet[i];
         if (model.settings.legPop && foot->pop) {
-            for (const RimPoint& p:rim) if (p.z*shoe>toePad.z) toePad.set(side*p.x*shoe,0,p.z*shoe);
+            toePad=rear::trace.startPad;
         }
         guide=guideStroke;
         rear=rearStroke;

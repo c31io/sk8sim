@@ -97,7 +97,7 @@ static void initSchedule() {
     scoop=nullptr;
     if (shove) for (const Stroke& p:model.pulses) if (p.scoop) { scoop=&p; break; }
     toeOff=scoop ? model.strike+scoop->width : -1;
-    if (model.end && !scoop) {
+    if (model.end && !scoop && !model.settings.legPop) {
         // Use the snap impulse to weight the free toe's follow-through.
         // A continuing sweep still has its own pressure and shear.
         double impulse=0;
@@ -209,7 +209,7 @@ static void poseAt(double t,Body& body,Sole* soles,const Frame& frame,const doub
         // The heelflip counterloads an already aligned rear leg. Otherwise
         // let the shoe bank on the tail until the pop pressure unloads.
         const bool heel=flip && !kick;
-        const double width=model.popWidth;
+        const double width=max(1,model.popWidth);
         popAlignment=heel ? popPhase : .40*popPhase*ease((t-model.snap-width)/width);
         bone=model.drag ? 1-ease((abs(t-maxFold)-5)/105) : 0;
     }
@@ -228,7 +228,7 @@ static void poseAt(double t,Body& body,Sole* soles,const Frame& frame,const doub
     if (planning && scoop) acrossPush.set(frame.rightForceZ,0,-frame.rightForceX)
         .multiplyScalar(t>=model.strike && t<toeOff ? (refining ? 1 : .35)/50 : 0);
     popLoad=brace=0;
-    if (planning && model.end && t>=model.snap && !scoop) {
+    if (planning && model.end && t>=model.snap && !scoop && !model.settings.legPop) {
         const double off=model.snap+model.popWidth;
         const double recovery=ease((t-off)/(3*model.popWidth));
         const double load=driveImpulse[round(min(t,off-1))]/model.popWidth;
@@ -243,10 +243,22 @@ static void poseAt(double t,Body& body,Sole* soles,const Frame& frame,const doub
     highArm=flip ? -.31+.43*armRise : -.28+.41*armRise;
     const double hold=ease((model.land-t)/150);
     openingWeight=model.end ? hold*(refining ? 1 : shove ? .3 : flip ? .2 : .13) : 0;
-    if (planning && model.end && t<model.snap+model.popWidth && t<model.strike && frame.right>0) {
+    if (planning && model.end && !model.settings.legPop && t<model.snap+model.popWidth && t<model.strike && frame.right>0) {
         pad.set(frame.rightPointX,frame.y+frame.rightPointY,frame.rightPointZ);
         loadAxis.set(-frame.rightForceX/frame.right,1,-frame.rightForceZ/frame.right);
         popLoad=.12*frame.right/1000*ease((t-model.snap+60)/70);
+    }
+    if (planning && refining && model.settings.legPop) {
+        // Resist abrupt changes in rear link and clavicle velocity as
+        // support disappears. Leave the catch to the normal flight fit.
+        const double brace=ease((meet-t)/max(1,guideFlight));
+        for (Track& track:tracks) {
+            const auto* q=track.orientation;
+            if (q==&armPose[0].clavicle || q==&armPose[1].clavicle)
+                track.weight=.012+.05*brace;
+            if (q==&links[1].upper) track.weight=.003+.25*brace;
+            if (q==&links[1].lower) track.weight=.010+.10*brace;
+        }
     }
     const double slide=model.snap+model.overlap;
     if (planning && flip && t>=slide && t<model.grips[0].free && frame.left>0) {
@@ -264,6 +276,10 @@ static void poseAt(double t,Body& body,Sole* soles,const Frame& frame,const doub
     if (model.settings.sliding || (refining && kick && model.settings.legPop)) {
         const double skid=ease((t-model.snap+20)/40)*ease((model.grips[0].free-t)/30);
         links[0].sole->weight=mix(model.settings.reach ? .008 : links[0].sole->weight,refining ? .12 : .025,skid);
+        // As the moving edge stiffens, spread the response across the
+        // leg instead of snapping the ankle around the corner.
+        if (contact::railPenalty)
+            links[0].sole->weight*=1+3*contact::railPenalty*links[0].freedom*ease(1-abs(contact::normal.y));
     }
     const double free=model.trick==1 ? 0 : clamp(min((t-model.release)/65,
         flip ? ease((meet-t-60)/80) : ease((meet-t)/70)),0,1);
@@ -419,7 +435,7 @@ static void fitMotion() {
         }
         if (ollie || flip) for (Arm& arm:armPose) {
             if (track.direction==&arm.upper || track.direction==&arm.fore) {
-                track.weight=heelCatch ? .12 : .02;
+                track.weight=heelCatch ? .12 : model.settings.legPop && !model.settings.sliding ? .08 : .02;
                 track.speed=flip ? 14 : 24;
                 break;
             }
@@ -458,6 +474,15 @@ static void fitMotion() {
             const double transfer=heelCatch ? .01*ease((model.land-t)/150) :
                 ollie ? .05*ease((model.release+model.popWidth-t)/model.popWidth) : 0;
             centroid(t*n,frame,fitBody.center,t,momentumWeight+transfer);
+            // Carry the accelerating hinge through the change in
+            // support. Leave the two-foot catch to the flight solver.
+            if (model.settings.legPop && guideFlight>0 && t>model.snap-30 && t<meet) {
+                const int k=links[1].flex.index;
+                const double* p=dense+t*n+k;
+                const double row[]={1,-2,1};
+                const double release=ease((t-model.snap+30)/30)*ease((meet-t)/guideFlight*2);
+                trajectory::chainRow((t-2)*n,k,1,row,p[0]-2*p[-n]+p[-2*n],2400*release);
+            }
             if (model.settings.sliding && t>=model.snap && t<model.grips[0].free) {
                 front.fit(t,toe);
                 back.fit(t,heel);
@@ -466,8 +491,8 @@ static void fitMotion() {
         }
         if (kick && model.settings.activation) activation::fit(j);
         trajectory::advance(.003,.01);
-        if (model.settings.sliding && j+1==iterations && contact::railCrossing) {
-            contact::railPenalty=.25;
+        if (model.settings.sliding && j+1==passes && contact::railCrossing && contact::railPenalty<1) {
+            contact::railPenalty=contact::railPenalty ? 1 : .25;
             passes+=iterations;
         }
     }

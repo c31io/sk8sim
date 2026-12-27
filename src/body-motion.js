@@ -120,7 +120,7 @@ export function bodySolver(wasm,view) {
   // Weight by load so the last trace of pressure cannot dominate.
   function popAngles(m) {
     const f={},force=new Vector3(),pad=new Vector3(),line=new Vector3();
-    let load=0,hip=0,shin=0;
+    let load=0,hip=0,shin=0,vertical=0;
     for (let t=m.snap;t<m.snap+m.popWidth && t<=m.finish;t++) {
       m.at(t,f);
       if (!f.right) continue;
@@ -130,9 +130,13 @@ export function bodySolver(wasm,view) {
       const w=force.length();
       hip+=w*force.angleTo(line.subVectors(pad,leg.hip));
       shin+=w*force.angleTo(line.subVectors(leg.ankle,leg.knee));
+      vertical+=w*force.angleTo(line.set(0,-1,0));
       load+=w;
     }
-    if (load) m.popAngles={hip:hip/load*180/Math.PI,shin:shin/load*180/Math.PI};
+    if (load) {
+      const scale=180/(Math.PI*load);
+      m.popAngles={hip:hip*scale,shin:shin*scale,vertical:vertical*scale};
+    }
   }
   function measureFlick(m,first) {
     if (m.trick!==2) return;

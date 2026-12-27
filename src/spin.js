@@ -3,6 +3,8 @@ import { halfWidth, innerBolt, mount, profile } from './geometry.js';
 import { rim } from './sole.js';
 
 const phases=[.1,.5,.9]; // same support knots as collocate()
+// Step scale and moment bounds (N·m) for hip XYZ, knee and ankle.
+const motorBounds=[[5,-180,180],[3,-100,100],[5,-180,180],[5,-108,180],[2,-40,90]];
 const orientation=new Quaternion(), normal=new Vector3();
 
 // Resolve the measured push against the local kick, including the last
@@ -239,16 +241,14 @@ export function spinFlight(trick,seed,evaluate) {
       commands[key]=0;
     }
   }
-  // Allow the joint drive to trade launch against the actual clearance
-  // and landing. Keep the uncaught fit immutable for the next experiment.
-  const moments=seed.leg?.effort;
-  const motors=[];
+  // Fit all five axes at each knot against the flight task itself.
+  // Keep the shared motor seed immutable across experiments.
+  const moments=seed.leg?.effort.slice();
   if (moments) {
-    commands.leg={...seed.leg,effort:moments.slice()};
-    for (const [key,index,scale] of [['hipSwing',2,2],['kneeDrive',3,1],['ankleDrive',4,.5]]) {
-      const c={key,index,value:0,scale,lo:-10*scale,hi:10*scale};
-      motors.push(c);
-      controls.push(c);
+    commands.leg={...seed.leg,effort:moments};
+    for (let key=0;key<moments.length;key++) {
+      const [scale,lo,hi]=motorBounds[key%5];
+      controls.push({station:moments,key,value:moments[key],scale,lo,hi});
     }
   }
   const body=evaluate(commands,true), {settings}=body;
@@ -306,16 +306,12 @@ export function spinFlight(trick,seed,evaluate) {
       controls.push({key,value:toe[key],scale:.03,lo:-8,hi:8});
   }
   const rad=Math.PI/180;
-  let rows,free,launch;
+  let rows,free,launch,active=controls;
 
   function residual(x,r,trial,pass) {
-    const active=launch?.controls??controls;
     for (let i=0;i<x.length;i++) {
       const {station,key}=active[i];
       (station??commands)[key]=x[i];
-    }
-    for (const {index,key} of motors) {
-      for (let j=index;j<moments.length;j+=5) commands.leg.effort[j]=moments[j]+commands[key];
     }
     if (!kick) commands.forward/=commands.guide;
     if (free) {
@@ -362,7 +358,19 @@ export function spinFlight(trick,seed,evaluate) {
       return;
     }
     r.length=0;
-    for (const {key,scale} of motors) r.push(commands[key]/(4*scale));
+    if (moments) {
+      for (let i=0;i<moments.length;i++) {
+        const capacity=motorBounds[i%5][2];
+        r.push(moments[i]/capacity);
+        if (i>=5) r.push((moments[i]-moments[i-5])/capacity);
+      }
+      // Integrate over actual contact. The number of residuals stays
+      // fixed when a perturbation gains or loses a half-step.
+      const {leg,popWidth}=m;
+      r.push(Math.sqrt(leg[6]/Math.max(1,2*popWidth))/100,
+        leg[1]/180,leg[2]/180,leg[3]/90,Math.max(0,leg[4]-settings.kneeSpeed+2),
+        Math.max(0,leg[5]-settings.ankleSpeed+2));
+    }
     if (kick) {
       // Integrate squared load and pressure slew, including both edges.
       // Reference scales: 100 N and 10 N/ms over the seed stroke.
@@ -398,6 +406,10 @@ export function spinFlight(trick,seed,evaluate) {
       r.push(f.pitch/.008,f.roll/.02,(f.pitch+.002)/.0008);
     }
     at(catchTime,f);
+    // Catch under the rider with little whole-body rotation left to
+    // absorb. The approach to that catch is free, including at release.
+    if (moments) r.push(f.riderLx/.12,f.riderLy/.12,f.riderLz/.20,
+      (f.x-f.riderX)/.025,(f.z-f.riderZ)/.015);
     r.push(f.vy/(shove ? .008 : .32));
     if (!freeTilt) {
       // No separate descent stroke: favor catching over the trucks so
@@ -474,12 +486,19 @@ export function spinFlight(trick,seed,evaluate) {
       controls.push({key:'sweepX',value:.89,scale:.035,lo:-1,hi:1.25},
         {key:'sweepZ',value:-.32,scale:.02,lo:-1,hi:1},
         {key:'press',value:.045,scale:.005,lo:.045,hi:.5});
-      // The catch stations and reaction impulses don't affect launch.
-      const time=free.end-1;
-      const drive=controls.filter(c=>!c.station && !motors.includes(c) && !['rear','front','rearSide','frontSide'].includes(c.key));
-      launch={time,goal:reference.at(time),controls:drive};
-      const warm=optimizer.shoot(drive,residual,14);
-      for (let i=0;i<drive.length;i++) drive[i].value=warm[i];
+      if (moments) {
+        // Seat the new moving patch with the same catch and landing
+        // objective before varying the rear motors again.
+        active=controls.filter(c=>c.station!==moments);
+      } else {
+        // Only the prescribed snap uses its old launch to seed sliding.
+        const time=free.end-1;
+        active=controls.filter(c=>!c.station && !['rear','front','rearSide','frontSide'].includes(c.key));
+        launch={time,goal:reference.at(time)};
+      }
+      const warm=optimizer.shoot(active,residual,14);
+      for (let i=0;i<active.length;i++) active[i].value=warm[i];
+      active=controls;
       launch=null;
       const fittedSlide=optimizer.shoot(controls,residual,16);
       collocate(evaluate(commands,true));

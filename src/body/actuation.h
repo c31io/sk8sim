@@ -118,7 +118,7 @@ V hinge(const V& hip,const V& knee,const V& ankle) {
     return V(hip).sub(knee).cross(V(ankle).sub(knee)).normalize();
 }
 
-struct Moments { V ankle,knee; double extension; };
+struct Moments { V ankle,knee,force; double extension; };
 struct Dynamics {
     double mass,scale;
     Dynamics(double mass,double step):mass(mass),scale(sq(1000/step)) {}
@@ -153,6 +153,7 @@ struct Dynamics {
         // Shank on foot = m(a_COM - g) - board on foot. Resolve in the
         // moving shin frame: positive toward the ankle means compression.
         const V force=V(ah).add(at).multiplyScalar(mass*footShare/2).add(leg.push);
+        result.force=force;
         const V shinArm=V(leg.ankle).sub(leg.knee);
         const V cross=V(shinArm).cross(force);
         if (out) {
@@ -466,7 +467,7 @@ void jointDemand(double* values) {
             load.fractions(joint.resolve(leg.motion.ankle.moment)).toArray(out,7);
             out[10]=leg.motion.hip.moment.length();
             out[11]=t ? out[11-2*stride]+integrate(prev.motion,leg.motion) : 0;
-            if (!model.refine && model.end && i==1 && t>=model.snap && t<=model.grips[i].free)
+            if (!model.refine && !model.settings.legPop && model.end && i==1 && t>=model.snap && t<=model.grips[i].free)
                 drive[t].capture(leg,prev,model.at(t));
         }
     }

@@ -101,7 +101,9 @@ static struct {
 } drive;
 EXPORT(toeMotion) double *toeMotion(void) { return &drive.gain; }
 extern void gripSlope(double x,double z,double *slope);
-#include "pop.h"
+extern double legDuration(void);
+extern int legStep(int step,double width,const Q *rotation,const V *com,const V *velocity,
+                    const V *omega,const V *angular,const V *guide,const V *guideArm,double preload,V *point,V *force,V *recorded);
 
 // The free toe velocity is relative to the rider, not the ground. A
 // compliant drive resists the speed lost to the moving kick. In a flick
@@ -433,7 +435,6 @@ typedef struct {
     Trucks trucks;
     Grip grip;
     double strike,forward,sideways;
-    V strain;
 } Checkpoint;
 static Checkpoint checkpoints[3201];
 
@@ -450,7 +451,6 @@ static double integrate(int count,int end,int resume,int trial,int from,int thro
     double forward=1,sideways=0;
     double tailHalf=0,noseHalf=0;
     V gripHalf={0};
-    V strain={0};
     if (trial) {
         b=launch;
         rider=jumper;
@@ -467,6 +467,17 @@ static double integrate(int count,int end,int resume,int trial,int from,int thro
         rider.p=add(rider.p,mul(rider.v,dt));
     }
     int start=trial ? hit+1 : resume ? resume*2+1 : 0;
+    // A guide impulse must reach the floating base before its leg solve.
+    // Preserve the external stroke order used by the shooting stencil.
+    int rearMotor=-1;
+    for (int i=0;i<count;i++) if (pulses[i].shape==extension) rearMotor=i;
+    V recordedRear={0};
+    int released=0;
+    if (rearMotor>=0 && from>pulses[rearMotor].start) {
+        // Checkpoints contain rigid bodies, not a partial leg solve.
+        if (from<=pulses[rearMotor].start+legDuration()) from=(int)pulses[rearMotor].start;
+        else released=1;
+    }
     if (from>0) {
         const Checkpoint *c=&checkpoints[from];
         b=c->board;
@@ -476,7 +487,6 @@ static double integrate(int count,int end,int resume,int trial,int from,int thro
         strike=c->strike;
         forward=c->forward;
         sideways=c->sideways;
-        strain=c->strain;
         tailHalf=trucks.tailLoad;
         noseHalf=trucks.noseLoad;
         gripHalf=(V){grip.impulse,0,grip.side};
@@ -497,7 +507,7 @@ static double integrate(int count,int end,int resume,int trial,int from,int thro
     int airborne=strike>=0;
     for (int step=start;step<=end*2;step++) {
         if (from>=0 && !(step%2))
-            checkpoints[step/2]=(Checkpoint){b,rider,trucks,grip,strike,forward,sideways,strain};
+            checkpoints[step/2]=(Checkpoint){b,rider,trucks,grip,strike,forward,sideways};
         double ms=step*.5;
         Axes a=axes(b.q);
         V position=add(b.p,mul(a.y,deck));
@@ -541,12 +551,14 @@ static double integrate(int count,int end,int resume,int trial,int from,int thro
             forward=heading.x;
             sideways=heading.z;
         }
-        for (int i=0;i<count;i++) {
+        for (int order=0;order<count-released;order++) {
+            const int i=rearMotor<0 || order<rearMotor ? order : order==count-1 ? rearMotor : order+1;
             Pulse p=pulses[i];
             if (p.onStrike && strike<0) continue;
             double elapsed=ms+.25-p.start-(p.onStrike ? strike : 0);
             const int slidingShoe=p.shape==sliding;
-            if (slidingShoe ? ms<drive.start || ms>=drive.start+.5*drive.steps : elapsed<0 || elapsed>=p.duration) continue;
+            if (slidingShoe ? ms<drive.start || ms>=drive.start+.5*drive.steps :
+                elapsed<0 || (p.shape!=extension && elapsed>=p.duration)) continue;
             int side=p.foot==0 ? 0 : 1;
             double u=elapsed/p.duration;
             double factor=slidingShoe || p.shape==extension ? 0 : p.shape==sampled ? curves[side][(int)(elapsed*2)] : envelope(p,u);
@@ -571,7 +583,13 @@ static double integrate(int count,int end,int resume,int trial,int from,int thro
                     -p.force.y*drive.verticalGain,drive.friction,&r,&force,&guideNormal);
                 r=add(r,offset);
             } else if (p.shape==extension) {
-                force=legForce(&b,a,r,rider.p,rider.v,p,elapsed,forward,sideways,&strain);
+                V com=sub(rider.p,b.p),velocity=sub(rider.v,b.v),omega=invI(a,b.L);
+                V guideArm=sub(shoes[0].point,com);
+                r=p.point;
+                const int contact=legStep((int)(2*elapsed),p.duration,&b.q,&com,&velocity,&omega,&rider.L,
+                    &push[0],&guideArm,curves[1][2*(int)p.start-1],&r,&force,&recordedRear);
+                if (contact<0) return -3;
+                if (!contact) { released=1; continue; }
             } else if (toeDriven(p)) {
                 force=toeForce(&b,a,r,rider.v,p,u,-force.y,forward,sideways);
                 if (account) {
@@ -711,6 +729,12 @@ static double integrate(int count,int end,int resume,int trial,int from,int thro
             noseHalf=trucks.noseLoad;
             gripHalf=(V){grip.impulse,0,grip.side};
         } else {
+            // Wheel impulses can modulate tread pressure faster than the
+            // recorded 1 ms grid. Preserve both loaded half-impulses.
+            if (rearMotor>=0 && !released && ms>pulses[rearMotor].start) {
+                push[1]=recordedRear;
+                right=-push[1].y;
+            }
             if (step) {
                 trucks.tailLoad=.5*(tailHalf+trucks.tailLoad);
                 trucks.noseLoad=.5*(noseHalf+trucks.noseLoad);

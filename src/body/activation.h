@@ -84,7 +84,7 @@ struct Knot : actuation::Limb {
         toe=V(ankle).add(foot);
         flex=leg.flex.value;
         joint.capture(leg);
-        actuation::contact(*this,frame,0,origin);
+        actuation::contact(*this,frame,leg.i,origin);
         for (int j=0;j<leg.chain.length;j++) {
             const Param& p=*leg.chain[j];
             const V thigh=V(p.axis).cross(leg.thigh);

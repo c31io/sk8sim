@@ -7,7 +7,7 @@ import { obstacleClearance } from './obstacle.js';
 import { dynamics } from './dynamics.js';
 import { capacities } from './actuation.js';
 import { takeoff, snap, popWidth, overlap } from './takeoff.js';
-import { extension, fitExtension, legCommand } from './pop.js';
+import { extension, legCommand } from './pop.js';
 import { stockStiffness, steering } from './trucks.js';
 import { riderMass } from './anthropometry.js';
 
@@ -644,20 +644,8 @@ export async function loadModel(bytes,ollieSearch) {
   let extensionPlan;
   function rearDrive() {
     if (extensionPlan) return extensionPlan;
-    const {share,commands}=referenceDrive(2);
-    const settings=preset(2);
-    settings.conditions.legPop=true;
-    settings.share=share;
-    const c=experiment(solve,2,settings,commands);
-    c.duration=snap+popWidth+150;
-    const run=solve(c);
-    const reference={...analyze(run,c),...c,settings,feet:settings.feet,finish:c.duration,catchTime:null};
-    run.rider.fit(reference,false);
-    const leg=extension(reference);
-    const target=run.at(snap+popWidth);
-    const plan={...commands,leg};
-    fitExtension(solve,driveSetup(solve,2,settings,plan),target);
-    return extensionPlan=plan;
+    const commands={...inputs(2),leg:extension(),guide:2.50319,forward:1.1,side:-.21754,edge:-.049333};
+    return extensionPlan={share:.677,commands};
   }
   function referenceDrive(trick) {
     if (drive.has(trick)) return drive.get(trick);
@@ -730,25 +718,24 @@ export async function loadModel(bytes,ollieSearch) {
   // Perturb the same reference effort on edited attempts. During
   // shooting, sweep the board without solving an entire rig per column.
   const spinPlans=new Map();
-  function spinning(trick,conditions) {
-    // The actuator model and reach seed enter both meshes. Follow-through
-    // goals, manual landing coordinates and scale edits stay open-loop.
+  function spinning(trick,conditions,plan) {
+    // For a joint-driven pop even the guide seed has no reach goal.
+    // Explicit follow-through edits affect the final motion only.
     const aims=conditions?.catch;
     const loaded=conditions?.loaded.mode==='preferred' ? conditions.loaded.target : null;
     const previous=spinPlans.get(trick);
-    const {activation,reach,sliding,legPop}=conditions??{};
+    const {activation,sliding,legPop}=conditions??{};
+    const reach=legPop ? false : conditions?.reach;
     if (!previous || previous.loaded!==loaded || previous.activation!==activation || previous.legPop!==legPop ||
         previous.reach!==reach || previous.sliding!==sliding || aims?.some((x,i)=>x!==previous.aims[i])) {
       const baseline=preset(trick);
       if (conditions) Object.assign(baseline.conditions,{activation,reach,sliding,legPop,catch:aims,loaded:conditions.loaded});
-      const {share,commands}=referenceDrive(trick);
-      const seed=legPop ? rearDrive() : commands;
-      baseline.share=share;
+      baseline.share=plan.share;
       // Start near the mounts. Only the first, unarticulated pass uses
       // the drift estimate. All subsequent trials supply both stations.
       baseline.landing=baseline.feet.map(({side})=>({side,x:.205,z:trick>=4 ? 0 : .025,angle:9}));
       let drive,search,peak,rollOff,travel,leg;
-      const fit=spinFlight(trick,seed,(commands,articulate=false)=>{
+      const fit=spinFlight(trick,plan.commands,(commands,articulate=false)=>{
         if (commands.landing) baseline.landing=commands.landing;
         // The fitted pop can change wheel release and strike. Only reuse
         // the launch checkpoint while its whole drive is unchanged.
@@ -773,6 +760,13 @@ export async function loadModel(bytes,ollieSearch) {
   }
   function assemble(config,settings,{articulate=true,record,refine=false,run=solve(config)}={}) {
     const {trick}=config;
+    if (settings.conditions?.legPop) {
+      config.popWidth=run.leg[0];
+      if (articulate) {
+        const [width,hip,knee,ankle,kneeRate,ankleRate]=run.leg;
+        config.rearDrive={off:config.snap+width,hip,knee,ankle,kneeRate,ankleRate};
+      }
+    }
     let result=analyze(run,config);
     // The motor runs on the rider clock. Convert only the pose/event
     // offset after finding this trial's actual wood impact.
@@ -808,13 +802,16 @@ export async function loadModel(bytes,ollieSearch) {
       if (refine && model.end) Object.assign(model,takeoffPeaks(model));
       if (refine || trick>=2) run.rider.measure(model,record);
       if (record) model.frames=run.snapshot(model.finish);
-    } else model.optimizer=run.optimizer;
+    } else {
+      model.optimizer=run.optimizer;
+      if (settings.conditions?.legPop) model.leg=run.leg;
+    }
     return model;
   }
   return (trick,settings=preset(trick),record) => {
-    const plan=referenceDrive(trick);
+    const plan=settings.conditions?.legPop ? rearDrive() : referenceDrive(trick);
     if (settings.share===null) settings={...settings,share:plan.share};
-    const commands=trick>=2 ? spinning(trick,settings.conditions) : plan.commands;
+    const commands=trick>=2 ? spinning(trick,settings.conditions,plan) : plan.commands;
     if (commands.landing) {
       const landing=commands.landing.map((grip,i)=>({...grip,...settings.landing[i]}));
       settings={...settings,landing};

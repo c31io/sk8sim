@@ -94,5 +94,8 @@ export function takeoff(weight,impulse,share,lead,peak,trick,support,rollOff=0,l
       }
     }
   }
+  // The rear limb takes the whole load at handover, including during
+  // the last part of double support. Do not add a sampled rear push.
+  if (leg) back.fill(0,2*snap);
   return lead ? [back,front] : [front,back];
 }

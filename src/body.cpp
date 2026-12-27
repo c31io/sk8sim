@@ -2,6 +2,7 @@
 // event metadata only; every sample and fit operates on the board timeline.
 #include "body/geometry.h"
 #include "body/motion.h"
+#include "pop.h"
 #include "body/recording.h"
 #include "body/slide.h"
 #include "body/grips.h"
@@ -51,6 +52,7 @@ EXPORT(canPlant) int plant(int t,double hand,double shoe,double x,double z,doubl
 static double input[86+2*maxStrokes*22];
 EXPORT(bodyInputs) double* bodyInputs() { return input; }
 EXPORT(outline) void outline(int count) {
+    initRig();
     const double* p=input;
     rim.clear();
     for (int i=0;i<count;++i,p+=2) rim.push({p[0],p[1],0});

@@ -256,6 +256,16 @@ void posture(Body& body,Sole* feet,const Frame& f,double time) {
     }
     for (int i=0;i<2;i++) {
         Leg& leg=body.legs[i];
+        if (i && model.settings.legPop && t>=0 && t<=model.popWidth) {
+            // The loaded chain already satisfies the bound segment lengths.
+            // The approximate free-leg IK must not shorten its reach.
+            const auto& sample=rear::trace.samples[round(2*t)];
+            leg.hip=V(sample.hip).add(body.center);
+            leg.knee=V(sample.knee).add(body.center);
+            leg.ankle=V(sample.ankle).add(body.center);
+            leg.flex=sample.flex; leg.bend=sample.bend; leg.bank=sample.bank;
+            continue;
+        }
         leg.hip=body.pelvis;
         const V& anchor=model.grips[i].anchor;
         const Sole requested=feet[i];

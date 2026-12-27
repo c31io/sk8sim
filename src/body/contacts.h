@@ -149,7 +149,10 @@ void limits(double t,Body& body,Sole* soles,double deckY,const double* seed,bool
             if (shove) pivot=!l.i ? .25 : trick==4 ? .4 : .3*ease((t-model.strike+10)/55);
             l.rollRoom=pivot*load*ease(1+(g.free-t)/recover);
             if (l.rollRoom) {
-                l.pad.copy(t>g.free ? g.releaseAnchor : g.anchor).multiplyScalar(ease(1+(g.free-t)/(recover-15)));
+                // The rolling patch ceases to be a pivot on separation.
+                // Carry ball velocity, not rotation about the departed pad.
+                if (l.i && model.settings.legPop && t>g.free) l.pad=V();
+                else l.pad.copy(t>g.free ? g.releaseAnchor : g.anchor).multiplyScalar(ease(1+(g.free-t)/(recover-15)));
                 l.pivot.copy(l.pad).applyQuaternion(sole.quaternion);
             }
         }
@@ -190,7 +193,8 @@ void limits(double t,Body& body,Sole* soles,double deckY,const double* seed,bool
             h.low=local.y-lift*down; h.high=local.y+lift;
             // During replay retain the solved departure tangent, rather than
             // clipping it back into the seed envelope between planning knots.
-            if (trick && !planning && t<g.free+5*dt) {
+            const bool departing=model.settings.legPop && l.i && t<(g.free+g.meet)/2;
+            if (trick && !planning && (departing || t<g.free+5*dt)) {
                 x.low=z.low=h.low=-inf;
                 x.high=z.high=h.high=inf;
             }
@@ -269,17 +273,26 @@ double edgeGap(const Link& l,V& lever,V& outward) {
 }
 
 // Linearize clearance at the nearest rim point about the shoe pivot.
-int clearRail(Link& l,int row,double* r) {
+int clearRail(Link& l,int row,double* r,bool refining) {
     if (!flip) return row;
     const bool corner=!heelFlip && !l.i && l.rollRoom;
     if (!l.freedom && !corner) return row;
     // The rising rail needs full sole clearance well before the leg
     // finishes releasing its contact constraint.
-    const double clearance=max(corner ? .0013 : 0,.008*min(1,4*l.freedom));
+    const bool departing=model.settings.legPop && l.i && l.freedom;
+    const double clearance=max(corner && model.settings.legPop ? .002 : corner || departing ? .0013 : 0,
+        .008*min(1,4*l.freedom));
     V lever{},outward=normal;
     const double gap=abs(frameRoll)>pi/2 ? edgeGap(l,lever,outward) :
         rimClearance(l.ball,l.foot,inverse,frameY,l.i ? -1 : 1,model.settings.shoe,&lever,true)-clearance;
-    if (gap>=0) return row;
+    // A late flick can leave the moving rail within one solve step of
+    // the unloaded toe. Fade out its normal stiffness across one more
+    // clearance width instead of dropping the row the instant it clears.
+    // This damps the step only: never attract the shoe back to the deck.
+    const double band=refining && model.settings.legPop && !l.i && l.freedom && abs(frameRoll)<=pi/2 ?
+        clearance : 0;
+    if (gap>=band) return row;
+    const double stiffness=gap>0 ? 1-ease(gap/band) : 1;
     lever.applyQuaternion(deck);
     if (l.rollRoom) lever.sub(V(l.pad).applyQuaternion(l.foot));
     lever.cross(outward);
@@ -287,12 +300,13 @@ int clearRail(Link& l,int row,double* r) {
     // The reaching shoe clears the rail on its toe pivot. With a neutral
     // arc the rail can still be passing under the sole as the pivot ends.
     // Transfer stiffness continuously there, keeping the same rim gap.
-    if (!l.i && l.freedom && gap<-.008) railCrossing=true;
+    if (!l.i && l.freedom && gap<-(model.settings.legPop ? .001 : .008)) railCrossing=true;
     const double edge=railPenalty && !l.i ? railPenalty*ease(1-abs(normal.y)) : 0;
-    const double weight=corner && model.settings.reach ? 100 : 6+94*max(edge,corner ? l.rollRoom : 0);
+    const double pivot=corner || departing ? l.rollRoom : 0;
+    const double weight=stiffness*(corner && model.settings.reach ? 100 : 6+94*max(edge,pivot));
     for (Param* p:l.station) p->jac[row]=weight*p->axis.dot(outward);
     for (Param* p:l.boot) p->jac[row]=weight*p->axis.dot(lever);
-    r[row]=weight*gap;
+    r[row]=weight*min(0,gap);
     return row+1;
 }
 

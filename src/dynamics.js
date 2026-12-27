@@ -101,7 +101,7 @@ export async function dynamics(bytes) {
   const curves=[0,1].map(i=>view(wasm.curve(i),3200));
   const toe=view(wasm.toeMotion(),8+3*3201);
   const shoe=view(wasm.slideDrive(),4+7*401), tail=view(wasm.tailResponse(),28);
-  const legDrive=view(wasm.legDrive(),18+128*18);
+  const legDrive=view(wasm.legDrive(),28), leg=view(wasm.legResult(),7+321*27);
   function response() {
     const [onset,off,loaded,firstX,lastX]=tail;
     const effect=i=>({pitch:tail[i],lift:tail[i+1]});
@@ -151,11 +151,12 @@ export async function dynamics(bytes) {
         }
       }
       if (leg) {
-        if (leg.path.length!==2*width*18 || leg.path.length>legDrive.length-18 || leg.effort.length!==15)
-          throw new RangeError('Expected three joint efforts and up to 64 ms of rear leg motion');
-        legDrive[0]=leg.scale; legDrive[1]=leg.travel; legDrive[2]=leg.overlap;
-        legDrive.set(leg.effort,3);
-        legDrive.set(leg.path,18);
+        if (leg.effort.length!==15) throw new RangeError('Expected three sets of joint excitations');
+        legDrive[0]=leg.scale; legDrive[1]=leg.travel; legDrive[2]=leg.shoe;
+        legDrive[3]=leg.yaw; legDrive[4]=initial[20];
+        legDrive[5]=leg.kneeLimit; legDrive[6]=leg.ankleLimit;
+        legDrive.set(leg.effort,7);
+        legDrive.set(leg.stance,22);
       }
       const shape=leg ? 8 : motor ? 7 : motion ? (scoop ? 5 : 6) : passive ? 4 : scoop ? 3 : curve ? 2 : +flat;
       commands.set([onset??start,width,...point,...force,foot,+(strike && onset===undefined),shape,slide,rise,across,brakeRadius],i*stride);
@@ -165,6 +166,7 @@ export async function dynamics(bytes) {
   function integrate(pulses,duration,resume=0,from=-1,through=0) {
     const strike = wasm.simulate(pack(pulses),duration,resume,from,through);
     if (strike === -2) throw new RangeError(`Expected at most ${wasm.capacity()} pulses and 3200 ms`);
+    if (strike===-3) throw new RangeError('Rear shoe did not unload within the leg workspace');
     return strike;
   }
   return function run({position=[0,.064,0], velocity=[3.6,0,0], momentum=[0,0,0], orientation=[0,0,0,1],
@@ -177,7 +179,7 @@ export async function dynamics(bytes) {
       return integrate(commands,duration,0,search ? time : -1,through);
     }
     const strike=replay(pulses,0);
-    return {strike,at,raw,duration,integrate,gripDirection,optimizer,rider,response,tail,
+    return {strike,at,raw,duration,integrate,gripDirection,optimizer,rider,response,tail,leg,
       relaunch(commands,from=Math.floor(strike)) { this.strike=replay(commands,from); },
       catchAt:replay,
       snapshot:finish=>raw.slice(0,(finish+1)*frameStride),

@@ -37,8 +37,9 @@ V flickCouple,flickPad;
 
 // Launch: 6 ankle coordinates, 8 collision and joint envelopes,
 // 6 pop levers, 4 arm reaches, 3 ankle alignment rows, up to 8 flick
-// rows, knee spacing and 2 rail gaps. Loaded ankle and free follow-through
-// rows don't overlap. Recovery replaces pop levers with knee tracking.
+// rows, knee spacing and 2 rail gaps. The driven rear leg adds 7 joint
+// and boot rows in place of load alignment. Loaded ankle and free
+// follow-through rows don't overlap. Recovery replaces pop levers.
 double r[maxRows], A[maxRows][maxRows+1];
 
 void angle(Param& p,double low,double high,double weight) {
@@ -808,6 +809,25 @@ void planRows(int start,int rows,double free,double ground) {
     // A folded pop leg has to clear its own heel. Prefer a forward
     // shin component instead of prescribing a rear shoe translation.
     Link& rear=links[1];
+    if (model.settings.legPop) {
+        const double t=(start/params.length)*trajectory::dt-model.snap;
+        if (t>=0 && t<=model.popWidth) {
+            // Fit the remaining body around the integrated leg. The toe
+            // station already comes from the moving material contact.
+            const auto& leg=rider::rear::trace.samples[round(2*t)];
+            auto fit=[&](Param& p,double angle) {
+                clearRow(rows);
+                const double strength=refining ? 55 : 2;
+                p.jac[rows]=strength;
+                r[rows++]=strength*(p.value-angle);
+            };
+            fit(rear.flex,leg.flex);
+            fit(rear.bend,leg.bend);
+            fit(rear.tilt,-leg.bank);
+            fit(rear.twist,leg.twist);
+            for (Param* p:rear.boot) fit(*p,0);
+        }
+    }
     if (bone && rear.shin.x<.20*rear.rig.lower) {
         clearRow(rows);
         for (Param* p:rear.chain) if (p!=&rear.flex)
@@ -879,7 +899,7 @@ void planRows(int start,int rows,double free,double ground) {
     if (followKnot && links[0].freedom) rows=followGoal(rows,links[0]);
     rows=recoverStance(rows);
     rows=kneeSpacing(rows,ground);
-    for (Link& l:links) rows=contact::clearRail(l,rows,r);
+    for (Link& l:links) rows=contact::clearRail(l,rows,r,refining);
     trajectory::linearize(start,rows,r);
 }
 void solve(Body& body,Sole* soles,const Upper& upper,double free,double ground,double watch,
@@ -929,7 +949,12 @@ void solve(Body& body,Sole* soles,const Upper& upper,double free,double ground,d
     tuck.value=swivel.value=open.value=swing.value=reach.value=0;
     for (Link& l:links) prepareLeg(l,body.legs[l.i],soles[l.i],ground,rise,free,seed!=nullptr);
     if (seed) for (Param* p:params) {
-        if (refining && p->spatial && (!ollie || !popPhase)) p->low=p->high=seed[p->index];
+        // A moving release can fall between coarse knots. Let both
+        // free stations respond to the rail on the millisecond grid.
+        if (refining && p->spatial && (!ollie || !popPhase)) {
+            const bool swinging=model.settings.legPop && start/params.length<(model.catchTime+model.release)/2;
+            if (!swinging) p->low=p->high=seed[p->index];
+        }
         p->value=clamp(seed[p->index],p->low,p->high);
     }
     for (int iter=0;;iter++) {
