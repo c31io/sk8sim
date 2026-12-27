@@ -99,7 +99,7 @@ void init() {
 void limits(double t,Body& body,Sole* soles,double deckY,const double* seed,bool planning,const Frame& frame) {
     const int trick=model.trick;
     const double shoe=model.settings.shoe;
-    rearLoad=shove && t>=model.snap && t<model.grips[1].free ? frame.right : 0;
+    rearLoad=(shove || model.settings.legPop) && t>=model.snap && t<model.grips[1].free ? frame.right : 0;
     rearLift=0;
     if (model.drag || flip || shove) {
         frameRoll=frame.roll;

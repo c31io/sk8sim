@@ -239,6 +239,18 @@ export function spinFlight(trick,seed,evaluate) {
       commands[key]=0;
     }
   }
+  // Allow the joint drive to trade launch against the actual clearance
+  // and landing. Keep the uncaught fit immutable for the next experiment.
+  const moments=seed.leg?.effort;
+  const motors=[];
+  if (moments) {
+    commands.leg={...seed.leg,effort:moments.slice()};
+    for (const [key,index,scale] of [['hipSwing',2,2],['kneeDrive',3,1],['ankleDrive',4,.5]]) {
+      const c={key,index,value:0,scale,lo:-10*scale,hi:10*scale};
+      motors.push(c);
+      controls.push(c);
+    }
+  }
   const body=evaluate(commands,true), {settings}=body;
   const first=body.pulses.findIndex(p=>p.strike);
   const origin=phases.length*first;
@@ -302,6 +314,9 @@ export function spinFlight(trick,seed,evaluate) {
       const {station,key}=active[i];
       (station??commands)[key]=x[i];
     }
+    for (const {index,key} of motors) {
+      for (let j=index;j<moments.length;j+=5) commands.leg.effort[j]=moments[j]+commands[key];
+    }
     if (!kick) commands.forward/=commands.guide;
     if (free) {
       const {motor,onset,width}=commands;
@@ -347,6 +362,7 @@ export function spinFlight(trick,seed,evaluate) {
       return;
     }
     r.length=0;
+    for (const {key,scale} of motors) r.push(commands[key]/(4*scale));
     if (kick) {
       // Integrate squared load and pressure slew, including both edges.
       // Reference scales: 100 N and 10 N/ms over the seed stroke.
@@ -460,7 +476,7 @@ export function spinFlight(trick,seed,evaluate) {
         {key:'press',value:.045,scale:.005,lo:.045,hi:.5});
       // The catch stations and reaction impulses don't affect launch.
       const time=free.end-1;
-      const drive=controls.filter(c=>!c.station && !['rear','front','rearSide','frontSide'].includes(c.key));
+      const drive=controls.filter(c=>!c.station && !motors.includes(c) && !['rear','front','rearSide','frontSide'].includes(c.key));
       launch={time,goal:reference.at(time),controls:drive};
       const warm=optimizer.shoot(drive,residual,14);
       for (let i=0;i<drive.length;i++) drive[i].value=warm[i];

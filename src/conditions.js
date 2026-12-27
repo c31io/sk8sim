@@ -157,6 +157,9 @@ export function conditionEditor(edit,inspect) {
       settings=inputs; model=run;
       if (!settings.conditions) return;
       for (const input of switches) input.checked=settings.conditions[input.name];
+      const pop=panel.querySelector('#pop-angles'), angles=model.popAngles;
+      pop.hidden=!angles || model.finish<model.snap+model.popWidth;
+      if (!pop.hidden) pop.textContent=`Rear push · ${angles.hip.toFixed(1)}° from hip to pad · ${angles.shin.toFixed(1)}° from shin (load-weighted)`;
       const report=panel.querySelector('#tail-response'), tail=model.tail;
       report.hidden=!tail?.loaded || tail.off>model.finish;
       if (!report.hidden) {

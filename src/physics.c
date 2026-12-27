@@ -90,7 +90,7 @@ typedef struct {
     double slide, rise, across; // pressure travel in deck axes
     double brakeRadius; // effective radius of a torsional grip patch, m
 } Pulse;
-enum { halfSine, flat, sampled, scoop, passive, drivenScoop, drivenFlick, sliding };
+enum { halfSine, flat, sampled, scoop, passive, drivenScoop, drivenFlick, sliding, extension };
 static int toeDriven(Pulse p) { return p.shape==drivenScoop || p.shape==drivenFlick || p.shape==sliding; }
 extern void slideStep(int step,int ms,const Q *rotation,const V *com,const V *relative,
                       const V *omega,double stiffness,double grip,V *point,V *force,V *normal);
@@ -101,6 +101,7 @@ static struct {
 } drive;
 EXPORT(toeMotion) double *toeMotion(void) { return &drive.gain; }
 extern void gripSlope(double x,double z,double *slope);
+#include "pop.h"
 
 // The free toe velocity is relative to the rider, not the ground. A
 // compliant drive resists the speed lost to the moving kick. In a flick
@@ -432,6 +433,7 @@ typedef struct {
     Trucks trucks;
     Grip grip;
     double strike,forward,sideways;
+    V strain;
 } Checkpoint;
 static Checkpoint checkpoints[3201];
 
@@ -448,6 +450,7 @@ static double integrate(int count,int end,int resume,int trial,int from,int thro
     double forward=1,sideways=0;
     double tailHalf=0,noseHalf=0;
     V gripHalf={0};
+    V strain={0};
     if (trial) {
         b=launch;
         rider=jumper;
@@ -473,6 +476,7 @@ static double integrate(int count,int end,int resume,int trial,int from,int thro
         strike=c->strike;
         forward=c->forward;
         sideways=c->sideways;
+        strain=c->strain;
         tailHalf=trucks.tailLoad;
         noseHalf=trucks.noseLoad;
         gripHalf=(V){grip.impulse,0,grip.side};
@@ -493,7 +497,7 @@ static double integrate(int count,int end,int resume,int trial,int from,int thro
     int airborne=strike>=0;
     for (int step=start;step<=end*2;step++) {
         if (from>=0 && !(step%2))
-            checkpoints[step/2]=(Checkpoint){b,rider,trucks,grip,strike,forward,sideways};
+            checkpoints[step/2]=(Checkpoint){b,rider,trucks,grip,strike,forward,sideways,strain};
         double ms=step*.5;
         Axes a=axes(b.q);
         V position=add(b.p,mul(a.y,deck));
@@ -545,7 +549,7 @@ static double integrate(int count,int end,int resume,int trial,int from,int thro
             if (slidingShoe ? ms<drive.start || ms>=drive.start+.5*drive.steps : elapsed<0 || elapsed>=p.duration) continue;
             int side=p.foot==0 ? 0 : 1;
             double u=elapsed/p.duration;
-            double factor=slidingShoe ? 0 : p.shape==sampled ? curves[side][(int)(elapsed*2)] : envelope(p,u);
+            double factor=slidingShoe || p.shape==extension ? 0 : p.shape==sampled ? curves[side][(int)(elapsed*2)] : envelope(p,u);
             V force=mul(p.force,factor);
             if (!slidingShoe && (p.slide || p.across)) p.point=pressurePoint(p,u);
             // Hold the approach lean between smooth entry and release.
@@ -566,6 +570,8 @@ static double integrate(int count,int end,int resume,int trial,int from,int thro
                 slideStep(step-2*(int)drive.start,(int)drive.start,&b.q,&com,&relative,&omega,
                     -p.force.y*drive.verticalGain,drive.friction,&r,&force,&guideNormal);
                 r=add(r,offset);
+            } else if (p.shape==extension) {
+                force=legForce(&b,a,r,rider.p,rider.v,p,elapsed,forward,sideways,&strain);
             } else if (toeDriven(p)) {
                 force=toeForce(&b,a,r,rider.v,p,u,-force.y,forward,sideways);
                 if (account) {

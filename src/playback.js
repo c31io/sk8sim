@@ -37,6 +37,18 @@ function reflectMotor(motor) {
   }
   return mirrored;
 }
+function reflectLeg(leg) {
+  const path=leg.path.slice(), effort=leg.effort.slice();
+  for (let i=0;i<path.length;i+=18) {
+    // Joint centers and velocity are polar. Both hinge axes are axial.
+    for (const k of [2,5,8,9,10,12,13,17]) path[i+k]*=-1;
+  }
+  for (let i=0;i<effort.length;i+=5) {
+    effort[i]*=-1;
+    effort[i+1]*=-1;
+  }
+  return {...leg,path,effort};
+}
 function reflectRun(m) {
   const {landing,settings,obstacle}=m;
   // A catch belongs to both lists. Keep a single identity for the timeline.
@@ -44,7 +56,7 @@ function reflectRun(m) {
   function reflectPush(p) {
     if (!pushes.has(p)) pushes.set(p,{...p,foot:1-p.foot,point:across(p.point),force:across(p.force),
       across:-(p.across??0),motion:p.motion?.map((v,i)=>i%2 ? -v : v),motor:p.motor && reflectMotor(p.motor),
-      grip:p.grip && {...p.grip,z:-p.grip.z}});
+      leg:p.leg && reflectLeg(p.leg),grip:p.grip && {...p.grip,z:-p.grip.z}});
     return pushes.get(p);
   }
   return {...m,lead:1-m.lead,roll:-m.roll,yaw:-m.yaw,centerZ:-m.centerZ,wind:across(m.wind),

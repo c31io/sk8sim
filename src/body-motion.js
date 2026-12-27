@@ -7,7 +7,7 @@ import { poseReader, poseStride } from './pose.js';
 // The board and rider share linear memory. Send contact events once per
 // fit, not a JS object or a callback for every iteration at every knot.
 export function bodySolver(wasm,view) {
-  const input=view(wasm.bodyInputs(),85+2*wasm.capacity()*22);
+  const input=view(wasm.bodyInputs(),86+2*wasm.capacity()*22);
   let n=0;
   for (const p of rim) { input[n++]=p.x; input[n++]=p.z; }
   for (const p of [outside,forefoot,toe,heel]) { input[n++]=p.x; input[n++]=p.z; input[n++]=p.a; }
@@ -66,6 +66,7 @@ export function bodySolver(wasm,view) {
     input[n++]=+!!s.conditions?.activation;
     input[n++]=+!!s.conditions?.reach;
     input[n++]=+(!!m.tail?.loaded && m.pulses.some(p=>p.motor));
+    input[n++]=+!!s.conditions?.legPop;
     const loaded=s.conditions?.loaded;
     input[n++]=+(loaded?.mode==='preferred' && s.spinScale!==0);
     input[n++]=loaded?.target??0;
@@ -90,6 +91,7 @@ export function bodySolver(wasm,view) {
     m.poseAt=seedSoles;
     wasm.fitBody(obstacleClearance(m).time);
     m.poseAt=poseAt;
+    if (refine && m.trick===2) popAngles(m);
     if (refine && m.landing) {
       const f={};
       for (let t=m.land+1;t<=m.finish;t++) {
@@ -113,6 +115,24 @@ export function bodySolver(wasm,view) {
   function recruitment(t) {
     if (!wasm.kneeRecruitment(t)) return null;
     return {time:t,extension:input[0],flexion:input[1],extendDrive:input[2],flexDrive:input[3],error:input[4]};
+  }
+  // Compare the resultant to the projected leg, not to the motor seed.
+  // Weight by load so the last trace of pressure cannot dominate.
+  function popAngles(m) {
+    const f={},force=new Vector3(),pad=new Vector3(),line=new Vector3();
+    let load=0,hip=0,shin=0;
+    for (let t=m.snap;t<m.snap+m.popWidth && t<=m.finish;t++) {
+      m.at(t,f);
+      if (!f.right) continue;
+      const leg=poseAt(shoes,f,t).legs[1];
+      force.set(f.rightForceX,-f.right,f.rightForceZ);
+      pad.set(f.rightPointX,f.y+f.rightPointY,f.rightPointZ);
+      const w=force.length();
+      hip+=w*force.angleTo(line.subVectors(pad,leg.hip));
+      shin+=w*force.angleTo(line.subVectors(leg.ankle,leg.knee));
+      load+=w;
+    }
+    if (load) m.popAngles={hip:hip/load*180/Math.PI,shin:shin/load*180/Math.PI};
   }
   function measureFlick(m,first) {
     if (m.trick!==2) return;

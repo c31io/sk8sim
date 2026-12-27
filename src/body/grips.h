@@ -35,7 +35,7 @@ struct Plan {
     const RimPoint *bearing,*edge;
     bool flip,bone,sliding,shove,scooping,descending;
     double initial,finalHeading,slideStart,engage,off,flick,twist,leave,lead,scoopHeading,startToe;
-    V tip,firstAnchor,anklePivot,approach,rails[4];
+    V tip,firstAnchor,anklePivot,approach,rails[4],toePad;
     Sole first,take,from,to,grip;
     Q startRotation,catchPose,airborne;
     double plantedLift,tipHeight,releaseY,startX,startZ,endX,endZ,duration;
@@ -151,6 +151,18 @@ struct Plan {
             // Roll over the toe pad instead of driving it through the wood
             // as the heel rises. The scoop continues from that same pivot.
             anchor.set(0,0,shove ? shoe*.26*pad : shoe*popToeFraction*rise);
+            if (model.settings.legPop) {
+                // Roll onto the actual rim over the pressure station. The
+                // fitted ankle rotates about this material point; the ball
+                // marker need not coincide with the point on the grip.
+                const double load=ease((time-snap+100)/100);
+                V point=model.pulses[i].point;
+                point.y-=.018;
+                point.applyQuaternion(board(f));
+                point.y+=f.y;
+                out.position.lerp(point,load);
+                anchor.lerp(toePad,load);
+            }
             out.position.sub(V(anchor).applyQuaternion(out.quaternion));
         } else if (shove && time>=strike) {
             // Press the rising pocket with the outside forefoot, not the
@@ -159,7 +171,7 @@ struct Plan {
             anchor.set(side*.17*shoe,0,0);
             out.position.sub(V(anchor).applyQuaternion(out.quaternion));
         }
-        if (setup) clearRim(out,f,false);
+        if (setup && !(model.settings.legPop && foot->pop && time>=snap)) clearRim(out,f,false);
         if (sliding && !shove) {
             const double u=(time-slideStart)/(engage-slideStart);
             const double corner=flick ? ease((u-.45)/.55)*min(1,abs(flick)) : 0;
@@ -264,6 +276,9 @@ struct Plan {
         shoe=model.settings.shoe;
         side=i==0 ? 1 : -1;
         foot=&model.feet[i];
+        if (model.settings.legPop && foot->pop) {
+            for (const RimPoint& p:rim) if (p.z*shoe>toePad.z) toePad.set(side*p.x*shoe,0,p.z*shoe);
+        }
         guide=guideStroke;
         rear=rearStroke;
         flip=trick==2 || trick==3;

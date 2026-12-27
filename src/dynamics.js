@@ -101,6 +101,7 @@ export async function dynamics(bytes) {
   const curves=[0,1].map(i=>view(wasm.curve(i),3200));
   const toe=view(wasm.toeMotion(),8+3*3201);
   const shoe=view(wasm.slideDrive(),4+7*401), tail=view(wasm.tailResponse(),28);
+  const legDrive=view(wasm.legDrive(),18+128*18);
   function response() {
     const [onset,off,loaded,firstX,lastX]=tail;
     const effect=i=>({pitch:tail[i],lift:tail[i+1]});
@@ -119,7 +120,7 @@ export async function dynamics(bytes) {
   contactHull(view(wasm.probes(),18*4));
   const {at,gripDirection}=boardSamples(raw);
   function pack(pulses) {
-    pulses.forEach(({start,width,point,force,foot=0,strike=false,flat=false,curve,scoop,motion,driveGain,
+    pulses.forEach(({start,width,point,force,foot=0,strike=false,flat=false,curve,scoop,motion,driveGain,leg,
       onset,vertical,verticalGain,rampIn,rampOut,motor,friction=.8,transfer,passive,slide=0,rise=0,across=0,brakeRadius=0},i) => {
       if (curve) {
         if (curve.length!==2*width) throw new RangeError('Expected two force samples per millisecond');
@@ -149,7 +150,14 @@ export async function dynamics(bytes) {
           toe.set(vertical,offset+4);
         }
       }
-      const shape=motor ? 7 : motion ? (scoop ? 5 : 6) : passive ? 4 : scoop ? 3 : curve ? 2 : +flat;
+      if (leg) {
+        if (leg.path.length!==2*width*18 || leg.path.length>legDrive.length-18 || leg.effort.length!==15)
+          throw new RangeError('Expected three joint efforts and up to 64 ms of rear leg motion');
+        legDrive[0]=leg.scale; legDrive[1]=leg.travel; legDrive[2]=leg.overlap;
+        legDrive.set(leg.effort,3);
+        legDrive.set(leg.path,18);
+      }
+      const shape=leg ? 8 : motor ? 7 : motion ? (scoop ? 5 : 6) : passive ? 4 : scoop ? 3 : curve ? 2 : +flat;
       commands.set([onset??start,width,...point,...force,foot,+(strike && onset===undefined),shape,slide,rise,across,brakeRadius],i*stride);
     });
     return pulses.length;

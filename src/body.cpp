@@ -48,7 +48,7 @@ EXPORT(canPlant) int plant(int t,double hand,double shoe,double x,double z,doubl
 
 // A single sequential packet, shared with body-motion.js. Pulse lists
 // are separate because landing integration replaces the launch commands.
-static double input[85+2*maxStrokes*22];
+static double input[86+2*maxStrokes*22];
 EXPORT(bodyInputs) double* bodyInputs() { return input; }
 EXPORT(outline) void outline(int count) {
     const double* p=input;
@@ -89,6 +89,7 @@ EXPORT(planBody) void planBody() {
     s.hand=*p++; s.shoe=*p++; s.spinScale=*p++; s.kneeSpeed=*p++; s.ankleSpeed=*p++; s.kneeTorque=*p++; s.ankleTorque=*p++;
     s.activation=*p++; s.reach=*p++;
     s.sliding=*p++;
+    s.legPop=*p++;
     s.loaded={int(*p++),*p++,0};
     s.flickTime=*p++;
     if (s.flickTime>=0) {
@@ -124,7 +125,7 @@ EXPORT(fitBody) void fitBody(double focus) {
     if (!model.refine) return;
     for (int t=0;t<=model.finish;++t) {
         const bool landing=model.landing && t>model.land;
-        if (!landing && (!model.end || t>=model.snap+model.overlap)) continue;
+        if (!landing && (!model.end || t>=model.snap+(model.settings.legPop ? 0 : model.overlap))) continue;
         Frame& f=timeline[t];
         distribute(f,t,landing);
         unsigned char* dest=samples()+t*frameSize;

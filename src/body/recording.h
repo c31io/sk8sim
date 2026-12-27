@@ -27,8 +27,8 @@ static void distribute(Frame& f,int t,bool landing) {
     }
     if (room<=0 || !stiffness) return;
     const double cap=room/(hypot(span.x,span.z)+.8*abs(span.y));
-    // Hand over to the scoop without opposing it on loaded wheels.
-    const double u=!landing && model.trick>=4 ? ease((model.snap-t)/80) : 1;
+    // Hand over to the toe motor without overriding its fitted traction.
+    const double u=!landing && (model.trick>=4 || model.settings.legPop) ? ease((model.snap-t)/80) : 1;
     span.multiplyScalar(u*clamp(moment/stiffness,-cap,cap));
     f.left-=span.y; f.right+=span.y;
     f.leftForceX+=span.x; f.leftForceZ+=span.z;

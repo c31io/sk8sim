@@ -261,7 +261,7 @@ static void poseAt(double t,Body& body,Sole* soles,const Frame& frame,const doub
     // and shank smoothing scales from the scoop, with no heading goal.
     if (kick && !model.settings.reach)
         links[0].sole->weight=mix(.008,refining ? .22 : .12,links[0].freedom);
-    if (model.settings.sliding) {
+    if (model.settings.sliding || (refining && kick && model.settings.legPop)) {
         const double skid=ease((t-model.snap+20)/40)*ease((model.grips[0].free-t)/30);
         links[0].sole->weight=mix(model.settings.reach ? .008 : links[0].sole->weight,refining ? .12 : .025,skid);
     }

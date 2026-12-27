@@ -98,11 +98,21 @@ try {
     const response=await tail.innerText();
     assert.notEqual(response,reference);
     assert.match(response,/ms loaded.*Tail rise from strike: \d+ mm.*ground.*normal pressure.*friction/);
+    const leg=goals.getByLabel(/Rear-leg drive/), angles=goals.locator('#pop-angles');
+    const original=await angles.innerText();
+    await leg.check();
+    assert.equal(await angles.innerText(),original);
+    await click('Solve');
+    const push=await angles.innerText(), combined=await tail.innerText();
+    assert.match(push,/Rear push .*° from hip to pad .*° from shin/);
+    assert.notEqual(push,original);
+    assert.notEqual(combined,response);
     await click('Goofy');
-    assert.equal(await tail.innerText(),response);
+    assert.equal(await tail.innerText(),combined);
+    assert.equal(await angles.innerText(),push);
     await click('Regular');
     await click('Reset inputs');
-    assert.ok(!await grip.isChecked() && !await activation.isChecked() && await reach.isChecked());
+    assert.ok(!await leg.isChecked() && !await grip.isChecked() && !await activation.isChecked() && await reach.isChecked());
   }
   await click('Solve');
   assert.ok(await recruitment.isHidden());

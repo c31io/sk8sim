@@ -1909,6 +1909,45 @@ console.log(`BS shove-it: largest displayed grip change ${maxStep.toFixed(2)}° 
   checkMotionQuality(neutral,'Sliding free ankle');
 }
 {
+  const s=preset(2);
+  Object.assign(s.conditions,{legPop:true,sliding:true,activation:true,reach:false,loaded:{mode:'preferred',target:.03}});
+  s.conditions.depth.mode='auto';
+  const m=attempt(2,s), id='Rear-leg drive';
+  assert.ok(m.landing && !m.joints.first && m.popAngles.hip>0 && m.popAngles.shin>0);
+  checkPop(m,id);
+  checkCatch(m,id);
+  checkObstacle(m,id);
+  checkMomentum(m,id);
+  checkReactions(m,id);
+  checkMotionQuality(m,id);
+  checkLaminate(m,id,m.snap,m.landing.feet[0].plant);
+  const pad=new Vector3(), q=new Quaternion(), off=m.snap+m.popWidth;
+  for (let t=m.snap;t<off;t++) {
+    const f=m.at(t);
+    if (!f.right) continue;
+    assert.ok(gripRatio(f,'right')<=.800001,`tail lost grip at ${t} ms`);
+    m.poseAt(joints,f,t);
+    pad.set(f.rightPointX,f.y+f.rightPointY,f.rightPointZ).sub(joints[1].position)
+      .applyQuaternion(q.copy(joints[1].quaternion).invert());
+    assert.ok(Math.abs(pad.y)<.002 && rim.some(r=>Math.hypot(pad.x+r.x*s.shoe,pad.z-r.z*s.shoe)<.003),
+      `rear pressure missed the toe at ${t} ms`);
+  }
+  // Same launch, no new fit. Reducing one motor must change the actual
+  // deck response, not merely the recorded joint effort.
+  const p=m.pulses.find(p=>p.leg), nominal=m.at(off);
+  for (const axis of [2,3,4]) {
+    const effort=p.leg.effort.slice();
+    for (let j=axis;j<effort.length;j+=5) effort[j]*=.5;
+    const pulses=m.pulses.map(a=>a===p ? {...p,leg:{...p.leg,effort}} : a);
+    const changed=solve({...m,pulses,duration:off}).at(off);
+    assert.ok(Math.hypot(changed.vx-nominal.vx,changed.vy-nominal.vy,changed.vz-nominal.vz)>.005);
+    if (axis===3) assert.ok(changed.lz<nominal.lz,'weaker knee extension must reduce nose-up momentum');
+  }
+  s.popScale=0;
+  const miss=attempt(2,s);
+  assert.ok(!miss.landing && miss.strike<0 && !miss.tail.loaded,'no substitute push when the motors are off');
+}
+{
   // A follow-through edit changes the rider, not the calibrated board
   // impulses. Test the free, preferred and required results independently.
   const p=preset(2);

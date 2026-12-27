@@ -26,7 +26,7 @@ function unload(u) {
   return u>=1 ? 0 : 1-u**5*(6-5*u);
 }
 
-export function takeoff(weight,impulse,share,lead,peak,trick,support,rollOff=0) {
+export function takeoff(weight,impulse,share,lead,peak,trick,support,rollOff=0,leg=false) {
   const transfer=snap+overlap, release=popWidth-overlap;
   const duration=trick ? snap+popWidth : transfer;
   // A shove retains a small fraction of toe pressure into the rebound.
@@ -35,7 +35,9 @@ export function takeoff(weight,impulse,share,lead,peak,trick,support,rollOff=0) 
   const extra=1000*impulse+weight*(duration-snap-overlap/2)-peak*snapArea;
   const guide=trick ? popGuide : jumpGuide;
   const rear=!trick ? jumpRear : trick===1 ? ollie : trick>=4 ? shove : flip;
-  const front=new Float64Array(2*(duration+follow)), back=new Float64Array(front.length);
+  // Reserve the reference snap's share of the jump for the joint motors.
+  // Only the double-support part remains in the sampled drive.
+  const front=new Float64Array(2*(leg ? transfer : duration+follow)), back=new Float64Array(front.length);
   const frontShare=lead ? 1-share : share;
   // Unload the standing bias as active extension builds. Account for
   // its exact midpoint-sampled area in the impulse split below.
@@ -46,7 +48,7 @@ export function takeoff(weight,impulse,share,lead,peak,trick,support,rollOff=0) 
     const a=guide(t), b=rear(t);
     const staticLoad=t<engage ? preload*(1-ease(t/engage)) : 0;
     front[i]=(weight+extra*a)*.5*(1-blend)+staticLoad;
-    back[i]=(weight+extra*b)*.5*(1-blend)+peak*blend-staticLoad;
+    back[i]=(weight+extra*b)*.5*(1-blend)+(leg ? 0 : peak*blend)-staticLoad;
     // Bring the two drives closer in time for the straight ollie.
     // The profiles have equal areas: neither lift nor share changes.
     if (trick===1) {
