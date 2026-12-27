@@ -89,8 +89,21 @@ try {
   assert.ok(await recruitment.isHidden() && await solve.isEnabled());
   await click('Solve');
   assert.match(await recruitment.innerText(),/toe-off \d+% \/ \d+%/);
-  await click('Reset inputs');
-  assert.ok(!await activation.isChecked() && await reach.isChecked());
+  {
+    const grip=goals.getByLabel(/Continuous grip/), tail=goals.locator('#tail-response');
+    const reference=await tail.innerText();
+    await grip.check();
+    assert.equal(await tail.innerText(),reference);
+    await click('Solve');
+    const response=await tail.innerText();
+    assert.notEqual(response,reference);
+    assert.match(response,/ms loaded.*Tail rise from strike: \d+ mm.*ground.*normal pressure.*friction/);
+    await click('Goofy');
+    assert.equal(await tail.innerText(),response);
+    await click('Regular');
+    await click('Reset inputs');
+    assert.ok(!await grip.isChecked() && !await activation.isChecked() && await reach.isChecked());
+  }
   await click('Solve');
   assert.ok(await recruitment.isHidden());
   assert.equal(await loadedLead.innerText(),originalLead);

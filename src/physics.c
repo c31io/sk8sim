@@ -90,11 +90,14 @@ typedef struct {
     double slide, rise, across; // pressure travel in deck axes
     double brakeRadius; // effective radius of a torsional grip patch, m
 } Pulse;
-enum { halfSine, flat, sampled, scoop, passive, drivenScoop, drivenFlick };
-static int toeDriven(Pulse p) { return p.shape==drivenScoop || p.shape==drivenFlick; }
+enum { halfSine, flat, sampled, scoop, passive, drivenScoop, drivenFlick, sliding };
+static int toeDriven(Pulse p) { return p.shape==drivenScoop || p.shape==drivenFlick || p.shape==sliding; }
+extern void slideStep(int step,int ms,const Q *rotation,const V *com,const V *relative,
+                      const V *omega,double stiffness,double grip,V *point,V *force,V *normal);
 static struct {
     double gain,velocity[3201][2];
     double intervals,rise,fall,verticalGain,vertical[3201];
+    double start,steps,friction;
 } drive;
 EXPORT(toeMotion) double *toeMotion(void) { return &drive.gain; }
 extern void gripSlope(double x,double z,double *slope);
@@ -127,6 +130,27 @@ static V toeForce(Body *b,Axes a,V r,V rider,Pulse p,double phase,double down,do
     }
     if (force.y>=0) return (V){0};
     return mul(force,flick ? down : -down/force.y);
+}
+
+// Impulses change velocity at fixed configuration. Track the direct
+// vertical increment at the center of the tail tip, including translation
+// and rotation. World Z angular impulse is positive nose-up.
+typedef struct { double pitch,lift; } Effect;
+typedef struct {
+    double onset,off,loaded,firstX,lastX;
+    Effect normal,shear,ground,rear,other;
+    double speed,pitch;
+    double rise,entry,pressure,friction,impact,pop,drift;
+    Effect earlyNormal,earlyShear;
+} Tail;
+static Tail tail;
+EXPORT(tailResponse) Tail *tail_response(void) { return &tail; }
+static double lift(Axes a,V dv,V dL) {
+    return dv.y+cross(invI(a,dL),rotate(a,probes[5].center)).y;
+}
+static void effect(Effect *e,Axes a,V dv,V dL) {
+    e->pitch+=dL.z;
+    e->lift+=lift(a,dv,dL);
 }
 
 static double envelope(Pulse p,double u) {
@@ -454,6 +478,17 @@ static double integrate(int count,int end,int resume,int trial,int from,int thro
         gripHalf=(V){grip.impulse,0,grip.side};
         start=2*from;
     }
+    int measure=0;
+    if (!trial && !resume && from<=drive.start) for (int i=0;i<count;i++) {
+        if (pulses[i].shape==drivenFlick || pulses[i].shape==sliding) {
+            measure=1;
+            tail=(Tail){.onset=-1,.off=-1};
+        }
+    }
+    Tail running=tail;
+    double initialSpeed=0,initialPitch=0;
+    Tail beforeHit={0};
+    double hitHeight=0,hitSpeed=0;
     // Replays start either just before strike or at an airborne catch.
     int airborne=strike>=0;
     for (int step=start;step<=end*2;step++) {
@@ -462,6 +497,20 @@ static double integrate(int count,int end,int resume,int trial,int from,int thro
         double ms=step*.5;
         Axes a=axes(b.q);
         V position=add(b.p,mul(a.y,deck));
+        const int account=measure && ms>=drive.start && ms<drive.start+.5*drive.steps;
+        if (account && ms==drive.start) {
+            initialSpeed=lift(a,b.v,b.L);
+            initialPitch=b.L.z;
+        }
+        int loaded=0;
+        // Retain the state entering the first wood impulse, including
+        // earlier wheel loads but excluding every impulse in this step.
+        const int measureRise=account && from<0;
+        if (measureRise && strike<0) {
+            beforeHit=running;
+            hitHeight=b.p.y+rotate(a,probes[5].center).y;
+            hitSpeed=lift(a,b.v,b.L);
+        }
         double left=0,right=0;
         V pressure={0},push[2]={0};
         double twist[2]={0};
@@ -492,12 +541,13 @@ static double integrate(int count,int end,int resume,int trial,int from,int thro
             Pulse p=pulses[i];
             if (p.onStrike && strike<0) continue;
             double elapsed=ms+.25-p.start-(p.onStrike ? strike : 0);
-            if (elapsed<0 || elapsed>=p.duration) continue;
+            const int slidingShoe=p.shape==sliding;
+            if (slidingShoe ? ms<drive.start || ms>=drive.start+.5*drive.steps : elapsed<0 || elapsed>=p.duration) continue;
             int side=p.foot==0 ? 0 : 1;
             double u=elapsed/p.duration;
-            double factor=p.shape==sampled ? curves[side][(int)(elapsed*2)] : envelope(p,u);
+            double factor=slidingShoe ? 0 : p.shape==sampled ? curves[side][(int)(elapsed*2)] : envelope(p,u);
             V force=mul(p.force,factor);
-            if (p.slide || p.across) p.point=pressurePoint(p,u);
+            if (!slidingShoe && (p.slide || p.across)) p.point=pressurePoint(p,u);
             // Hold the approach lean between smooth entry and release.
             // Leave the last 40% of the drive for the hangers to settle.
             double unwind=.6*initial.gripUntil;
@@ -508,8 +558,21 @@ static double integrate(int count,int end,int resume,int trial,int from,int thro
             }
             if (sideways) force=(V){forward*force.x-sideways*force.z,force.y,sideways*force.x+forward*force.z};
             V r=rotate(a,p.point);
-            if (toeDriven(p)) {
+            V guideNormal={0};
+            if (slidingShoe) {
+                V com=sub(rider.p,position),omega=invI(a,b.L);
+                V offset=mul(a.y,deck);
+                V relative=sub(sub(rider.v,b.v),cross(omega,offset));
+                slideStep(step-2*(int)drive.start,(int)drive.start,&b.q,&com,&relative,&omega,
+                    -p.force.y*drive.verticalGain,drive.friction,&r,&force,&guideNormal);
+                r=add(r,offset);
+            } else if (toeDriven(p)) {
                 force=toeForce(&b,a,r,rider.v,p,u,-force.y,forward,sideways);
+                if (account) {
+                    double slope[2];
+                    gripSlope(p.point.x,p.point.z,slope);
+                    guideNormal=rotate(a,unit((V){slope[0],1,slope[1]}));
+                }
             } else if (p.shape==passive) {
                 // The settling foot supplies pressure, not another shove.
                 // Regularized friction against the moving patch in the
@@ -524,6 +587,19 @@ static double integrate(int count,int end,int resume,int trial,int from,int thro
             push[side]=add(push[side],force);
             if (resume) continue;
             V j=mul(force,dt);
+            if (account && dot(j,j)>0) {
+                if (side) effect(&running.rear,a,mul(j,1/mass),cross(r,j));
+                else if (toeDriven(p)) {
+                    const V compress=mul(guideNormal,dot(j,guideNormal)),shearJ=sub(j,compress);
+                    effect(&running.normal,a,mul(compress,1/mass),cross(r,compress));
+                    effect(&running.shear,a,mul(shearJ,1/mass),cross(r,shearJ));
+                    if (running.onset<0) { running.onset=ms; running.firstX=dot(r,a.x); }
+                    running.off=ms+.5;
+                    running.loaded+=.5;
+                    running.lastX=dot(r,a.x);
+                    loaded=1;
+                }
+            }
             impulse(&b,r,j);
             if (initial.riderMass>0) react(&rider,add(b.p,r),j);
             // A planted forefoot can oppose spin without a net sideways
@@ -589,7 +665,18 @@ static double integrate(int count,int end,int resume,int trial,int from,int thro
             stride=30000*initial.transfer*u*u*(1-u)*(1-u)/initial.gripUntil;
             grip.vx+=stride;
         }
+        const V beforeV=b.v,beforeL=b.L;
         double normal=contacts(&b,a,&gap,&index,&grip,resume ? shoes : 0,&trucks);
+        if (account) {
+            effect(&running.ground,a,sub(b.v,beforeV),sub(b.L,beforeL));
+            if (loaded) {
+                tail=running;
+                tail.speed=lift(a,b.v,b.L)-initialSpeed;
+                tail.pitch=b.L.z-initialPitch;
+                tail.other.lift=tail.speed-tail.normal.lift-tail.shear.lift-tail.ground.lift-tail.rear.lift;
+                tail.other.pitch=tail.pitch-tail.normal.pitch-tail.shear.pitch-tail.ground.pitch-tail.rear.pitch;
+            }
+        }
         grip.vx-=stride;
         if (resume) {
             // Components are height below COM times horizontal force
@@ -653,6 +740,27 @@ static double integrate(int count,int end,int resume,int trial,int from,int thro
         moveTrucks(&trucks);
         if (initial.riderMass>0) rider.p=add(rider.p,mul(rider.v,dt));
         drift(&b,a);
+        if (measureRise && strike>=0) {
+            // Integrate each velocity increment over the remaining
+            // flight to toe-off. The residual includes changing inertia,
+            // rotation of the lever, gravity, drag and drift integration.
+            running.entry+=hitSpeed*dt;
+            running.pressure+=(running.normal.lift-beforeHit.normal.lift)*dt;
+            running.friction+=(running.shear.lift-beforeHit.shear.lift)*dt;
+            running.impact+=(running.ground.lift-beforeHit.ground.lift)*dt;
+            running.pop+=(running.rear.lift-beforeHit.rear.lift)*dt;
+            if (loaded) {
+                tail.earlyNormal=beforeHit.normal;
+                tail.earlyShear=beforeHit.shear;
+                tail.entry=running.entry;
+                tail.pressure=running.pressure;
+                tail.friction=running.friction;
+                tail.impact=running.impact;
+                tail.pop=running.pop;
+                tail.rise=b.p.y+rotate(axes(b.q),probes[5].center).y-hitHeight;
+                tail.drift=tail.rise-tail.entry-tail.pressure-tail.friction-tail.impact-tail.pop;
+            }
+        }
         if (strike==ms) { launch=b; jumper=rider; }
     }
     return strike;

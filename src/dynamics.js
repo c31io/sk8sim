@@ -99,7 +99,16 @@ export async function dynamics(bytes) {
   const view = (address,length) => new Float64Array(wasm.memory.buffer,address,length);
   const raw = view(wasm.samples(),3201*frameStride);
   const curves=[0,1].map(i=>view(wasm.curve(i),3200));
-  const toe=view(wasm.toeMotion(),5+3*3201);
+  const toe=view(wasm.toeMotion(),8+3*3201);
+  const shoe=view(wasm.slideDrive(),4+7*401), tail=view(wasm.tailResponse(),28);
+  function response() {
+    const [onset,off,loaded,firstX,lastX]=tail;
+    const effect=i=>({pitch:tail[i],lift:tail[i+1]});
+    return {onset,off,loaded,firstX,lastX,normal:effect(5),shear:effect(7),ground:effect(9),
+      rear:effect(11),other:effect(13),speed:tail[15],pitch:tail[16],
+      rise:tail[17],entry:tail[18],pressure:tail[19],friction:tail[20],impact:tail[21],pop:tail[22],drift:tail[23],
+      earlyNormal:effect(24),earlyShear:effect(26)};
+  }
   const initial = view(wasm.state(),32);
   const stride=15;
   const commands = view(wasm.inputs(),wasm.capacity()*stride);
@@ -111,12 +120,23 @@ export async function dynamics(bytes) {
   const {at,gripDirection}=boardSamples(raw);
   function pack(pulses) {
     pulses.forEach(({start,width,point,force,foot=0,strike=false,flat=false,curve,scoop,motion,driveGain,
-      onset,vertical,verticalGain,rampIn,rampOut,passive,slide=0,rise=0,across=0,brakeRadius=0},i) => {
+      onset,vertical,verticalGain,rampIn,rampOut,motor,friction=.8,transfer,passive,slide=0,rise=0,across=0,brakeRadius=0},i) => {
       if (curve) {
         if (curve.length!==2*width) throw new RangeError('Expected two force samples per millisecond');
         curves[foot].set(curve);
       }
-      if (motion) {
+      if (vertical || motor) {
+        const offset=5+3*3201;
+        toe[offset]=transfer;
+        toe[offset+1]=motor ? (motor.length-4)/7-1 : Math.ceil(2*(onset+width-transfer));
+        toe[offset+2]=friction;
+        toe[4+2*3201]=verticalGain;
+      }
+      if (motor) {
+        if (motor.length<18 || (motor.length-4)%7 || motor.length>shoe.length)
+          throw new RangeError('Expected a guide motor of at most 200 ms');
+        shoe.set(motor);
+      } else if (motion) {
         const count=motion.length/2, offset=1+2*3201;
         if (count<2 || count>3201 || count!==(scoop ? Math.ceil(width)+1 : vertical.length))
           throw new RangeError('Expected toe velocities through release');
@@ -126,11 +146,10 @@ export async function dynamics(bytes) {
         if (vertical) {
           toe[offset+1]=rampIn;
           toe[offset+2]=rampOut;
-          toe[offset+3]=verticalGain;
           toe.set(vertical,offset+4);
         }
       }
-      const shape=motion ? (scoop ? 5 : 6) : passive ? 4 : scoop ? 3 : curve ? 2 : +flat;
+      const shape=motor ? 7 : motion ? (scoop ? 5 : 6) : passive ? 4 : scoop ? 3 : curve ? 2 : +flat;
       commands.set([onset??start,width,...point,...force,foot,+(strike && onset===undefined),shape,slide,rise,across,brakeRadius],i*stride);
     });
     return pulses.length;
@@ -150,7 +169,7 @@ export async function dynamics(bytes) {
       return integrate(commands,duration,0,search ? time : -1,through);
     }
     const strike=replay(pulses,0);
-    return {strike,at,raw,duration,integrate,gripDirection,optimizer,rider,
+    return {strike,at,raw,duration,integrate,gripDirection,optimizer,rider,response,tail,
       relaunch(commands,from=Math.floor(strike)) { this.strike=replay(commands,from); },
       catchAt:replay,
       snapshot:finish=>raw.slice(0,(finish+1)*frameStride),

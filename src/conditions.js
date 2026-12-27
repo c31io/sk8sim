@@ -32,7 +32,7 @@ export function conditionEditor(edit,inspect) {
     if (key==='loaded') row.querySelector('option[value=fixed]').remove();
     panel.querySelector(key==='loaded' ? '#loaded-goals' : key ? '#follow-goals' : '#catch-goals').append(row);
     const button=row.querySelector('button'), mode=row.querySelector('select'), slider=row.querySelector('input');
-    button.onclick=()=>select(i);
+    button.onclick=()=>inspectGoal(i);
     mode.onchange=()=>change(i,mode.value,Number(slider.value)/1000);
     slider.oninput=()=>change(i,mode.value,Number(slider.value)/1000);
     return {button,mode,slider,target:row.querySelector('output'),actual:row.querySelector('span')};
@@ -58,7 +58,7 @@ export function conditionEditor(edit,inspect) {
     if (key) return model.flickTime<=model.finish ? model.flick?.[key] : null;
     return model.landing ? Math.abs(model.landing.feet[side(foot)].x) : null;
   }
-  function peakTime() { return model.pulses.find(p=>p.vertical)?.peak; }
+  function peakTime() { return model.pulses.find(p=>p.onset!==undefined)?.peak; }
   function setEvent() {
     const {key}=goals[selected];
     time=key==='loaded' ? peakTime() : key ? model.flickTime : model.landing && model.land;
@@ -73,7 +73,13 @@ export function conditionEditor(edit,inspect) {
     setEvent();
     inspect(!!goals[i].key,time);
   }
-  event.onclick=()=>select(selected);
+  // Lower controls can scroll the draggable ring out of the viewport.
+  // Reveal it on an explicit seek, not while editing a slider.
+  function inspectGoal(i) {
+    select(i);
+    if (!event.disabled) svg.parentElement.scrollIntoView({block:'nearest'});
+  }
+  event.onclick=()=>inspectGoal(selected);
   function change(i,mode,value) {
     const {key,foot}=goals[i];
     if (key) {
@@ -151,6 +157,14 @@ export function conditionEditor(edit,inspect) {
       settings=inputs; model=run;
       if (!settings.conditions) return;
       for (const input of switches) input.checked=settings.conditions[input.name];
+      const report=panel.querySelector('#tail-response'), tail=model.tail;
+      report.hidden=!tail?.loaded || tail.off>model.finish;
+      if (!report.hidden) {
+        const signed=value=>`${value>=0 ? '+' : ''}${Math.round(1000*value)}`;
+        report.textContent=`Grip ${tail.onset}–${tail.off} ms · ${tail.loaded} ms loaded · ${mm(tail.firstX)} to ${mm(tail.lastX)} from center.`;
+        if (model.strike>=0 && model.strike<tail.off)
+          report.textContent+=` Tail rise from strike: ${mm(tail.rise)}. Contributions (mm): ground ${signed(tail.impact)}, incoming motion ${signed(tail.entry)}, normal pressure ${signed(tail.pressure)}, friction ${signed(tail.friction)}, rear foot ${signed(tail.pop)}, other ${signed(tail.drift)}.`;
+      }
       const readout=panel.querySelector('#recruitment');
       readout.hidden=!model.recruitment;
       if (model.recruitment) {

@@ -43,7 +43,7 @@ export function preset(trick, shoe = .27) {
   // overrides just that component, not the other shoe or the impulse.
   const landing = feet.map(({side}) => trick>=2 ? {side} : {side,x:.205,z:.025,angle:9});
   const conditions=trick===2 ? {
-    activation:false,reach:true,
+    activation:false,reach:true,sliding:false,
     loaded:{mode:'auto',target:.03},
     depth:{mode:'preferred',target:.60},
     lead:{mode:'auto',target:.05},
@@ -132,6 +132,28 @@ function driveSetup(solve,trick,settings,commands) {
     ...setup};
 }
 
+// Apply setup and flick edits to the fitted command, never to a solved
+// pressure station. The motor runs in the translating rider frame.
+function guideMotor(commands,{feet,shoe,spinScale}) {
+  const {motor,stance}=commands;
+  const {x,z,angle}=feet[0];
+  if (spinScale===1 && shoe===motor[3] && x===stance.x && z===stance.z && angle===stance.angle) return motor;
+  const path=motor.slice();
+  path[0]+=x-stance.x;
+  path[2]+=z-stance.z;
+  path[3]=shoe;
+  const yaw=(angle-stance.angle)*Math.PI/360, c=Math.cos(yaw), s=Math.sin(yaw);
+  for (let j=4;j<path.length;j+=7) {
+    path[j+2]*=spinScale;
+    // Premultiply the free orientation by the change in setup yaw.
+    path[j+3]=c*motor[j+3]+s*motor[j+5];
+    path[j+4]=c*motor[j+4]+s*motor[j+6];
+    path[j+5]=c*motor[j+5]-s*motor[j+3];
+    path[j+6]=c*motor[j+6]-s*motor[j+4];
+  }
+  return path;
+}
+
 function experiment(solve,trick,settings,commands,drive) {
   const config=drive ? {...drive,pulses:drive.pulses.slice(),returns:[]} : driveSetup(solve,trick,settings,commands);
   const {pulses,returns,end}=config;
@@ -176,13 +198,19 @@ function experiment(solve,trick,settings,commands,drive) {
     const stroke=airbornePush(pulses,1-pop,0,width,x,z,down,
       flick ? 0 : commands.forward*down,flick ? 0 : commands.side*spinScale*guideScale,drag);
     if (flick) {
-      stroke.motion=flick;
-      stroke.driveGain=commands.driveGain*spinScale;
+      stroke.transfer=snap+overlap;
       stroke.onset=commands.onset;
-      stroke.vertical=commands.vertical;
       stroke.verticalGain=commands.driveGain;
-      stroke.rampIn=commands.rampIn;
-      stroke.rampOut=commands.rampOut;
+      if (commands.motor) {
+        stroke.motor=guideMotor(commands,settings);
+        stroke.rollIn=commands.onset-.25;
+      } else {
+        stroke.motion=flick;
+        stroke.driveGain=commands.driveGain*spinScale;
+        stroke.vertical=commands.vertical;
+        stroke.rampIn=commands.rampIn;
+        stroke.rampOut=commands.rampOut;
+      }
     }
     if (commands.scoop && catchScale>0) {
       for (const i of [1-pop,pop]) {
@@ -684,11 +712,11 @@ export async function loadModel(bytes,ollieSearch) {
     const aims=conditions?.catch;
     const loaded=conditions?.loaded.mode==='preferred' ? conditions.loaded.target : null;
     const previous=spinPlans.get(trick);
-    const {activation,reach}=conditions??{};
+    const {activation,reach,sliding}=conditions??{};
     if (!previous || previous.loaded!==loaded || previous.activation!==activation ||
-        previous.reach!==reach || aims?.some((x,i)=>x!==previous.aims[i])) {
+        previous.reach!==reach || previous.sliding!==sliding || aims?.some((x,i)=>x!==previous.aims[i])) {
       const baseline=preset(trick);
-      if (conditions) Object.assign(baseline.conditions,{activation,reach,catch:aims,loaded:conditions.loaded});
+      if (conditions) Object.assign(baseline.conditions,{activation,reach,sliding,catch:aims,loaded:conditions.loaded});
       const {share,commands:seed}=referenceDrive(trick);
       baseline.share=share;
       // Start near the mounts. Only the first, unarticulated pass uses
@@ -714,7 +742,7 @@ export async function loadModel(bytes,ollieSearch) {
         model.obstacle=obstacleClearance(model);
         return model;
       });
-      spinPlans.set(trick,{aims:aims?.slice(),loaded,activation,reach,fit});
+      spinPlans.set(trick,{aims:aims?.slice(),loaded,activation,reach,sliding,fit});
     }
     return spinPlans.get(trick).fit;
   }
@@ -723,7 +751,13 @@ export async function loadModel(bytes,ollieSearch) {
     let result=analyze(run,config);
     // The motor runs on the rider clock. Convert only the pose/event
     // offset after finding this trial's actual wood impact.
-    if (trick===2) for (const p of config.pulses) if (p.onset!==undefined) p.start=p.onset-result.strike;
+    if (trick===2) for (const p of config.pulses) if (p.onset!==undefined) {
+      if (p.motor && run.tail[2]) {
+        p.onset=run.tail[0];
+        p.width=run.tail[1]-p.onset;
+      }
+      p.start=p.onset-result.strike;
+    }
     const catchTime=intercept(run,result,config,settings);
     if (catchTime!==null) result=analyze(run,config);
     const centerZ=run.at(config.snap).z;
@@ -732,9 +766,10 @@ export async function loadModel(bytes,ollieSearch) {
     const model={...result,...config,settings,landing,catchTime,centerZ,finish:landing?.finish ?? result.land,
       drag,gripDirection:run.gripDirection};
     if (articulate) {
+      if (trick===2 && model.pulses.some(p=>p.onset!==undefined)) model.tail=run.response();
       Object.assign(model,takeoffPeaks(model));
       if (trick===2 && refine && model.strike>=0) {
-        const p=model.pulses.find(p=>p.vertical);
+        const p=model.pulses.find(p=>p.onset!==undefined);
         const f={};
         let peak=0;
         for (let t=Math.ceil(p.onset-.25);t<p.onset+p.width-.25;t++) {

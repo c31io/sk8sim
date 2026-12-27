@@ -1,5 +1,6 @@
 import { Quaternion, Vector3 } from 'three/webgpu';
-import { innerBolt, mount, profile } from './geometry.js';
+import { halfWidth, innerBolt, mount, profile } from './geometry.js';
+import { rim } from './sole.js';
 
 const phases=[.1,.5,.9]; // same support knots as collocate()
 const orientation=new Quaternion(), normal=new Vector3();
@@ -9,7 +10,12 @@ const orientation=new Quaternion(), normal=new Vector3();
 // samples, as for the ollie's slide. Return excess shear in N.
 function slip(p,u,f) {
   const offset=(p.scoop ? u*u*u : u)-.5;
-  const x=p.point[0]+p.slide*offset, z=p.point[2]+p.across*offset, h=.0001;
+  let x=p.point[0]+p.slide*offset, z=p.point[2]+p.across*offset;
+  const h=.0001;
+  if (p.motor) {
+    normal.set(f.leftPointX,f.leftPointY,f.leftPointZ).applyQuaternion(orientation.set(f.qx,f.qy,f.qz,f.qw).invert());
+    x=normal.x; z=normal.z;
+  }
   const nx=(profile(x-h,z)-profile(x+h,z))/(2*h);
   const nz=(profile(x,z-h)-profile(x,z+h))/(2*h);
   normal.set(nx,1,nz).normalize().applyQuaternion(orientation.set(f.qx,f.qy,f.qz,f.qw));
@@ -69,6 +75,103 @@ function toeDrive(body,p,shoes) {
   return {velocity,vertical,rateX,rateY,rateZ,leadY:(y-w*rateY)/n-driveSpeed,
     leadX:(x-w*rateX)/n-driveSpeed*p.force[0]/p.force[1],
     leadZ:(z-w*rateZ)/n-driveSpeed*p.force[2]/p.force[1]};
+}
+
+// Linearize a free shoe command around the articulated reference. Skim
+// instead of lifting over the rising grip. At the pocket, estimate the
+// speed lost to the reference reaction assuming a sticking rubber pad.
+// Only initial position, orientations and free velocities go to the board.
+function slideDrive(m,p,shoes) {
+  const start=m.snap+m.overlap, end=Math.ceil(p.onset+p.width)+30;
+  const length=m.settings.shoe, stiffness=-p.force[1]*p.verticalGain;
+  const path=new Float64Array(4+7*(2*(end-start)+1));
+  const basis=new Float64Array(9*2*(end-start));
+  const f={},shoe=shoes[0],q=new Quaternion(),relative=new Quaternion(),last=new Quaternion();
+  const position=new Vector3(),previous=new Vector3(),arm=new Vector3(),pad=new Vector3();
+  const deck=new Vector3(),before=new Vector3(),rotation=new Quaternion(),local=new Vector3();
+  const v=new Vector3(),sticking=new Vector3(),force=new Vector3(),priorForce=new Vector3();
+  const smooth=x=>x<=0 ? 0 : x>=1 ? 1 : x*x*(3-2*x);
+  const dx=new Vector3(),dz=new Vector3(),tangent=new Vector3();
+  let j=4;
+  for (let t=start;t<=end;t++) {
+    m.at(t,f);
+    m.poseAt(shoes,f,t);
+    q.set(f.qx,f.qy,f.qz,f.qw);
+    deck.set(f.x-f.riderX,f.y-f.riderY,f.z-f.riderZ);
+    position.copy(shoe.position);
+    position.y-=f.y;
+    relative.copy(q).invert();
+    local.copy(position).applyQuaternion(relative);
+    relative.multiply(shoe.quaternion);
+    let gap=Infinity,x=0,z=0;
+    for (const point of rim) {
+      arm.set(point.x*length,0,point.z*length).applyQuaternion(relative).add(local);
+      if (Math.abs(arm.z)>halfWidth(arm.x)) continue;
+      const d=arm.y-.006-profile(arm.x,arm.z);
+      if (d<gap) {
+        gap=d;
+        x=arm.x; z=arm.z;
+        pad.set(point.x*length,0,point.z*length);
+      }
+    }
+    if (gap<Infinity && t<=p.onset)
+      position.addScaledVector(arm.set(0,1,0).applyQuaternion(q),(.0016-gap)*smooth((p.onset-t)/3));
+    position.add(deck);
+    force.set(f.leftForceX,-f.left,f.leftForceZ);
+    if (t===start) {
+      position.toArray(path);
+      path[3]=length;
+    } else {
+      v.subVectors(position,previous).multiplyScalar(1000);
+      // Velocity at fixed board material, less the shoe's angular part.
+      arm.copy(pad).applyQuaternion(shoe.quaternion).add(position).sub(deck).applyQuaternion(q.invert());
+      sticking.copy(arm).applyQuaternion(rotation).add(before).sub(previous)
+        .sub(arm.copy(pad).applyQuaternion(last)).multiplyScalar(-1000).add(v);
+      q.invert();
+      const blend=smooth((t-p.onset+5)/10)*smooth((p.onset+p.width-t+4)/8);
+      v.lerp(sticking,blend).addScaledVector(priorForce,.5/stiffness).addScaledVector(force,.5/stiffness);
+      // Two sweep-speed modes in the grip tangent plane, and approach
+      // pressure. Differentiate the entire displacement in world axes:
+      // as the nose rises it carries even a stationary patch upward.
+      const phase=(t-start)/(p.onset-start), h=.0001;
+      const n=arm.set(profile(x-h,z)-profile(x+h,z),2*h,profile(x,z-h)-profile(x,z+h)).normalize();
+      // Use the secant over the forefoot travel instead of differentiating
+      // the sharply changing tangent at the start of the kick.
+      n.x=-(profile(x+.03,z)-profile(x,z))/.03*n.y;
+      const shift=smooth(phase*1.65)*(p.onset-start)*2/3;
+      const i=(t-start-1)*18;
+      tangent.set(1,-n.x/n.y,0).applyQuaternion(q).multiplyScalar(shift);
+      sticking.subVectors(tangent,dx).toArray(basis,i);
+      dx.copy(tangent);
+      tangent.set(0,-n.z/n.y,1).applyQuaternion(q).multiplyScalar(shift);
+      sticking.subVectors(tangent,dz).toArray(basis,i+3);
+      dz.copy(tangent);
+      n.applyQuaternion(q).multiplyScalar(phase<1 ? -4*phase*(1-phase) : 0).toArray(basis,i+6);
+      basis.copyWithin(i+9,i,i+9);
+      for (let k=0;k<2;k++,j+=7) {
+        v.toArray(path,j);
+        relative.slerpQuaternions(last,shoe.quaternion,k*.5).toArray(path,j+3);
+      }
+    }
+    previous.copy(position); last.copy(shoe.quaternion); before.copy(deck); rotation.copy(q);
+    priorForce.copy(force);
+  }
+  last.toArray(path,j+3);
+  // Average over the adjacent three milliseconds of the reference,
+  // without filtering the contact response or the measured impulses.
+  for (const [data,offset,stride] of [[path,4,7],[basis,0,9]]) {
+    const raw=data.slice();
+    for (let i=offset;i<data.length-7;i+=stride) {
+      const r=Math.min(3,(i-offset)/stride,Math.floor((raw.length-i)/stride)-2);
+      if (r<=0) continue;
+      for (let k=0;k<(stride===7 ? 3 : 9);k++) {
+        let sum=0;
+        for (let u=-r;u<=r;u++) sum+=raw[i+k+u*stride];
+        data[i+k]=sum/(2*r+1);
+      }
+    }
+  }
+  return {path,basis,end};
 }
 
 // The airborne impulses initialize a rideable trajectory. Fit a velocity
@@ -191,15 +294,28 @@ export function spinFlight(trick,seed,evaluate) {
       controls.push({key,value:toe[key],scale:.03,lo:-8,hi:8});
   }
   const rad=Math.PI/180;
-  let rows;
+  let rows,free,launch;
 
   function residual(x,r,trial,pass) {
+    const active=launch?.controls??controls;
     for (let i=0;i<x.length;i++) {
-      const {station,key}=controls[i];
+      const {station,key}=active[i];
       (station??commands)[key]=x[i];
     }
     if (!kick) commands.forward/=commands.guide;
-    if (toe) {
+    if (free) {
+      const {motor,onset,width}=commands;
+      const {path,basis}=free;
+      for (let j=4,i=0;j<motor.length-7;j+=7,i+=9) {
+        const d=((j-4)/14+body.snap+body.overlap-onset)/width-.5;
+        const weight=Math.max(0,1-4*d*d);
+        for (let k=0;k<3;k++) motor[j+k]=path[j+k]+basis[i+k]*commands.sweepX+
+          basis[i+k+3]*commands.sweepZ+basis[i+k+6]*commands.press;
+        motor[j]+=weight*(commands.leadX+d*commands.rateX);
+        motor[j+1]+=weight*(commands.leadY+d*commands.rateY);
+        motor[j+2]+=weight*(commands.leadZ+d*commands.rateZ);
+      }
+    } else if (toe) {
       for (let i=0;i<commands.motion.length;i+=2) {
         const d=i/(commands.motion.length-2)-.5;
         if (kick) commands.vertical[i/2]=toe.vertical[i/2]+commands.leadY+d*commands.rateY;
@@ -208,6 +324,18 @@ export function spinFlight(trick,seed,evaluate) {
       }
     }
     const m=evaluate(commands), {at,catchTime,land,returns}=m;
+    if (launch) {
+      // A new slipping patch can miss the catch entirely. First match
+      // the reference launch state, then release it for the landing fit.
+      const {goal,time}=launch;
+      at(time,f);
+      r.length=0;
+      r.push((f.vx-goal.vx)/.02,(f.vy-goal.vy)/.02,(f.vz-goal.vz)/.008,
+        (f.lx-goal.lx)/.0008,(f.ly-goal.ly)/.003,(f.lz-goal.lz)/.002,
+        (f.roll-goal.roll)/.06,(f.pitch-goal.pitch)/.05,(f.yaw-goal.yaw)/.02,
+        commands.press/.05,commands.rateX/3,commands.rateY/3,commands.rateZ/3);
+      return;
+    }
     const stop=catchTime!==null && returns[1]?.grip ?
       Math.max(returns[0].grip.plant+returns[0].width,returns[1].grip.plant+returns[1].width) : land;
     if (!m.wheels || m.obstacle.clearance===null || (shove && m.level===null) || stop+(commands.holdWidth??0)>=land) {
@@ -287,10 +415,10 @@ export function spinFlight(trick,seed,evaluate) {
         dz=p.point[2]-p.grip.z-(ref.point[2]-ref.grip.z)+length*(Math.cos(b)-Math.cos(a));
       }
       let flex,bend,bank;
-      const duration=p.vertical ? Math.sqrt(p.width/24) : 1;
+      const duration=p.onset!==undefined ? Math.sqrt(p.width/24) : 1;
       for (const u of phases) {
         const t=m.strike+p.start+u*p.width;
-        const [gap,limit,knee,ankle,q,b,h,plantar,banking,twist]=optimizer.leg(knot++,p.vertical ? t-.25 : t,u,!trial && !pass,dx,dz);
+        const [gap,limit,knee,ankle,q,b,h,plantar,banking,twist]=optimizer.leg(knot++,p.onset!==undefined ? t-.25 : t,u,!trial && !pass,dx,dz);
         r.push(gap/.001,limit/.015,knee*effort[index++]*duration);
         // The rolling edge can load the weak axes even with a short
         // resultant lever. Retain the independent raw torque stop.
@@ -315,7 +443,33 @@ export function spinFlight(trick,seed,evaluate) {
     // Refresh the articulated stencil, not the free motor or its clock.
     collocate(evaluate(commands,true));
     for (let i=0;i<controls.length;i++) controls[i].value=fitted[i];
-    optimizer.shoot(controls,residual,8);
+    const fittedToe=optimizer.shoot(controls,residual,8);
+    if (settings.conditions.sliding) {
+      const reference=evaluate(commands,true);
+      collocate(reference);
+      free=slideDrive(reference,strokes[0],shoes);
+      commands.motor=free.path.slice();
+      commands.stance={...settings.feet[0]};
+      for (let i=controls.length-1;i>=0;i--) {
+        const c=controls[i];
+        if (['width','onset','rampIn','rampOut'].includes(c.key)) controls.splice(i,1);
+        else c.value=/^(lead|rate)/.test(c.key) ? 0 : fittedToe[i];
+      }
+      controls.push({key:'sweepX',value:.89,scale:.035,lo:-1,hi:1.25},
+        {key:'sweepZ',value:-.32,scale:.02,lo:-1,hi:1},
+        {key:'press',value:.045,scale:.005,lo:.045,hi:.5});
+      // The catch stations and reaction impulses don't affect launch.
+      const time=free.end-1;
+      const drive=controls.filter(c=>!c.station && !['rear','front','rearSide','frontSide'].includes(c.key));
+      launch={time,goal:reference.at(time),controls:drive};
+      const warm=optimizer.shoot(drive,residual,14);
+      for (let i=0;i<drive.length;i++) drive[i].value=warm[i];
+      launch=null;
+      const fittedSlide=optimizer.shoot(controls,residual,16);
+      collocate(evaluate(commands,true));
+      for (let i=0;i<controls.length;i++) controls[i].value=fittedSlide[i];
+      optimizer.shoot(controls,residual,8);
+    }
   }
   return commands;
 }

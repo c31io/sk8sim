@@ -1840,6 +1840,75 @@ console.log(`BS shove-it: largest displayed grip change ${maxStep.toFixed(2)}° 
   assert.ok(!missed.recruitment && !missed.landing && missed.catchTime===null);
 }
 {
+  // A skimming shoe can meet the flat, separate and reload on the kick.
+  // A moving pressure station is not one prescribed material point.
+  const s=preset(2);
+  Object.assign(s.conditions,{sliding:true,activation:true,reach:false,loaded:{mode:'preferred',target:.03}});
+  s.conditions.depth.mode='auto';
+  const m=attempt(2,s), p=m.pulses.find(p=>p.motor), b=m.tail;
+  assert.ok(m.landing && !m.joints.first && m.recruitment && b.loaded>0);
+  checkCatch(m,'Sliding grip');
+  checkObstacle(m,'Sliding grip');
+  checkMomentum(m,'Sliding grip');
+  checkMotionQuality(m,'Sliding grip');
+  checkLaminate(m,'Sliding grip',p.transfer,m.landing.feet[0].plant);
+  assert.ok(b.onset<m.strike && b.off>m.strike && b.firstX<outerBolt && b.lastX>outerBolt);
+  assert.ok(b.loaded<=b.off-b.onset && b.off<p.transfer+(p.motor.length-11)/14);
+  const inverse=new Quaternion(), point=new Vector3();
+  let early=false,saturated=false;
+  for (let t=p.transfer;t<m.catchTime;t++) {
+    const f=m.at(t);
+    if (!Math.hypot(f.left,f.leftForceX,f.leftForceZ)) continue;
+    assert.ok(t>=b.onset && t<b.off);
+    const ratio=gripRatio(f,'left');
+    assert.ok(ratio<=.800001,`sliding friction at ${t} ms`);
+    saturated||=ratio>.799;
+    point.set(f.leftPointX,f.leftPointY,f.leftPointZ).applyQuaternion(inverse.set(f.qx,f.qy,f.qz,f.qw).invert());
+    near(point.y,profile(point.x,point.z)+.006,1e-7);
+    assert.ok(Math.abs(point.z)<=halfWidth(point.x));
+    early||=t<m.strike && point.x<outerBolt && f.leftForceX>0;
+    m.poseAt(joints,f,t);
+    point.set(f.leftPointX,f.y+f.leftPointY,f.leftPointZ).sub(joints[0].position)
+      .applyQuaternion(inverse.copy(joints[0].quaternion).invert());
+    assert.ok(Math.abs(point.y)<.002 && rim.some(r=>Math.hypot(point.x-r.x*s.shoe,point.z-r.z*s.shoe)<.012),
+      `pressure off the sliding rim at ${t} ms`);
+  }
+  assert.ok(early && saturated,'the rising deck must develop traction before the pocket');
+  const height=t=>{
+    const f=m.at(t);
+    return f.y+point.set(-.39,profile(-.39,0),0).applyQuaternion(inverse.set(f.qx,f.qy,f.qz,f.qw)).y;
+  };
+  // Endpoints on the 2 kHz grid can be half a sample from a saved pose.
+  near(b.rise,height(b.off)-height(m.strike),.004);
+  near(b.rise,b.entry+b.pressure+b.friction+b.impact+b.pop+b.drift);
+  assert.ok(b.impact>0 && b.pressure>0 && b.normal.pitch<0);
+  assert.ok(b.earlyNormal.pitch<0 && Math.abs(b.earlyShear.lift)>0,'separate the slide from the rebound');
+  const replay=change=>solve({...m,pulses:m.pulses.map(a=>a===p ? {...a,...change} : a)});
+  const smooth=replay({friction:0});
+  near(smooth.response().shear.pitch,0);
+  near(smooth.response().friction,0);
+  assert.ok(Math.abs(smooth.at(b.off).lx-m.at(b.off).lx)>.01,'no automatic recovery of lost grip');
+  const lifted=p.motor.slice();
+  lifted[1]+=.25;
+  const air=replay({motor:lifted});
+  assert.equal(air.response().loaded,0);
+  for (let t=p.transfer;t<b.off;t++) {
+    const f=air.at(t);
+    near(Math.hypot(f.leftForceX,f.left,f.leftForceZ),0);
+  }
+  s.guideScale=0;
+  const miss=attempt(2,s);
+  assert.ok(!miss.landing && !miss.tail.loaded && miss.loadedLead===undefined);
+  // Without activation the free station can meet the edge as the rail
+  // turns upright. Clear it without an ankle snap or a reach target.
+  s.guideScale=1;
+  s.conditions.activation=false;
+  const neutral=attempt(2,s);
+  assert.ok(neutral.landing && !neutral.joints.first);
+  checkLaminate(neutral,'Sliding free ankle',p.transfer,neutral.landing.feet[0].plant);
+  checkMotionQuality(neutral,'Sliding free ankle');
+}
+{
   // A follow-through edit changes the rider, not the calibrated board
   // impulses. Test the free, preferred and required results independently.
   const p=preset(2);

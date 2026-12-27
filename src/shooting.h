@@ -84,6 +84,11 @@ EXPORT(demand) double *supportDemand(int i,double t,double u,int anchor,double d
     V before=add(sub(f->position,f->rider.p),rotate(a,p.point));
     V after=add(sub(f[1].position,f[1].rider.p),rotate(axes(f[1].q),p.point));
     V pad=add(before,mul(sub(after,before),w));
+    if (p.shape==sliding) {
+        before=add(sub(f->position,f->rider.p),f->leftPoint);
+        after=add(sub(f[1].position,f[1].rider.p),f[1].leftPoint);
+        pad=add(before,mul(sub(after,before),w));
+    }
     // Subtract the pressure shift within the shoe before projecting
     // joint motion. Restore it only for the contact moments below.
     V offset=add(mul(a.x,dx),mul(a.z,dz));
@@ -98,7 +103,7 @@ EXPORT(demand) double *supportDemand(int i,double t,double u,int anchor,double d
         const Frame *next=f+1;
         force.x=p.foot ? f->rightX+w*(next->rightX-f->rightX) : f->leftX+w*(next->leftX-f->leftX);
         force.z=p.foot ? f->rightZ+w*(next->rightZ-f->rightZ) : f->leftZ+w*(next->leftZ-f->leftZ);
-        if (p.shape==drivenFlick) force.y=-(f->left+w*(next->left-f->left));
+        if (p.shape==drivenFlick || p.shape==sliding) force.y=-(f->left+w*(next->left-f->left));
     }
     double twist=p.foot ? f->rightTwist : f->leftTwist;
     double next=p.foot ? f[1].rightTwist : f[1].leftTwist;

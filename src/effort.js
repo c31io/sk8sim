@@ -3,7 +3,7 @@
 export function effortProfile(model,finish=model.finish) {
   const {snap,overlap,land}=model;
   const strike=Math.round(model.strike);
-  const onset=model.pulses.find(p=>p.vertical)?.onset;
+  const onset=model.pulses.find(p=>p.onset!==undefined)?.onset;
   const takeoff=Math.min(land,!model.end ? model.release : strike>=0 ? Math.round(onset??strike) : snap+model.popWidth);
   // A joint stop can cut absorption short. Only use the plan to locate
   // the boundary; never include expenditure past the stop.

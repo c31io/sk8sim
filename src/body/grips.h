@@ -219,6 +219,8 @@ struct Plan {
     }
 
     void launch(Sole& out,const Frame& f,double time) {
+        if (sliding && model.settings.sliding && time>=leave)
+            return slide::shoe(out,stages().anchor,f,time);
         pushOff(out,f,time);
         auto& g=stages();
         if (g.kick && time<engage) g.anchor.lerp(V(0,0,shoe*.265),1-ease((time-leave)/(engage-leave)));
@@ -274,6 +276,9 @@ struct Plan {
         sliding=!foot->pop && guide && strike>slideStart;
         // The saved force for pose t comes from the t + .25 ms substep.
         engage=sliding && trick==2 ? strike+guide->start-.25 : strike;
+        // Keep the transfer bank on the original motor clock. The first
+        // touch can move all the way back to the end of transfer.
+        if (sliding && model.settings.sliding) engage=guide->rollIn;
         shove=rear && strike>slideStart;
         off=shove || sliding ? strike+guide->start+guide->width : foot->pop ? snap+model.popWidth : slideStart;
         flick=sliding && flip ? (trick==2 ? -1 : 1)*hand*spinScale : 0;
@@ -317,7 +322,8 @@ struct Plan {
                 approach.subVectors(pivot,take.position).multiplyScalar(2-lead).addScaledVector(step,leave-engage);
             }
         }
-        contact(from,release,off);
+        if (sliding && model.settings.sliding) slide::shoe(from,g.anchor,release,off);
+        else contact(from,release,off);
         // Once the guide lifts, the same toe contact rolls toward the bolts.
         scooping=shove && foot->pop;
         // Seed the foot along the shove, not the turning deck. A heel-side

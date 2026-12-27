@@ -46,7 +46,7 @@ static void initTracks() {
     track(pelvis,joints(tuck,open,hike),shove ? 2.4 : ollie ? .010 : kick ? .030 : flip ? .015 : .006,ollie ? 24 : 0);
     // Resolve the catch impulse across the trunk instead of letting the
     // chest reverse against the braced pelvis on the millisecond mesh.
-    track(chest,joints(swivel,hinge,bank),shove ? .13 : ollie ? .012 : .006).fineWeight=shove ? .6 : 0;
+    track(chest,joints(swivel,hinge,bank),shove ? .13 : ollie ? .012 : .006).fineWeight=shove ? .6 : model.settings.sliding ? .12 : 0;
     for (Link& l:links) {
         l.flex.rate=.00094*dt*model.settings.kneeSpeed;
         // The two ankle coordinates share one angular-speed budget.
@@ -261,6 +261,10 @@ static void poseAt(double t,Body& body,Sole* soles,const Frame& frame,const doub
     // and shank smoothing scales from the scoop, with no heading goal.
     if (kick && !model.settings.reach)
         links[0].sole->weight=mix(.008,refining ? .22 : .12,links[0].freedom);
+    if (model.settings.sliding) {
+        const double skid=ease((t-model.snap+20)/40)*ease((model.grips[0].free-t)/30);
+        links[0].sole->weight=mix(model.settings.reach ? .008 : links[0].sole->weight,refining ? .12 : .025,skid);
+    }
     const double free=model.trick==1 ? 0 : clamp(min((t-model.release)/65,
         flip ? ease((meet-t-60)/80) : ease((meet-t)/70)),0,1);
     const double ground=clamp(max((model.snap-t)/100,(t-model.land)/70),0,1);
@@ -357,7 +361,36 @@ static void saveCoarse() {
     coarse=saved;
 }
 
+// A translating contact can carry the far end of the shoe faster than
+// the ankle. Limit excess material speed relative to the rider, without
+// choosing a heading. The loaded pivot is fixed under boot rotations.
+struct RimSpeed {
+    V last,derivative[3];
+    void fit(int t,const RimPoint& p) {
+        const Link& l=links[0];
+        V arm=V(p.x*model.settings.shoe,0,p.z*model.settings.shoe).applyQuaternion(l.foot);
+        const V point=V(l.ball).add(arm).sub(fitBody.center);
+        const V delta=V(point).sub(last);
+        last=point;
+        arm.sub(V(l.pad).applyQuaternion(l.foot));
+        const double length=delta.length();
+        double jac[9]={};
+        for (int k=0;k<3;k++) {
+            jac[k]=-derivative[k].dot(delta);
+            derivative[k].crossVectors(l.boot[k]->axis,arm);
+            jac[k+3]=derivative[k].dot(delta);
+        }
+        // Leave margin below knee length times angular speed for the
+        // final contact projection. The dense mesh has a 1 ms step.
+        if (t>model.snap && length>.009) {
+            for (int k=0;k<6;k++) jac[k]/=length;
+            trajectory::chainRow((t-1)*n,l.boot[0]->index,3,jac,length-.009,4000);
+        }
+    }
+};
+
 static void fitMotion() {
+    contact::railPenalty=0;
     fit(false);
     contact::joins(n);
     const double gap=penetration();
@@ -409,8 +442,14 @@ static void fitMotion() {
     refining=true;
     const int iterations=shove ? 24 : kick ? 14 : ollie || heelCatch ? 12 : 5;
     const double momentumWeight=shove ? .06 : heelCatch ? .02 : ollie || kick ? .015 : .005;
-    for (int j=0;j<iterations;j++) {
+    // When the neutral arc still crosses the turning rail, continue the
+    // coupled fit with more clearance stiffness at edge-on. Do not
+    // translate a rendered shoe independently of the leg and momentum.
+    int passes=iterations;
+    for (int j=0;j<passes;j++) {
+        contact::railCrossing=false;
         priorFlick=j!=0;
+        RimSpeed front{},back{};
         for (int t=0;t<=model.finish;t++) {
             const Frame& frame=prepare(t);
             poseAt(t,fitBody,fitFeet,frame,dense+t*n,dense+t*n,t*n);
@@ -419,10 +458,18 @@ static void fitMotion() {
             const double transfer=heelCatch ? .01*ease((model.land-t)/150) :
                 ollie ? .05*ease((model.release+model.popWidth-t)/model.popWidth) : 0;
             centroid(t*n,frame,fitBody.center,t,momentumWeight+transfer);
+            if (model.settings.sliding && t>=model.snap && t<model.grips[0].free) {
+                front.fit(t,toe);
+                back.fit(t,heel);
+            }
             if (kick && model.settings.activation) activation::capture(t,j,frame);
         }
         if (kick && model.settings.activation) activation::fit(j);
         trajectory::advance(.003,.01);
+        if (model.settings.sliding && j+1==iterations && contact::railCrossing) {
+            contact::railPenalty=.25;
+            passes+=iterations;
+        }
     }
     planning=false;
     refining=false;

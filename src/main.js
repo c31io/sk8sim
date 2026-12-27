@@ -318,10 +318,11 @@ function breakdown(m, seek) {
           const turn=Math.round(Math.abs(m.at(m.level).yaw)*180/Math.PI);
           phases.push([m.level,'Level',`Deck passes through level at ${turn}° of turn. ${pop.side} foot finishes the scoop and clears the rail.`]);
         }
-      } else if (pulse?.vertical) {
+      } else if (pulse?.onset!==undefined) {
         const {peak,onset,width}=pulse;
+        const contact=pulse.motor ? `${m.tail.loaded} ms loaded` : `${width.toFixed(1)} ms drive`;
         const detail=peak===undefined ? 'No guide pressure.' :
-          `${guide.side} toe · ${width.toFixed(1)} ms drive · ${newtons(m.at(peak)[guide.side])} down at peak (${peak} ms).`;
+          `${guide.side} toe · ${contact} · ${newtons(m.at(peak)[guide.side])} down at peak (${peak} ms).`;
         phases.push([Math.round(onset),'Flick',detail,peak]);
         phases.push([Math.round(m.strike),'Strike',`The tail hits the ground at ${m.strike} ms.`]);
       } else if (pulse) {
