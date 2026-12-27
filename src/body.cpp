@@ -46,7 +46,7 @@ EXPORT(canPlant) int plant(int t,double hand,double shoe,double x,double z,doubl
 
 // A single sequential packet, shared with body-motion.js. Pulse lists
 // are separate because landing integration replaces the launch commands.
-static double input[64+2*maxStrokes*22];
+static double input[80+2*maxStrokes*22];
 EXPORT(bodyInputs) double* bodyInputs() { return input; }
 EXPORT(outline) void outline(int count) {
     const double* p=input;
@@ -85,6 +85,11 @@ EXPORT(planBody) void planBody() {
     model.height=*p++; model.riderMass=*p++; model.refine=*p++; model.airborne=*p++;
     Settings& s=model.settings;
     s.hand=*p++; s.shoe=*p++; s.spinScale=*p++; s.kneeSpeed=*p++; s.ankleSpeed=*p++; s.kneeTorque=*p++; s.ankleTorque=*p++;
+    s.flickTime=*p++;
+    if (s.flickTime>=0) {
+        s.depth={int(*p++),*p++,0};
+        s.lead={int(*p++),*p++,0};
+    }
     for (int i=0;i<2;++i) model.feet[i]=s.feet[i]=readFoot(p);
     static Landing landing,drag;
     static Foot grips[2][maxStrokes];

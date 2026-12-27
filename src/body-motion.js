@@ -1,4 +1,4 @@
-import { Vector3 } from 'three/webgpu';
+import { Quaternion, Vector3 } from 'three/webgpu';
 import { outside, forefoot, toe, heel, rim } from './sole.js';
 import { obstacleClearance } from './obstacle.js';
 import { channels, jointSamples, jointStride } from './actuation.js';
@@ -7,7 +7,7 @@ import { poseReader, poseStride } from './pose.js';
 // The board and rider share linear memory. Send contact events once per
 // fit, not a JS object or a callback for every iteration at every knot.
 export function bodySolver(wasm,view) {
-  const input=view(wasm.bodyInputs(),64+2*wasm.capacity()*22);
+  const input=view(wasm.bodyInputs(),80+2*wasm.capacity()*22);
   let n=0;
   for (const p of rim) { input[n++]=p.x; input[n++]=p.z; }
   for (const p of [outside,forefoot,toe,heel]) { input[n++]=p.x; input[n++]=p.z; input[n++]=p.a; }
@@ -61,6 +61,20 @@ export function bodySolver(wasm,view) {
       m.catchTime??-1,m.level??-1,m.height,m.riderMass,+refine,+m.airborne,
       s.hand,s.shoe,s.spinScale,s.kneeSpeed,s.ankleSpeed,s.kneeTorque,s.ankleTorque];
     input.set(header); n=header.length;
+    // Fit style only on the actual run. The reference motor and pressure
+    // strokes must be identical when comparing two follow-throughs.
+    const stroke=refine && s.conditions && m.strike>0 && s.spinScale && s.guideScale &&
+      m.pulses.find(p=>p.strike && !p.foot);
+    if (stroke) {
+      const off=m.strike+stroke.start+stroke.width;
+      const join=m.returns.find(p=>!p.foot && p.grip)?.grip.plant ?? m.land;
+      m.flickTime=Math.round(off+.2*(join-off));
+    }
+    input[n++]=m.flickTime??-1;
+    if (stroke) for (const goal of [s.conditions.depth,s.conditions.lead]) {
+      input[n++]=goal.mode==='auto' ? 0 : goal.mode==='preferred' ? 1 : 2;
+      input[n++]=goal.target;
+    }
     for (const f of m.feet) foot(f);
     landing(m.landing); landing(m.drag);
     strokes(m.pulses); strokes(m.returns);
@@ -83,6 +97,27 @@ export function bodySolver(wasm,view) {
   function captureDrive() {
     wasm.jointLoads(0);
   }
+  const shoes=[0,1].map(()=>({position:new Vector3(),quaternion:new Quaternion()}));
+  const tip=new Vector3();
+  function measureFlick(m,first) {
+    const time=m.flickTime;
+    if (time===undefined || time>m.finish) return;
+    const frame=m.at(time);
+    const {knee}=poseAt(shoes,frame,time).legs[0];
+    tip.set(toe.x,0,toe.z).multiplyScalar(m.settings.shoe).applyQuaternion(shoes[0].quaternion).add(shoes[0].position);
+    m.flick={depth:frame.riderY-tip.y,lead:knee.x-tip.x};
+    // Check the final projected pose, not an optimizer knot. As with a
+    // joint stop, no later catch counts if a fixed goal was infeasible.
+    if (first && first.time<=time) return;
+    for (const key of ['depth','lead']) {
+      const {mode,target}=m.settings.conditions[key];
+      const actual=m.flick[key];
+      if (mode==='fixed' && Math.abs(actual-target)>.001) {
+        m.conditionMiss={time,key,target,actual};
+        break;
+      }
+    }
+  }
   function measure(m,record=false) {
     const values=view(wasm.jointLoads(record),2*jointStride*(m.finish+1)).slice();
     let first=null;
@@ -95,6 +130,7 @@ export function bodySolver(wasm,view) {
       }
     }
     m.joints=jointSamples(first,values);
+    measureFlick(m,first);
     if (record) m.poses=view(wasm.poses(),(m.finish+1)*poseStride).slice();
   }
   function collocate(contacts,dest) {

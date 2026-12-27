@@ -20,7 +20,12 @@ struct Frame {
     double roll,pitch,yaw;
 };
 struct Foot { double x,z,angle,bank,plant; bool pop; };
-struct Settings { double hand,shoe,spinScale,kneeSpeed,ankleSpeed,kneeTorque,ankleTorque; Foot feet[2]; };
+struct Goal { int mode; double target,dual; };
+struct Settings {
+    double hand,shoe,spinScale,kneeSpeed,ankleSpeed,kneeTorque,ankleTorque,flickTime;
+    Goal depth,lead;
+    Foot feet[2];
+};
 struct Stroke {
     double start,width,slide,rise,across,rollIn; V point,force; int foot; bool strike,scoop;
     Foot* grip;

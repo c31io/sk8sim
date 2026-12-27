@@ -191,15 +191,15 @@ static void poseAt(double t,Body& body,Sole* soles,const Frame& frame,const doub
         popAlignment=heel ? popPhase : .40*popPhase*ease((t-model.snap-width)/width);
         bone=model.drag ? 1-ease((abs(t-maxFold)-5)/105) : 0;
     }
+    const double target=model.settings.flickTime;
+    followKnot=kick && target>=0 && t==(refining ? target : round(target/dt)*dt);
     if (flip) {
-        // Free the pelvis to rise during the drive, but don't cue the
-        // guide knee to turn with it. Start that sweep at board release.
-        const Grip& guide=model.grips[0];
         ready=1-ease((t-model.snap+180)/120);
-        braced=1-ease((t-model.snap)/(model.release-model.snap+30));
-        followThrough=ease((t-guide.free)/180);
-        const double turn=kick ? ease(3*sweep) : ease((t-model.strike+170)/145);
-        flick=turn*ease((guide.meet-t-95)/155);
+        if (!kick) {
+            const Grip& guide=model.grips[0];
+            followThrough=ease((t-guide.free)/180);
+            flick=ease((t-model.strike+170)/145)*ease((guide.meet-t-95)/155);
+        }
     }
     const double watch=(model.trick ? .81 : .94)*ease((t-model.snap)/max(1,focus-model.snap))*(1-rise);
     // Use the shear itself, not a unit vector that persists at toe-off.

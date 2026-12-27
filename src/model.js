@@ -42,7 +42,12 @@ export function preset(trick, shoe = .27) {
   // For spins, missing coordinates are solved. An edited coordinate
   // overrides just that component, not the other shoe or the impulse.
   const landing = feet.map(({side}) => trick>=2 ? {side} : {side,x:.205,z:.025,angle:9});
-  return {...capacities,feet,landing,hand:1,shoe,share:null,popScale:1,travelScale:1,spinScale:1,guideScale:1,
+  const conditions=trick===2 ? {
+    depth:{mode:'preferred',target:.60},
+    lead:{mode:'auto',target:.05},
+    catch:[mount,mount]
+  } : null;
+  return {...capacities,feet,landing,conditions,hand:1,shoe,share:null,popScale:1,travelScale:1,spinScale:1,guideScale:1,
     catchScale:1,air:true,wind:0,crosswind:0,stiffness:stockStiffness,carve:0};
 }
 
@@ -543,7 +548,7 @@ function takeoffPeaks({settings,snap,popWidth,land,at}) {
 // reaction was supplied. Keep the requested solution for diagnosis only.
 // In particular, no part of a later catch or roll-away counts as a result.
 function enforceLimits(plan) {
-  const failure=plan.joints.first;
+  const failure=plan.conditionMiss ?? plan.joints.first;
   if (!failure) return plan;
   const finish=Math.max(0,failure.time-1), land=Math.min(finish,plan.land);
   const at=(t,out)=>plan.at(Math.min(finish,t),out);
@@ -666,9 +671,14 @@ export async function loadModel(bytes,ollieSearch) {
   // Perturb the same reference effort on edited attempts. During
   // shooting, sweep the board without solving an entire rig per column.
   const spinPlans=new Map();
-  function spinning(trick) {
-    if (!spinPlans.has(trick)) {
+  function spinning(trick,conditions) {
+    // Only a changed catch preference calls for a new reference. Fixed
+    // coordinates override the resulting grip, just as in Foot setup.
+    const aims=conditions?.catch;
+    const previous=spinPlans.get(trick);
+    if (!previous || aims?.some((x,i)=>x!==previous.aims[i])) {
       const baseline=preset(trick);
+      if (aims) baseline.conditions.catch=aims;
       const {share,commands:seed}=referenceDrive(trick);
       baseline.share=share;
       // Start near the mounts. Only the first, unarticulated pass uses
@@ -694,9 +704,9 @@ export async function loadModel(bytes,ollieSearch) {
         model.obstacle=obstacleClearance(model);
         return model;
       });
-      spinPlans.set(trick,fit);
+      spinPlans.set(trick,{aims:aims?.slice(),fit});
     }
-    return spinPlans.get(trick);
+    return spinPlans.get(trick).fit;
   }
   function assemble(config,settings,{articulate=true,record,refine=false,run=solve(config)}={}) {
     const {trick}=config;
@@ -720,7 +730,7 @@ export async function loadModel(bytes,ollieSearch) {
   return (trick,settings=preset(trick),record) => {
     const plan=referenceDrive(trick);
     if (settings.share===null) settings={...settings,share:plan.share};
-    const commands=trick>=2 ? spinning(trick) : plan.commands;
+    const commands=trick>=2 ? spinning(trick,settings.conditions) : plan.commands;
     if (commands.landing) {
       const landing=commands.landing.map((grip,i)=>({...grip,...settings.landing[i]}));
       settings={...settings,landing};

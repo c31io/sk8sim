@@ -9,8 +9,10 @@ double profile(double x,double z) {
     const double kick=bend ? (x>0 ? .052 : .039)*pow(bend,1.55) : 0;
     return kick+.006*sq(z/railWidth)*(1-bend);
 }
+constexpr double endRadius=.1175;
+static double endOffset(double x) { return x-clamp(x,-.2725,.2975); }
 double halfWidth(double x) {
-    const double r=max(0,(abs(x-.0125)-.285)/.1175);
+    const double r=endOffset(x)/endRadius;
     return railWidth*sqrt(max(0,1-r*r));
 }
 

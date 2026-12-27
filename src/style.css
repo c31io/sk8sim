@@ -31,7 +31,7 @@ header { background:white; border-bottom:1px solid var(--line); }
 #tricks button { min-height:62px; background:white; gap:12px; border-radius:0; font-weight:580; font-size:clamp(13px,1.1vw,16px); letter-spacing:-.25px; white-space:nowrap; }
 #tricks button:hover { background:var(--wash); }
 #tricks[aria-busy] button { cursor:progress; }
-canvas[data-transition] ~ :is(#rider-overlay,#pushes) { visibility:hidden; }
+canvas[data-transition] ~ :is(#rider-overlay,#pushes,#condition-overlay) { visibility:hidden; }
 #tricks .pic { width:38px; flex:none; color:#838584; stroke-width:2.1; }
 #tricks :is(button:hover,[aria-pressed=true]) .pic { color:var(--ink); }
 #tricks button[aria-pressed=true] { background:var(--signal); box-shadow:inset 5px 0 var(--ink); font-weight:750; }
@@ -41,7 +41,13 @@ canvas[data-transition] ~ :is(#rider-overlay,#pushes) { visibility:hidden; }
 .stage { flex:1; min-height:390px; position:relative; isolation:isolate; background:radial-gradient(ellipse at 53% 45%,white,#f2f3f2 68%,#e8eae9); }
 canvas { width:100%; height:100%; position:absolute; inset:0; cursor:grab; touch-action:none; }
 canvas:active { cursor:grabbing; }
-#pushes, #rider-overlay { position:absolute; inset:0; width:100%; height:100%; pointer-events:none; }
+#pushes, #rider-overlay, #condition-overlay { position:absolute; inset:0; width:100%; height:100%; pointer-events:none; }
+#condition-overlay { fill:none; stroke-width:3; stroke:var(--velocity); }
+#condition-overlay .result-dot { fill:var(--velocity); stroke:white; stroke-width:2; }
+#condition-overlay .aim { stroke:var(--ink); stroke-dasharray:5 5; stroke-width:2; }
+#condition-overlay .handle { pointer-events:all; touch-action:none; cursor:grab; stroke:var(--ink); filter:drop-shadow(0 0 2px white); }
+#condition-overlay .handle.auto { stroke-dasharray:4 3; }
+#condition-overlay .handle:active { cursor:grabbing; stroke:var(--board); }
 .player { --rider:#007c72; --board:#be335f; --velocity:#2366ce; }
 #rider-overlay { fill:none; stroke:var(--rider); stroke-linecap:round; stroke-linejoin:round; stroke-width:2.5; }
 .trajectory { stroke-dasharray:1 6; opacity:.64; }
@@ -243,6 +249,21 @@ dialog p { font-size:14px; margin-top:12px; }
 [hidden] { display:none !important; }
 #panes { margin-bottom:17px; }
 #panes button { font-size:12px; }
+#panes:has(button:nth-child(4):not([hidden])) { display:grid; grid-template-columns:1fr 1fr; }
+.condition,.goal-key { display:grid; grid-template-columns:1fr 93px 78px; gap:6px; align-items:center; font-size:12px; font-variant-numeric:tabular-nums; }
+.goal-key span,.condition span { color:#2366ce; text-align:right; }
+.goal-key span:nth-child(2) { color:var(--ink); text-align:center; }
+.condition { margin-top:9px; padding:8px 5px; border:1px solid var(--line); }
+.condition:has([aria-pressed=true]) { border-color:var(--ink); box-shadow:inset 3px 0 var(--signal); }
+.condition button { justify-content:start; font-size:12px; padding:5px; text-align:left; text-decoration:underline; text-underline-offset:3px; }
+.condition select { background:white; padding:4px; border:1px solid var(--line); }
+.condition input { grid-area:2/1/3/3; min-width:0; }
+.condition span { grid-area:1/3; }
+.condition input:disabled { opacity:.4; cursor:default; }
+.condition output { text-align:right; font-weight:650; }
+#inspect-goal { width:100%; background:var(--wash); font-size:13px; padding:9px; margin:14px 0 5px; }
+#inspect-goal:enabled:hover { background:var(--signal); }
+#inspect-goal:disabled { cursor:default; color:var(--muted); }
 .check,.setting { display:flex; gap:8px; align-items:center; color:#424444; font-size:12px; }
 .check { margin-top:14px; cursor:pointer; }
 .check input { accent-color:var(--ink); width:15px; height:15px; margin:0; }

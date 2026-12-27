@@ -1,5 +1,5 @@
 import { Quaternion, Vector3 } from 'three/webgpu';
-import { mount, profile } from './geometry.js';
+import { innerBolt, mount, profile } from './geometry.js';
 
 const phases=[.1,.5,.9]; // same support knots as collocate()
 const orientation=new Quaternion(), normal=new Vector3();
@@ -221,7 +221,10 @@ export function spinFlight(trick,seed,evaluate) {
       // No separate descent stroke: favor catching over the trucks so
       // neither shoe has to shift for the landing impulse.
       r.push(f.pitch/.11);
-      for (const grip of commands.landing) r.push((grip.x-mount)/.05);
+      for (let i=0;i<2;i++) {
+        const aim=settings.conditions.catch[i];
+        if (aim!=null) r.push((commands.landing[i].x-aim)/(mount-innerBolt));
+      }
     }
     if (shove) {
       // Stop the half-turn, not the other two axes. Keep the early

@@ -138,6 +138,8 @@ export async function createView(canvas, selectCamera) {
   const drawPushes = pushOverlay(pushes);
   const rider=document.querySelector('#rider-overlay');
   const drawRider=riderOverlay(rider);
+  const conditions=document.querySelector('#conditions');
+  let drawConditions;
   let azimuth, elevation, width, height, current, time, onPresented;
   let skater,angle,showFeet=true;
   const pants=document.querySelector('#safety-pants');
@@ -182,7 +184,7 @@ export async function createView(canvas, selectCamera) {
     const showRider=!rider.hasAttribute('hidden');
     const full=skater?.mesh.visible;
     let lift=0,body;
-    if (soles[0].visible || showRider) {
+    if (soles[0].visible || showRider || !conditions.hidden) {
       // Cloth sampling also poses the rig; do it before obtaining the
       // destination pose from the recording's reusable sample buffers.
       if (full) skater.prepare(time);
@@ -222,6 +224,7 @@ export async function createView(canvas, selectCamera) {
     stage.render(frame,azimuth,full);
     if (showRider) drawRider(camera,width,height,current,frame,time,body);
     drawPushes(camera,width,height,frame,current,time);
+    drawConditions?.(camera,width,height,time,body,soles,board);
     canvas.dataset.backend = 'webgpu';
     // A blended frame still shows the previous pose. Commit the selection
     // on the first complete draw, including a seek that ends the blend.
@@ -258,6 +261,7 @@ export async function createView(canvas, selectCamera) {
   setView('3D');
   return {
     setView,
+    setConditions(drawOverlay) { drawConditions=drawOverlay; },
     get hasSkater() { return !!skater; },
     setup(result,ready) {
       stopBlend();

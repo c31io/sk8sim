@@ -10,7 +10,7 @@ namespace rider::projection {
 // span; head mass follows the neck rotation to the PMX head pivot.
 constexpr double head=.081, arms=.10, neckLoad=.497*.54+head, waistLoad=neckLoad+arms;
 constexpr double thighLoad=thighShare/2+shinShare+footShare, shinLoad=shinShare/2+footShare;
-V pivot,chestMoment,footOffset,sockets[2],clavicles[2],setupPlane,flickPlane;
+V pivot,chestMoment,footOffset,sockets[2],clavicles[2];
 double distal,foreMoment,upperMoment,half;
 auto &root=pose.root, &waistArm=pose.waistArm;
 auto &chest=pose.chest, &pelvis=pose.pelvis;
@@ -28,7 +28,8 @@ double mobility[8];
 Q travel;
 bool planning,overhead,refining,ollie,flip,kick,shove;
 int pass;
-double popPhase,popAlignment,bone,coordination,kickWidth,ready,braced,flick,followThrough;
+double popPhase,popAlignment,bone,coordination,kickWidth,ready,flick,followThrough;
+bool followKnot;
 double lowArm,highArm,minArmSpan,openingWeight,popLoad,brace,lift;
 V loadAxis,pad,acrossPush,flickForce;
 
@@ -44,7 +45,7 @@ void angle(Param& p,double low,double high,double weight) {
 void init() {
     planning=overhead=refining=ollie=flip=kick=shove=false;
     pass=0;
-    popPhase=popAlignment=bone=coordination=kickWidth=ready=braced=flick=followThrough=0;
+    popPhase=popAlignment=bone=coordination=kickWidth=ready=flick=followThrough=0;
     lowArm=highArm=openingWeight=popLoad=brace=lift=0;
     travel.identity();
     loadAxis=pad=acrossPush=V();
@@ -65,8 +66,6 @@ void init() {
         clavicles[i].copy(sockets[i]).sub(V().subVectors(bind.clavicle[i],bind.waist));
     }
     half=bind.hip[0].distanceTo(mid);
-    setupPlane.set(cos(21*rad),0,-sin(21*rad));
-    flickPlane.set(cos(66*rad),0,-sin(66*rad));
 
     // Prefer opening the arms as planned. In particular, don't balance
     // a low tuck by folding both arms down through the knees.
@@ -457,7 +456,7 @@ int kneeSpacing(int row,double ground) {
     // Keep the knees apart while both shoes are braced. Once off the
     // grip a vertical stagger can supply the same clearance.
     bool loaded=(kick || shove) && ground>0 && delta.x<stance;
-    // A flick needs a knee lead, not a split. Prefer staying
+    // Resist a split during the flick. Prefer staying
     // within the planted stance as the rear leg folds. Don't fight
     // the vertical separation as the tail drops away.
     bool spread=kick && d>kickWidth;
@@ -477,16 +476,37 @@ int kneeSpacing(int row,double ground) {
     r[row]=weight*(spread ? d-kickWidth : loaded ? delta.x-stance : d-clearance);
     return row+1;
 }
-// The overhead reference measures pelvis centre to knee, not hip socket
-// to knee. Leave the pose free inside each one-sided bound.
-int guideHeading(int row,Link& l,const V& axis,double side,double weight) {
-    if (!weight || side*V().addVectors(l.offset,l.thigh).dot(axis)<=0) return row;
-    direction(row,l,l.thigh,axis,-l.offset.dot(axis),weight);
-    V along{};
-    along.crossVectors(l.offset,axis).multiplyScalar(weight);
-    open.jac[row]=along.y;
-    hike.jac[row]=hike.axis.dot(along);
-    return row+1;
+// A single task-space observation, not an angle track. The station is
+// relative to COM; the knee-to-corner vector cancels root translation.
+// For an equality, update the Lagrange multiplier on the dense grid.
+int followGoal(int row,Link& l) {
+    Settings& s=model.settings;
+    const V tip(toe.x*s.shoe,0,toe.z*s.shoe);
+    const double weight=refining ? 10 : 4;
+    auto residual=[&](Goal& goal,double error) {
+        if (refining && goal.mode==2) goal.dual+=.5*error;
+        r[row]=error+goal.dual;
+        scaleRows(row,row+1,weight);
+        ++row;
+    };
+    if (s.depth.mode) {
+        V arm=tip;
+        if (l.rollRoom) arm.sub(l.pad);
+        arm.applyQuaternion(l.foot);
+        Param& h=*l.station[2];
+        clearRow(row);
+        h.jac[row]=1;
+        for (Param* p:l.boot) p->jac[row]=V().crossVectors(p->axis,arm).y;
+        residual(s.depth,h.value+(l.rollRoom ? l.pivot.y : 0)+arm.y+s.depth.target);
+    }
+    if (s.lead.mode) {
+        V arm=V(tip).sub(l.rig.offset).applyQuaternion(l.foot);
+        clearRow(row);
+        for (Param* p:l.chain) if (p!=&l.flex) p->jac[row]=V().crossVectors(p->axis,l.shin).x;
+        for (Param* p:l.boot) p->jac[row]+=V().crossVectors(p->axis,arm).x;
+        residual(s.lead,l.shin.x+arm.x+s.lead.target);
+    }
+    return row;
 }
 int flickStyle(int row) {
     Link &lead=links[0], &rear=links[1];
@@ -519,16 +539,6 @@ int flickStyle(int row) {
                 p->jac[row]=2*weight*u/limit;
                 r[row++]=weight*u*u;
             }
-        }
-        row=guideHeading(row,lead,setupPlane,1,braced);
-        row=guideHeading(row,lead,flickPlane,-1,.75*flick);
-        // Let the knee lead the toe, not just the ankle. Include the
-        // lever that rotates independently of the shin as the shoe banks.
-        if (flick) {
-            V corner(toe.x*model.settings.shoe,0,toe.z*model.settings.shoe);
-            corner.sub(lead.rig.offset).applyQuaternion(lead.foot);
-            row=direction(row,lead,lead.shin,X,-.36+.54*followThrough-corner.x,flick);
-            for (Param* p:lead.boot) p->jac[row-1]+=flick*V().crossVectors(p->axis,corner).x;
         }
         return row;
     }
@@ -820,6 +830,7 @@ void planRows(int start,int rows,double free,double ground) {
         }
     }
     if (flip) rows=flickStyle(rows);
+    if (followKnot && links[0].freedom) rows=followGoal(rows,links[0]);
     rows=recoverStance(rows);
     rows=kneeSpacing(rows,ground);
     for (Link& l:links) rows=contact::clearRail(l,rows,r);

@@ -31,6 +31,10 @@
             <circle class="board-dot" r="5"/><circle class="rider-dot" r="7"/>
             <path class="rider-l"/><path class="board-l"/>
           </svg>
+          <svg id="condition-overlay" role="img" aria-label="Recorded distance and draggable condition target" hidden>
+            <path class="measured"/><path class="aim"/>
+            <circle class="result-dot" r="5"/><circle class="handle" r="11"/>
+          </svg>
           <div class="title"><h1></h1><p id="description"></p></div>
           <div class="tools">
             <div id="display" class="group" role="group" aria-label="Rider view"></div>
@@ -136,6 +140,18 @@
             <label class="check"><input type="checkbox" id="air" checked> Air · 1.225 kg/m³</label>
             <div id="wind"></div>
           </div>
+          <div id="conditions" hidden>
+            <div class="goal-key"><b>Kickflip</b><span>Mode</span><span id="goal-results">Recorded</span></div>
+            <h3>Flick follow-through</h3>
+            <p>Outer toe below the skater’s center of mass. Positive lead puts the knee ahead of that toe.</p>
+            <div id="follow-goals"></div>
+            <h3>Catch over the trucks</h3>
+            <p>Distance from deck center toward each end. The feet hold these positions through landing.</p>
+            <div id="catch-goals"></div>
+            <button id="inspect-goal"></button>
+            <p>Select a measurement, then drag its ring on the board view. A solid dot marks the recorded result. Dragging in Auto starts a preference.</p>
+            <p>Auto sets no goal. Preferred can compromise. Fixed requires the target. Edits apply together on Solve.</p>
+          </div>
           <div class="actions">
             <button id="revert">Reset inputs</button>
             <span id="solve-status" role="status"></span>
@@ -152,7 +168,11 @@
     <form method="dialog"><button title="Close" aria-label="Close"><i data-lucide="x"></i></button></form>
     <h2 id="notes-title">Model notes</h2>
     <p>These are approximate inputs for one possible trajectory, not measured technique or coaching advice. The skater is 155 cm and 40 kg. The board travels nose first on smooth ground. Regular leads with the left foot. Goofy leads with the right, mirroring the same motion and loads. Foot edits follow the front and back roles.</p>
-    <p>Edit Foot setup or Inputs &amp; air, then select Solve to apply the changes together. Until then, playback and measurements show the last solved run. Reset inputs leaves changes pending. Switching tricks keeps pending edits with their trick. Find softest landing setup automatically applies all pending edits and updates playback if it finds a supported landing.</p>
+    <p>Edit Foot setup, Inputs &amp; air or kickflip Conditions, then select Solve to apply the changes together. Until then, playback and measurements show the last solved run. Reset inputs leaves changes pending. Switching tricks keeps pending edits with their trick. Find softest landing setup automatically applies all pending edits and updates playback if it finds a supported landing.</p>
+    <h3>Kickflip conditions</h3>
+    <p>Select a measurement to seek to it. The solid dot is the result; the dashed line and ring show the target. Drag along the measurement axis or use the slider. Auto removes the goal. Preferred trades it against the other objectives. Fixed tests a required value, not a guarantee that the attempt will work.</p>
+    <p>Flick measurements are taken one fifth of the way from toe-off to the guide catch, or toward the end of flight if it misses. Toe depth is vertical distance below the rider’s center of mass. Knee lead measures how far the knee is ahead of the outside toe along the original travel direction. A fixed miss by more than 1 mm stops playback before that sample. Inspect requested motion to see the rejected fit.</p>
+    <p>Preferred catch distances change the reference fit. Fixed uses the same longitudinal override as Foot setup → Landing, without changing the reference effort. Neither a fixed position nor a preferred one guarantees the board will be caught. The measured distances are shown at touchdown.</p>
     <h3>Rider views</h3>
     <p>Skater uses the model’s original skeleton. The hips, spine and limbs move together to keep the estimated center of mass on the path set by the forces. The mass distribution is an estimate, not a measurement of the mesh. The arms open on takeoff, rise beside the chest as the knees absorb the landing and relax as the rider stands. The tail follows the waist. Sleeves and ribbons respond to motion, gravity and airflow. Their motion is visual only and adds no forces to the rider. Legs shows the simulated joints as colored links. Feet shows just the shoes and board. Use the footprints button to hide the shoes for a board-only view.</p>
     <h3>Skater dynamics</h3>
@@ -200,7 +220,7 @@
     <p>The 2.25 kg board starts at 3.6 m/s on smooth ground. The solver integrates linear and angular momentum at 2 kHz. Wheel and wood contacts apply impact, friction and rolling resistance. The wheels are rounded ground contacts, not independent spinning bodies. The grid is a distance reference.</p>
     <p>Hippie jumps start with both feet over the bolts. The guide shoe’s leading edge starts 3 cm behind the inner mounting holes for ollies and flips, 6 cm behind for pop shove-its. The scoop starts as far back on the tail as an ollie, with the ball of the foot 1 cm heel-side for frontside or toe-side for backside.</p>
     <p>The popping knee and ankle have no prescribed angles at tail strike. The fit favors short moment arms under load. On ollies and flips it trades a stronger snap against the longer two-foot push, estimating joint effort from a reference motion while staying close to the board’s reference speed upward and pitch momentum at toe-off. The toe can leave before the wood hits the ground. For a push that ends there rather than continuing into a scoop, the fit favors keeping the toe in line with the shin through follow-through. This is a soft preference, not a force on the board.</p>
-    <p>On a kickflip the guide shoe presses the pocket with the outside corner of the toe for 24 ms. The fit weighs ankle torque and speed while allowing the ankle to bend and bank and the shin to twist. Once the toe leaves, the fit discourages holding the ankle near its limits. The knee leads the toe into the flick and the fit favors catching over the trucks. These technique goals and the pressure path are inputs.</p>
+    <p>On a kickflip the guide shoe presses the pocket with the outside corner of the toe for 24 ms. The fit weighs ankle torque and speed, discourages holding the free ankle near its limits and leaves the knee heading free. The preset prefers a downward follow-through and catches over the trucks. It does not require the knee to lead. The pressure path, outward shoe reach estimate, rear-first catch strategy and arm opening remain technique assumptions.</p>
     <p>On a heelflip, the ball of the popping foot sits 40 mm toward the heels and the guide ball 70 mm toward the toes. The rear toes and guide midsole press on opposite sides of the centerline during the shared drive. The stagger mirrors with the rider.</p>
     <p>On a pop shove-it, push down first, then sweep the tail heel-side for backside or toe-side for frontside as the wheels unload. The frontside preset starts with the rear toes 10° toward the nose. The rear knee uses the same range as in the other tricks. The guide foot checks the rising nose and catches the flat deck near the apex. The rear foot settles as the other truck arrives without a second shove.</p>
     <p>The shove-it fit varies pop pressure, release duration and forward push together with the sweep and catch. Wheel contact determines when the trucks unload. The fit estimates knee and ankle effort throughout the push using the initial articulated motion.</p>

@@ -6,6 +6,7 @@ import { preset, tricks } from './model.js';
 import { simulations } from './simulations.js';
 import { leadingEdge } from './sole.js';
 import { createView } from './view.js';
+import { conditionEditor } from './conditions.js';
 import { momentumPlots } from './rider.js';
 import { effortProfile } from './effort.js';
 import { boardTrack } from './impacts.js';
@@ -132,7 +133,11 @@ function showPositions(model,landed) {
 }
 
 const names={kneeTorque:'Knee torque',ankleTorque:'Ankle torque',kneeSpeed:'Knee speed',ankleSpeed:'Ankle speed'};
-function reason({side,key,demand,limit,time}) {
+function reason({side,key,demand,limit,time,target,actual}) {
+  if (target!==undefined) {
+    const name=key==='depth' ? 'toe depth' : 'knee lead';
+    return `Fixed ${name} missed · ${(1000*actual).toFixed(1)} vs ${Math.round(1000*target)} mm at ${time} ms`;
+  }
   const unit=key.endsWith('Speed') ? 'rad/s' : 'N·m';
   return `${side} ${names[key].toLowerCase()} · ${demand.toFixed(1)} > ${limit} ${unit} at ${time} ms`;
 }
@@ -363,10 +368,11 @@ function breakdown(m, seek) {
     phases.push([Math.round((m.release+m.land)/2), 'Clear', 'The unloaded deck keeps rolling under the jump.']);
   }
   if (m.trick===1) phases.sort((a,b)=>a[0]-b[0]);
-  const label = m.requested ? 'Joint limit' : bite!==null && bite<=m.land ? 'Wheel bite' : !pop ? 'Rolling' : !m.airborne ? 'No launch' : m.inFlight ? 'Still airborne' : m.wheels ? 'Wheel contact' : 'Deck contact';
+  const label = m.requested ? (m.conditionMiss ? 'Condition missed' : 'Joint limit') :
+    bite!==null && bite<=m.land ? 'Wheel bite' : !pop ? 'Rolling' : !m.airborne ? 'No launch' : m.inFlight ? 'Still airborne' : m.wheels ? 'Wheel contact' : 'Deck contact';
   if (m.requested) {
     while (phases.length && phases.at(-1)[0]>=m.finish) phases.pop();
-    phases.push([m.finish,label,reason(m.joints.first)]);
+    phases.push([m.finish,label,reason(m.conditionMiss ?? m.joints.first)]);
   } else if (m.landing) {
     const {feet,rolling,distance,speed}=m.landing;
     const location = f => `${Math.round(Math.abs(f.x)*1000)} mm toward ${f.x>0?'nose':'tail'}`;
@@ -440,8 +446,12 @@ async function init() {
   const nav=$('#tricks'), loading=$('#loading');
   const selectTrick=buttonGroup('#tricks',tricks,changeTrick,pictogram);
   const selectPose = buttons('#poses',['Takeoff','Landing'],i=>skip(i ? model.land : 0));
-  buttons('#panes',['Energy','Foot setup','Inputs & air'],i=>{
-    ['#energy','#placement','#drives'].forEach((id,j)=>$(id).hidden=i!==j);
+  buttons('#panes',['Energy','Foot setup','Inputs & air','Conditions'],i=>{
+    ['#energy','#placement','#drives','#conditions'].forEach((id,j)=>$(id).hidden=i!==j);
+    if (i===3) {
+      conditions.setup(settings,model);
+      conditions.open();
+    } else $('#condition-overlay').setAttribute('hidden','');
     if(i===1) {
       setDisplay('Feet');
       skip(landed ? model.land : 0);
@@ -464,6 +474,16 @@ async function init() {
     createView($('canvas'), name => selectCamera(views.indexOf(name))),
   ]);
   const panel=$('#rider-panel');
+  const conditions=conditionEditor(()=>{
+    edited('#conditions');
+    if (landed) controls(true);
+  },(flick,time)=>{
+    setDisplay(flick ? 'Legs' : 'Feet');
+    if (time!=null) skip(time);
+    if (!flick && $('#feet').getAttribute('aria-pressed')==='false') $('#feet').click();
+    view.setView(flick ? 'Side' : 'Top');
+  });
+  view.setConditions(conditions.draw);
   const defaultShares=[];
   let model, curve, phase, momenta, frame = 0, ms = 0, previous, landed=false, canEditLanding=false;
   const slider = $('#time');
@@ -607,6 +627,8 @@ async function init() {
   $('#revert').onclick=()=>{
     settings=preset(trick);
     controls();
+    conditions.setup(settings,model);
+    if (!$('#conditions').hidden) conditions.open();
     edited();
   };
   // Test the same inputs, in ascending order: changing the stiffness can
@@ -642,7 +664,7 @@ async function init() {
   const preview=$('#preview'), capacity=$('#capacity');
   preview.onchange=()=>present(recording);
   capacity.onclick=()=>{
-    const t=model.joints.first.time;
+    const t=(model.conditionMiss ?? model.joints.first).time;
     if (!preview.checked) {
       preview.checked=true;
       present(recording);
@@ -687,7 +709,10 @@ async function init() {
     track=null;
     if (switching) controls();
     else if (group==='#stance' || landed) controls(true);
-    const limit=model.joints.first;
+    $('#panes button:last-child').hidden=!settings.conditions;
+    if (!settings.conditions && !$('#conditions').hidden) $('#panes button').click();
+    conditions.setup(settings,model);
+    const limit=model.conditionMiss ?? model.joints.first;
     $('#joint-status').classList.toggle('exceeded',!!limit);
     capacity.disabled=!limit;
     capacity.textContent=limit ? `${preview.checked?'Requested only':'Stopped'} · ${reason(limit)}` : 'Within joint limits';
@@ -712,6 +737,10 @@ async function init() {
     phase = breakdown(model,skip);
     if (group==='#stance') {
       seek(ms,true);
+      return;
+    }
+    if (!$('#conditions').hidden && conditions.time!=null) {
+      skip(conditions.time,true);
       return;
     }
     const previewLanding=group==='#positions' && landed && canEditLanding;

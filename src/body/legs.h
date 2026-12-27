@@ -4,7 +4,7 @@
 namespace rider {
 namespace legs {
 static V ankleOffset;
-static double stance,kick,shortest,longest,minCos,maxCos;
+static double stance,shortest,longest,minCos,maxCos;
 static int pop;
 static double reach(double c) { return sqrt(sq(thigh)+sq(shin)+2*thigh*shin*c); }
 
@@ -21,7 +21,7 @@ static V pelvis(const Frame& f,double hand,double soleHeight) {
 
 struct Swing {
     V hipAxis,facing;
-    double fold,load,sweep,thrust,returning;
+    double fold,thrust,returning;
 
     void setHipAxis(double tilt) {
         const double width=halfPelvis*cos(tilt);
@@ -36,11 +36,6 @@ struct Swing {
         V delta(facing.x+splay*facing.z,.35*fold,facing.z-splay*facing.x);
         V pole(side*.21,1-.65*fold,.47);
         pole.addScaledVector(delta.applyQuaternion(inverse),1.55);
-        // Lead the flick with the knee, then let the toe or heel pass it.
-        if (kick && side*hand!=end) {
-            if (load) pole.lerp(delta.set(0,.72,hand*2).applyQuaternion(inverse),load);
-            if (sweep) pole.lerp(delta.set(-end*2,1.788,hand*.32).applyQuaternion(inverse),sweep);
-        }
         if (thrust && side*hand!=end) pole.lerp(delta.set(end*.4,.4,hand).applyQuaternion(inverse),.4*thrust);
         return pole;
     }
@@ -148,7 +143,6 @@ void initLegs() {
     const Foot& left=settings.feet[0];
     const Foot& right=settings.feet[1];
     stance=(left.angle-right.angle)*rad/2-.4*atan2(settings.hand*(left.z-right.z),abs(left.x-right.x));
-    kick=model.trick==2 ? min(1,settings.spinScale) : 0;
     pop=model.end*settings.hand>0 ? 0 : 1;
 }
 
@@ -175,14 +169,9 @@ void posture(Body& body,Sole* feet,const Frame& f,double time) {
     const double follow=ease((t-64)/135);
     const double ahead=hand*((l.x+r.x)/2-body.center.x);
     const double stagger=atan2(hand*(l.z-r.z),max(2*halfPelvis,hand*(l.x-r.x)));
-    // Transfer onto the reaching hip before the snap. Unwind the
-    // pelvis sooner than the shoe so the kick can follow through.
-    swing.load=kick*(1-ease((t+190)/105));
-    const double sweep=kick*ease((t+86)/134)*(1-ease((t-103)/135));
-    swing.sweep=sweep;
     const V& guide=end*hand<0 ? l : r;
     swing.thrust=trick==3 ? ease((-end*(guide.x-body.center.x)-.24)/.21) : 0;
-    const double yaw=stance*(1-ease((t+120)/110))-end*hand*.14*sweep+
+    const double yaw=stance*(1-ease((t+120)/110))+
         follow*((bone ? .80 : .24)*atan(ahead/.32)-.14*stagger);
     swing.facing.set(hand*sin(yaw),0,hand*cos(yaw));
     double tilt=0;
@@ -193,7 +182,7 @@ void posture(Body& body,Sole* feet,const Frame& f,double time) {
         // Rotate about the midsole at ankle height. Translating straight
         // over the toes re-flexes the ankles mid-push. Release the hinge
         // as the kicking hip opens and the feet unload.
-        const double hinge=.28*(1-sweep)*(1-ease((t+8)/115));
+        const double hinge=.28*(1-ease((t+8)/115));
         if (hinge) {
             const double c=cos(hinge), s=sin(hinge);
             const double h=f.riderY+arm.y-f.y-.083, offset=hand*arm.z+.2*shoe;
@@ -237,8 +226,7 @@ void posture(Body& body,Sole* feet,const Frame& f,double time) {
         body.pelvis.z+=hand*(.03*swing.fold-.44*shoe*ease((t+150)/85)*unwind);
     }
     swing.setHipAxis(tilt);
-    body.pelvis.x-=end*.14*sweep;
-    body.pelvis.y-=.10*swing.fold+.083*sweep;
+    body.pelvis.y-=.10*swing.fold;
     if (bone || !end) {
         // As both feet reach down together retain a heelward hip offset
         // proportional to reach. Blend back into the squat under load.

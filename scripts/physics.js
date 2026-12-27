@@ -173,8 +173,7 @@ function gripRatio(f,side) {
   return force.addScaledVector(normal,load).length()/load;
 }
 
-// Project the two reference markers, not the anatomical knee angle:
-// pelvis to knee from above, knee to outside toe from the side.
+// Track the free hinge, thigh opening and actual contact corner separately.
 function checkKick(m,id) {
   const i=m.feet.findIndex(f=>!f.pop), hand=m.settings.hand;
   const corner=new Vector3((i?-1:1)*toe.x,0,toe.z).multiplyScalar(m.settings.shoe);
@@ -186,12 +185,12 @@ function checkKick(m,id) {
       tip,
       heading:deg*Math.atan2(axis.z,-axis.x),
       top:deg*Math.atan2((pelvis.x-knee.x)*m.end,(knee.z-pelvis.z)*hand),
-      side:deg*Math.atan2(knee.y-tip.y,(knee.x-tip.x)*-m.end),
+      lead:(knee.x-tip.x)*-m.end,
       ankle:body.legs[i].bend*deg, legYaw:body.legL.y, upperYaw:body.upperL.y
     };
   }
   const off=m.strike+24, flight=m.landing.feet[i].plant-off;
-  const setup=sample(0), drive=sample(m.snap), pop=sample(330), release=sample(m.release);
+  const setup=sample(0), release=sample(m.release);
   const lead=sample(Math.round(off+.15*flight));
   const exit=sample(Math.round(off+.24*flight)), through=sample(Math.round(off+.48*flight));
   let previous;
@@ -210,11 +209,10 @@ function checkKick(m,id) {
   }
   assert.ok(Math.abs(lead.ankle-release.ankle)>5 && Math.abs(through.ankle)<Math.abs(lead.ankle),
     `${id}: guide ankle must articulate after toe-off and unwind toward the catch`);
-  assert.ok(drive.heading<25 && pop.heading<30 && release.heading<40 && exit.heading>60,
-    `${id}: turn the guide knee forward in the air, not during the push`);
-  assert.ok(setup.top>10 && setup.top<25 && lead.top>60 && lead.top<90,`${id}: open the guide thigh`);
-  assert.ok(lead.side>45 && lead.side<75 && exit.side>lead.side && exit.side<90 &&
-    through.side>90 && through.side<110,`${id}: knee must lead the toe, then let it pass`);
+  assert.ok(lead.top>setup.top && through.top<lead.top,`${id}: open the guide thigh and recover`);
+  const follow=sample(m.flickTime);
+  near(follow.lead,m.flick.lead);
+  near(m.at(m.flickTime).riderY-follow.tip.y,m.flick.depth);
   assert.ok(Math.abs(exit.legYaw-through.legYaw)>.1,`${id}: leg sweep must exchange angular momentum`);
   near(exit.legYaw+exit.upperYaw,through.legYaw+through.upperYaw,.25);
 }
@@ -1720,6 +1718,45 @@ console.log(`BS shove-it: largest displayed grip change ${maxStep.toFixed(2)}° 
   for (let t=Math.ceil(m.strike);t<m.strike+flick.width;t++)
     peak=Math.max(peak,gripRatio(fast.at(t),'left'));
   near(peak,.8,1e-6);
+}
+{
+  // A follow-through edit changes the rider, not the calibrated board
+  // impulses. Test the free, preferred and required results independently.
+  const p=preset(2);
+  p.conditions.depth.mode='auto';
+  const free=attempt(2,p);
+  assert.ok(free.landing && free.flick.lead<0);
+  p.conditions.depth.mode='preferred';
+  p.conditions.lead.mode='preferred';
+  const style=attempt(2,p);
+  assert.ok(style.landing && style.flick.depth>free.flick.depth && style.flick.lead>0);
+  near(style.roll,free.roll);
+  assert.equal(style.catchTime,free.catchTime);
+  const t=Math.round(style.strike+24+.48*(style.landing.feet[0].plant-style.strike-24));
+  const knee=checkBody(style,t).legs[0].knee;
+  const tip=new Vector3(toe.x,0,toe.z).multiplyScalar(p.shoe).applyQuaternion(joints[0].quaternion).add(joints[0].position);
+  assert.ok(tip.x>knee.x,'toe passes the leading knee during recovery');
+  p.conditions.depth.mode=p.conditions.lead.mode='fixed';
+  const fixed=attempt(2,p);
+  assert.ok(fixed.landing);
+  near(fixed.flick.lead,p.conditions.lead.target,.001);
+  near(fixed.flick.depth,p.conditions.depth.target,.001);
+  p.conditions.depth.target=.85;
+  const missed=attempt(2,p);
+  assert.ok(!missed.landing && missed.requested && missed.conditionMiss);
+  assert.equal(missed.finish,missed.flickTime-1);
+  const stance=preset(2);
+  stance.conditions.catch[0]=null;
+  const automatic=attempt(2,stance);
+  stance.conditions.catch[0]=.22;
+  const preferred=attempt(2,stance);
+  assert.ok(preferred.settings.landing[0].x>automatic.settings.landing[0].x,'front aim influences the catch fit');
+  stance.landing[0].x=.20;
+  const override=attempt(2,stance);
+  near(override.settings.landing[0].x,.20);
+  near(override.settings.landing[1].x,preferred.settings.landing[1].x);
+  stance.spinScale=0;
+  assert.equal(attempt(2,stance).catchTime,null,'a changed catch aim cannot rescue a disabled flick');
 }
 const custom=preset(2);
 custom.spinScale=0;

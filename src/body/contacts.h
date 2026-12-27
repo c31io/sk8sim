@@ -238,25 +238,52 @@ void derivative(Link& l,const V& axis,V& out) {
     if (model.drag && l.freedom) out.addScaledVector(normal,-lever.crossVectors(axis,l.lever).dot(normal));
 }
 
-// During the first quarter turn the rising rail can reach either
-// free shoe, even when its ball has already cleared the deck. Linearize
-// clearance at the nearest rim point about the current shoe pivot.
+// A free shoe can pass from grip to graphic side only around the edge.
+// At the crossing use the outward normal of the rounded planform, not
+// a face normal that changes sign halfway through a turn.
+double edgeGap(const Link& l,V& lever,V& outward) {
+    V origin=l.ball;
+    origin.y-=frameY;
+    origin.applyQuaternion(inverse);
+    const Q relative=Q().multiplyQuaternions(inverse,l.foot);
+    const double shoe=model.settings.shoe;
+    double gap=0;
+    for (const RimPoint& p:rim) {
+        V arm((l.i ? -1 : 1)*p.x*shoe,0,p.z*shoe);
+        arm.applyQuaternion(relative);
+        const V point=V(origin).add(arm);
+        const double height=abs(point.y-profile(point.x,point.z));
+        if (height>=.030) continue;
+        const double x=endOffset(point.x);
+        const double radius=hypot(x/endRadius,point.z/railWidth);
+        const double d=(railWidth*(radius-1)-.008)*ease((.030-height)/.016);
+        if (d<gap) {
+            gap=d;
+            lever=arm;
+            outward.set(x/sq(endRadius),0,point.z/sq(railWidth)).normalize().applyQuaternion(deck);
+        }
+    }
+    return gap;
+}
+
+// Linearize clearance at the nearest rim point about the shoe pivot.
 int clearRail(Link& l,int row,double* r) {
-    if (!flip || abs(frameRoll)>pi/2) return row;
+    if (!flip) return row;
     const bool corner=!heelFlip && !l.i && l.rollRoom;
     if (!l.freedom && !corner) return row;
     // The rising rail needs full sole clearance well before the leg
     // finishes releasing its contact constraint.
     const double clearance=max(corner ? .0013 : 0,.008*min(1,4*l.freedom));
-    V lever{};
-    const double gap=rimClearance(l.ball,l.foot,inverse,frameY,l.i ? -1 : 1,model.settings.shoe,&lever,true)-clearance;
+    V lever{},outward=normal;
+    const double gap=abs(frameRoll)>pi/2 ? edgeGap(l,lever,outward) :
+        rimClearance(l.ball,l.foot,inverse,frameY,l.i ? -1 : 1,model.settings.shoe,&lever,true)-clearance;
     if (gap>=0) return row;
     lever.applyQuaternion(deck);
     if (l.rollRoom) lever.sub(V(l.pad).applyQuaternion(l.foot));
-    lever.cross(normal);
+    lever.cross(outward);
     for (Param* p:params) p->jac[row]=0;
     const double weight=corner ? 24 : 6;
-    for (Param* p:l.station) p->jac[row]=weight*p->axis.dot(normal);
+    for (Param* p:l.station) p->jac[row]=weight*p->axis.dot(outward);
     for (Param* p:l.boot) p->jac[row]=weight*p->axis.dot(lever);
     r[row]=weight*gap;
     return row+1;

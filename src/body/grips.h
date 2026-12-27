@@ -534,15 +534,15 @@ struct Plan {
             // roll angle of the still-flipping deck underneath it.
             if (!flip) out.quaternion.slerp(Q().multiplyQuaternions(q,grip.quaternion),align);
         }
-        if (flick) {
-            // On a high jump the toe/heel drives down relative to the
+        if (flick && !g.kick) {
+            // On a high jump the heel drives down relative to the
             // rising skater. Holding it near the floor locks the knee.
             const double progress=ease(u/.24)*(1-ease((u-.24)/.33));
             const double offset=V(tip).applyQuaternion(out.quaternion).y;
             const double rise=f.riderY-releaseY;
             const double strength=min(1,abs(flick));
             out.position.y=mix(out.position.y,tipHeight-.05-offset+rise,progress*strength);
-            if (!g.kick) out.position.y+=.145*strength*ease((u-.18)/.19)*(1-ease((u-.37)/.31));
+            out.position.y+=.145*strength*ease((u-.18)/.19)*(1-ease((u-.37)/.31));
         }
         // Keep the other shoe clear while the first one arrests the
         // rotation. Both ends of this tuck follow solved contact times.
