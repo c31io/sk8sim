@@ -10,7 +10,7 @@ import { axleX, boltOffset, halfWidth, innerBolt, mount, outerBolt, profile, rai
 import { Quaternion, Vector3 } from 'three/webgpu';
 import { rim, forefoot, toe } from '../src/sole.js';
 import { steadyGrip } from '../src/pushes.js';
-import { stockStiffness, proofLoad, progression, wheelGap } from '../src/trucks.js';
+import { stockStiffness, wheelGap } from '../src/trucks.js';
 
 const bytes = await readFile('public/physics.wasm');
 const solve = await dynamics(bytes);
@@ -964,18 +964,35 @@ near(supportMargin(rotated),.01);
 near(supportMargin({...rotated,riderX:1.09}),-.014);
 near(supportMargin({...rotated,riderZ:2-axleX-.03}),-.03);
 
-// Load the outboard wheel at the proof force. One step softer must miss
-// the specified margin. This is independent of the fitted shoe curves.
-function proofGap(k) {
-  let q=.2;
-  for (let i=0;i<8;i++) {
-    const force=proofLoad*.076;
-    q-=(k*q*(1+progression*q*q)-force*Math.cos(q))/(k*(1+3*progression*q*q)+force*Math.sin(q));
+// Replay through compression with two straight-down loads on one rail.
+// No planted-shoe controller: it would move the pressures back inboard.
+// This tests clearance, not the ability to balance outside the wheel track.
+function railLanding(jump,stiffness,z) {
+  const {land,riderMass}=jump;
+  const width=jump.landing.rolling-land, start=land+.5;
+  const peak=-riderMass*jump.at(land).riderVy*1000*Math.sin(Math.PI/(4*width));
+  const pulses=jump.pulses.slice();
+  for (const foot of [0,1]) {
+    const x=foot ? -mount : mount, point=[x,.024+profile(x,z),z];
+    pulses.push({foot,start,width,point,force:[0,-riderMass*9.81/2,0],flat:true},
+      {foot,start,width,point,force:[0,-peak,0]});
   }
-  return wheelGap(q);
+  const run=solve({...jump,pulses,stiffness,duration:land+width}), frame={};
+  let gap=Infinity;
+  for (let t=land;t<=run.duration;t++) gap=Math.min(gap,run.at(t,frame).clearance);
+  return gap;
 }
 near(wheelGap(0),.022);
-assert.ok(proofGap(stockStiffness)>=.001 && proofGap(stockStiffness-5)<.001);
+const proofJump=attempt(0);
+for (const z of [-railWidth,railWidth]) {
+  const gap=railLanding(proofJump,stockStiffness,z);
+  console.log(`Hippie jump, rail ${z*1000} mm: minimum wheel gap ${(gap*1000).toFixed(3)} mm.`);
+  assert.ok(gap>0,'same-rail landing must not bite');
+}
+for (let k=5;k<stockStiffness;k+=5) {
+  assert.ok(railLanding(proofJump,k,railWidth)<=0 || railLanding(proofJump,k,-railWidth)<=0,
+    `${k} N·m/rad already clears both rails`);
+}
 const soft=preset(0);
 soft.stiffness=50;
 const cushioned=simulate(0,soft);

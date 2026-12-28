@@ -11,7 +11,7 @@ import { momentumPlots } from './rider.js';
 import { effortProfile } from './effort.js';
 import { boardTrack } from './impacts.js';
 import { channels } from './actuation.js';
-import { proofLoad, stockStiffness, steering } from './trucks.js';
+import { stockStiffness, steering } from './trucks.js';
 
 const $ = selector => document.querySelector(selector);
 const icons = {UserRound, Github, Info, Footprints, Maximize, Orbit, Play, Pause, RotateCcw, VolumeX, Volume2,
@@ -468,7 +468,7 @@ async function init() {
   })(0);
   createIcons({icons});
   $('#notes').onclick = () => $('dialog').showModal();
-  $('#proof').textContent=`The default (${stockStiffness} N·m/rad) is the softest 5 N·m/rad step leaving at least 1 mm in an estimated single-wheel load test. It puts one truck’s entire share of a 160 ms landing on one wheel (about ${Math.round(proofLoad)} N), assuming equal load between trucks and descent at takeoff speed.`;
+  $('#proof').textContent=`The default (${stockStiffness} N·m/rad) is the softest 5 N·m/rad step that avoids bite when both feet brake a hippie jump straight down on the same rail, one over each truck. Both rails are tested without pressure shifts or sideways shoe forces. The board can still tip: the rail is outside the wheels.`;
   $('#stock').textContent=`Default: ${stockStiffness} N·m/rad`;
   const simulate=simulations();
   function showSolve(target) {

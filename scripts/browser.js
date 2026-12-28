@@ -829,7 +829,7 @@ try {
   await page.waitForSelector('#fit-status:text(\"Softest tested\")');
   await settled();
   assert.ok(await solve.isDisabled(),'a successful fit applies the pending inputs without a second click');
-  assert.ok(Number(await spring.inputValue())<Number(stock),'a level landing should allow softer trucks than the single-wheel proof load');
+  assert.ok(Number(await spring.inputValue())<Number(stock),'a level landing should allow softer trucks than the same-rail landing');
   assert.ok(await page.locator('#bite').isHidden());
   assert.equal(await display.innerText(),fitView);
   assert.notEqual(await page.locator('#com-position').innerText(),beforeFit,'the rider updates to the fitted landing');
