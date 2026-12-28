@@ -412,7 +412,7 @@ int recoverStance(int row) {
     // Charge tilt, not toe heading. At contact the loaded pad alone
     // determines the sole orientation, independently for each shoe.
     if (flip) for (Link& l:links) {
-        if (!l.tracking || !l.freedom) continue;
+        if (!l.tracking || !l.freedom || (!kick && !l.i)) continue;
         double weight=.15*l.tracking*l.freedom;
         V delta=Y,along{};
         delta.applyQuaternion(l.foot);
@@ -547,6 +547,28 @@ int ankleEffort(int row,Link& l,int start) {
 
 // Preserve ankle travel for the next contact without choosing a heading.
 int ankleReserve(int row,Link& leg) {
+    if (!kick) {
+        // The guide can fold around the bearing heel. As pressure recedes,
+        // minimize the effort of holding the ankle against passive torque,
+        // not the shoe's angle relative to the deck or its starting pose.
+        const double mobility=leg.rollRoom+leg.freedom*(1-leg.rollRoom);
+        if (!mobility) return row;
+        using actuation::AnkleLoad;
+        const V q(-leg.bend.value,leg.tilt.value,leg.twist.value);
+        const V gradient=AnkleLoad::elastic(q,q);
+        const V bend=AnkleLoad::elastic(q,X),bank=AnkleLoad::elastic(q,Y),twist=AnkleLoad::elastic(q,Z);
+        // Normalize each coupled torque by its own stiffness (N m/rad).
+        const V stiffness(bend.x,bank.y,twist.z);
+        for (int k=0;k<3;k++) {
+            const double weight=.12*mobility/stiffness[k];
+            clearRow(row);
+            leg.bend.jac[row]=-weight*bend[k];
+            leg.tilt.jac[row]=weight*bank[k];
+            leg.twist.jac[row]=weight*twist[k];
+            r[row++]=weight*gradient[k];
+        }
+        return row;
+    }
     if (!leg.freedom) return row;
     const double weight=.12*leg.freedom;
     Param* axes[]={&leg.bend,&leg.tilt,&leg.twist};
@@ -623,6 +645,12 @@ void prepareLeg(Link& l,const Leg& leg,const Sole& sole,double ground,double ris
     l.toe.high=swingRoom*35*rad; l.toe.low=-l.toe.high;
     l.roll.high=swingRoom*30*rad; l.roll.low=-l.roll.high;
     l.pitch.high=swingRoom*38*rad; l.pitch.low=-l.pitch.high;
+    // The heel pressure point fixes a pivot, not a boot orientation.
+    // Keep the anatomical limits above and let the catch seat the sole.
+    if (flip && !kick && !l.i && swingRoom) for (Param* p:l.boot) {
+        p->low=-inf;
+        p->high=inf;
+    }
     if (seeded) return;
     l.toe.value=l.pitch.value=l.roll.value=0;
     l.foot.copy(sole.quaternion);
