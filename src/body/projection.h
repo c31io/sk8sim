@@ -777,6 +777,14 @@ void planRows(int start,int rows,double free,double ground) {
             rows++;
         }
     }
+    // In the Ollie crouch, track each knee along its shoe rather than
+    // banking both ankles to counterbalance the open chest. Release
+    // this preference before loading the tail.
+    if (ollie && ready) for (Link& l:links) {
+        clearRow(rows);
+        l.tilt.jac[rows]=.4*ready;
+        r[rows++]=.4*ready*l.tilt.value;
+    }
     if (flip) rows=ankleReserve(rows,links[0]);
     if (followKnot && links[0].freedom) rows=followGoal(rows,links[0]);
     rows=recoverStance(rows);
@@ -794,7 +802,9 @@ void solve(Body& body,Sole* soles,const Upper& upper,double free,double ground,d
     V delta{};
     delta.subVectors(body.legs[0].hip,body.legs[1].hip).normalize();
     double yaw=atan2(-delta.z,delta.x);
-    if (kick) {
+    // Start the loaded crouch with nearly level hips. Allow the guide
+    // hip to drop as the rider transfers pressure onto the tail.
+    if (ollie || kick) {
         hike.high=(34-26*ready)*rad;
         hike.low=-hike.high;
     }

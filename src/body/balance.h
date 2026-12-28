@@ -155,7 +155,7 @@ static void poseAt(double t,Body& body,Sole* soles,const Frame& frame,const doub
     }
     const double target=model.settings.flickTime;
     followKnot=kick && target>=0 && t==(refining ? target : round(target/dt)*dt);
-    if (kick) ready=1-ease((t-model.snap+180)/120);
+    if (ollie || kick) ready=1-ease((t-model.snap+180)/120);
     const double watch=(model.trick ? .81 : .94)*ease((t-model.snap)/max(1,focus-model.snap))*(1-rise);
     // Use the shear itself, not a unit vector that persists at toe-off.
     if (planning && scoop) acrossPush.set(frame.rightForceZ,0,-frame.rightForceX)
