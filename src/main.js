@@ -594,6 +594,7 @@ async function init() {
     // Scrubbing across touchdown must not replace a slider being dragged.
     if (positionsOnly) return;
     $('#air').checked=settings.air;
+    $('#activation').checked=settings.conditions.activation;
     for (const id of ['#bushings','#push-inputs','#wind','#capacity-controls']) $(id).replaceChildren();
     for (const key of channels) {
       const speed=key.endsWith('Speed');
@@ -631,6 +632,7 @@ async function init() {
   }
   solve.onclick=()=>setup(trick,structuredClone(settings),drafts[trick]);
   $('#air').onchange=e=>{ settings.air=e.target.checked; $('#wind').hidden=!settings.air; edited(); };
+  $('#activation').onchange=e=>{ settings.conditions.activation=e.target.checked; edited(); };
   $('#revert').onclick=()=>{
     settings=preset(trick);
     controls();
@@ -716,8 +718,14 @@ async function init() {
     track=null;
     if (switching) controls();
     else if (group==='#stance' || landed) controls(true);
-    $('#panes button:last-child').hidden=!settings.conditions;
-    if (!settings.conditions && !$('#conditions').hidden) $('#panes button').click();
+    $('#panes button:last-child').hidden=trick!==2;
+    if (trick!==2 && !$('#conditions').hidden) $('#panes button').click();
+    const activity=$('#drive-activity');
+    activity.hidden=!model.driveRecruitment?.every(a=>a && a.time<=model.finish);
+    if (!activity.hidden) {
+      const sides=model.driveRecruitment.map(a=>`${Math.round(100*a.extension)}% / ${Math.round(100*a.flexion)}%`);
+      activity.textContent=`Knee extension / flexion at transfer · left ${sides[0]} · right ${sides[1]}`;
+    }
     conditions.setup(settings,model);
     const limit=model.conditionMiss ?? model.joints.first;
     $('#joint-status').classList.toggle('exceeded',!!limit);

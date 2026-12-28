@@ -155,11 +155,11 @@ EXPORT(jointLoads) double* jointLoads(int record) {
 }
 EXPORT(poses) RecordedPose* poses() { return recording; }
 
-// Guide knee on the last planning mesh, not the net inverse-dynamics
-// load reported on the projected skeleton.
-EXPORT(kneeRecruitment) double* kneeRecruitment(int t) {
+// Antagonist activity on the last planning mesh, not the net moment
+// measured on the projected skeleton.
+EXPORT(kneeRecruitment) double* kneeRecruitment(int t,int side) {
     if (!model.refine || !model.settings.activation || t<activation::first || t>activation::last) return nullptr;
-    const auto& p=activation::groups[0][t];
+    const auto& p=activation::groups[side*activation::channels][t];
     input[0]=p.agonist.activity; input[1]=p.antagonist.activity;
     input[2]=p.agonist.excitation; input[3]=p.antagonist.excitation;
     input[4]=p.error()*model.settings.kneeTorque;

@@ -70,7 +70,7 @@ export function bodySolver(wasm,view) {
     const loaded=s.conditions?.loaded;
     input[n++]=+(loaded?.mode==='preferred' && s.spinScale!==0);
     input[n++]=loaded?.target??0;
-    const stroke=refine && s.conditions && m.strike>0 && s.spinScale && s.guideScale &&
+    const stroke=refine && m.trick===2 && m.strike>0 && s.spinScale && s.guideScale &&
       m.pulses.find(p=>p.strike && !p.foot);
     if (stroke) {
       const off=m.strike+stroke.start+stroke.width;
@@ -105,8 +105,8 @@ export function bodySolver(wasm,view) {
     tip.set(toe.x,0,toe.z).multiplyScalar(m.settings.shoe).applyQuaternion(shoes[0].quaternion).add(shoes[0].position);
     return knee.x-tip.x;
   }
-  function recruitment(t) {
-    if (!wasm.kneeRecruitment(t)) return null;
+  function recruitment(t,side) {
+    if (!wasm.kneeRecruitment(t,side)) return null;
     return {time:t,extension:input[0],flexion:input[1],extendDrive:input[2],flexDrive:input[3],error:input[4]};
   }
   // Compare the resultant to the projected leg, not to the motor seed.
@@ -141,7 +141,7 @@ export function bodySolver(wasm,view) {
     const lead=kneeLead(m,frame,time);
     m.flick={depth:frame.riderY-tip.y,lead};
     if (m.settings.conditions.activation && peak!=null) {
-      m.recruitment=[peak,Math.ceil(pulse.onset+pulse.width),time].map(recruitment);
+      m.recruitment=[peak,Math.ceil(pulse.onset+pulse.width),time].map(t=>recruitment(t,0));
     }
     // Check the final projected pose, not an optimizer knot. As with a
     // joint stop, no later catch counts if a fixed goal was infeasible.
@@ -174,6 +174,9 @@ export function bodySolver(wasm,view) {
       }
     }
     m.joints=jointSamples(first,values);
+    if (refine && m.settings.conditions.activation) {
+      m.driveRecruitment=[recruitment(m.snap,0),recruitment(m.snap,1)];
+    }
     measureFlick(m,first);
     if (record) m.poses=view(wasm.poses(),(m.finish+1)*poseStride).slice();
   }

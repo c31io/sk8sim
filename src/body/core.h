@@ -52,11 +52,11 @@ struct Body {
     Leg legs[2];
 };
 struct Param {
-    double low,high,weight,value,step,rate; bool blocked,spatial; int index; V axis; double jac[maxRows];
+    double low,high,weight,value,step,rate,acceleration; bool blocked,spatial; int index; V axis; double jac[maxRows];
 };
 using Params=List<Param*,maxParams>;
 struct Track {
-    Q* orientation; V* direction; List<Param*,7> joints; double weight,speed,fineWeight; bool brace;
+    Q* orientation; V* direction; List<Param*,7> joints; double weight,speed=0;
 };
 using Tracks=List<Track,20>;
 struct Rig { double upper,lower; V ankle,offset,toe; };
@@ -68,7 +68,6 @@ struct Link {
     V offset,thigh,shin,ball,lever,across,pad,pivot;
     Q upper,lower,foot;
     double freedom,off,rollRoom,support,tracking;
-    Track *plane,*reach,*sole;
 };
 struct Arm {
     V upper,fore,moment,socket,lever; Q clavicle; double side;

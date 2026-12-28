@@ -6,9 +6,9 @@ namespace contact {
 
 V normal;
 static Q deck,inverse;
-static double frameRoll,frameY;
-static double rearLoad,rearLift;
-static bool heelFlip,flip,shove;
+static double frameY;
+static double rearLoad,rearLift,guideLift;
+static bool flip,shove;
 static constexpr double dt=5;
 
 // A contact belongs to one shoe. Wheels leaving the ground do not free
@@ -36,9 +36,8 @@ void init() {
     stride=0;
     normal=V();
     deck=inverse=Q();
-    frameRoll=frameY=0;
-    heelFlip=model.trick==3;
-    flip=heelFlip || model.trick==2;
+    frameY=0;
+    flip=model.trick==3 || model.trick==2;
     shove=model.trick>=4;
     List<const Stroke*,2*maxStrokes> strokes{};
     if (model.drag) {
@@ -100,7 +99,6 @@ void limits(double t,Body& body,Sole* soles,double deckY,const double* seed,bool
     rearLoad=(shove || model.settings.legPop) && t>=model.snap && t<model.grips[1].free ? frame.right : 0;
     rearLift=0;
     if (model.drag || flip || shove) {
-        frameRoll=frame.roll;
         frameY=frame.y;
         deck.set(frame.qx,frame.qy,frame.qz,frame.qw);
         inverse.copy(deck).invert();
@@ -137,20 +135,19 @@ void limits(double t,Body& body,Sole* soles,double deckY,const double* seed,bool
             local.subVectors(sole.position,body.center);
             // Roll the ankle about the pressure point, not the origin of
             // the shoe. Unwind that pivot as the shoe leaves the grip.
-            const double recover=heelFlip ? 145 : 80;
+            const double recover=min(95,(g.meet-g.free)/2);
             const double lead=l.i ? 100 : 50;
-            const double load=heelFlip ? ease((t-model.snap)/model.popWidth) : ease((t-model.snap+lead)/(lead+35));
-            // Frontside swivels on the toe tip. Backside braces the
-            // forefoot until the tail rebounds, then rolls onto the ball.
-            double pivot=0;
-            if (flip) pivot=heelFlip && !l.i ? .25 : 1;
-            if (shove) pivot=!l.i ? .25 : trick==4 ? .4 : .3*ease((t-model.strike+10)/55);
-            l.rollRoom=pivot*load*ease(1+(g.free-t)/recover);
+            const double load=ease((t-model.snap+lead)/(lead+35));
+            // A sustained scoop keeps a wider loaded patch than a flick.
+            // Give the two sweep directions the same rolling freedom.
+            const double pivot=flip ? 1 : shove ? (l.i ? .4 : .25) : 0;
+            const double bearing=1-ease((t-g.free)/recover);
+            l.rollRoom=pivot*load*bearing;
             if (l.rollRoom) {
                 // The rolling patch ceases to be a pivot on separation.
                 // Carry ball velocity, not rotation about the departed pad.
                 if (l.i && model.settings.legPop && t>g.free) l.pad=V();
-                else l.pad.copy(t>g.free ? g.releaseAnchor : g.anchor).multiplyScalar(ease(1+(g.free-t)/(recover-15)));
+                else l.pad.copy(t>g.free ? g.releaseAnchor : g.anchor).multiplyScalar(bearing);
                 l.pivot.copy(l.pad).applyQuaternion(sole.quaternion);
             }
         }
@@ -170,29 +167,21 @@ void limits(double t,Body& body,Sole* soles,double deckY,const double* seed,bool
             z.axis.copy(Z).applyQuaternion(deck);
             h.axis.copy(normal);
         } else {
-            // Free stations use the translating COM, never the spinning deck.
-            // On a shove, settle onto the lateral line of travel first.
-            // Keep longitudinal reach free until the incoming grip arrives.
-            const double align=shove ? 30 : trick ? 0 : 40;
-            // Trust region around the joint-space seed. The heel has a
-            // longer lever than the toe, and less room beside the rising rail.
-            const double reach=heelFlip ? (l.i ? .115 : .030) : trick ? .065 : .015;
-            const double width=reach*ease(min(t-g.free,g.meet-t-align)/55);
-            const double lift=(heelFlip ? (l.i ? .105 : .025) : .075)*ease(slack/55);
-            // Keep some lift in reserve for the turning rail so the rear
-            // shoe can descend into the catch without a second pickup.
-            const double down=flip ? ease((g.meet-t-90)/85) : shove ? .84 : trick ? 1 :
-                1-ease((t-g.free)/120)*ease((g.meet-t)/120);
-            // A banked guide can swing the outer toe past the knee
-            // without translating the ball by the same distance.
-            const double along=g.kick ? .5*shoe*ease(slack/55) : shove ? reach*ease(slack/55) : width;
+            // A free station moves with the rider. Reach opens extra
+            // lateral room; it never prescribes a direction or a path.
+            const double room=ease(slack/55);
+            const double span=trick ? .35*shoe : .015;
+            const double along=trick ? span*room : span*ease(min(t-g.free,g.meet-t-40)/55);
+            const double width=along+(g.kick && model.settings.reach ? .5*shoe*room : 0);
+            const double lift=.075*room;
+            const double down=trick ? 1 : 1-ease((t-g.free)/120)*ease((g.meet-t)/120);
             x.low=local.x-along; x.high=local.x+along;
             z.low=local.z-width; z.high=local.z+width;
             h.low=local.y-lift*down; h.high=local.y+lift;
-            // During replay retain the solved departure tangent, rather than
-            // clipping it back into the seed envelope between planning knots.
+            // Preserve solved tangents between planning knots at both
+            // ends; clipping them back into the seed makes a velocity step.
             const bool departing=model.settings.legPop && l.i && t<(g.free+g.meet)/2;
-            if (trick && !planning && (departing || t<g.free+5*dt)) {
+            if (trick && !planning && (departing || slack<5*dt)) {
                 x.low=z.low=h.low=-inf;
                 x.high=z.high=h.high=inf;
             }
@@ -221,15 +210,21 @@ void project(Link& l,Body& body,double deckY,Sole& sole) {
     // A rolling contact can seat the rim before the pressure pad.
     // Close the unilateral gap and differentiate about the loaded pad.
     l.support=0;
-    if (l.rollRoom && (shove || (l.i && !l.freedom))) {
+    if (!l.i) guideLift=0;
+    const bool approaching=(flip || shove) && model.grips[l.i].seat && !l.rollRoom &&
+        l.freedom && l.freedom<.5 && normal.y>.5;
+    const bool rolling=l.rollRoom && (shove || (l.i && !l.freedom) || (flip && !l.i && normal.y>.5));
+    if (approaching || rolling) {
         // The turning rail can still touch the shoe just after toe-off.
         const double gap=rimClearance(l.ball,l.foot,inverse,deckY,l.i ? -1 : 1,shoe,&lever,l.freedom!=0);
         l.support=clamp((.0015-gap)/.002,0,1);
         if (l.support) {
-            l.lever.copy(lever).applyQuaternion(deck).sub(lever.copy(l.pad).applyQuaternion(l.foot));
+            l.lever.copy(lever).applyQuaternion(deck);
+            if (l.rollRoom) l.lever.sub(lever.copy(l.pad).applyQuaternion(l.foot));
             const double lift=l.support==1 ? .0005-gap : .001*sq(l.support);
             l.ball.addScaledVector(normal,lift);
             if (l.i && rearLoad) rearLift=lift;
+            if (!l.i) guideLift=lift;
         }
     }
 }
@@ -242,38 +237,43 @@ void derivative(Link& l,const V& axis,V& out) {
     if (model.drag && l.freedom) out.addScaledVector(normal,-lever.crossVectors(axis,l.lever).dot(normal));
 }
 
-// A free shoe can pass from grip to graphic side only around the edge.
-// At the crossing use the outward normal of the rounded planform, not
-// a face normal that changes sign halfway through a turn.
-double edgeGap(const Link& l,V& lever,V& outward) {
+// Near inversion the sole can pass from one face to the other only
+// around an edge. Measure both the finite rail and the graphic, using
+// the active surface normal for the angular and positional Jacobians.
+double laminateGap(const Link& l,V& lever,V& outward,double clearance) {
     V origin=l.ball;
     origin.y-=frameY;
     origin.applyQuaternion(inverse);
     const Q relative=Q().multiplyQuaternions(inverse,l.foot);
     const double shoe=model.settings.shoe;
-    double gap=0;
-    for (const RimPoint& p:rim) {
-        V arm((l.i ? -1 : 1)*p.x*shoe,0,p.z*shoe);
-        arm.applyQuaternion(relative);
+    double gap=inf;
+    const double bias=railWidth*max(0,normal.y);
+    auto test=[&](const V& arm) {
         const V point=V(origin).add(arm);
-        const double height=abs(point.y-profile(point.x,point.z));
-        if (height>=.030) continue;
         const double x=endOffset(point.x);
-        const double radius=hypot(x/endRadius,point.z/railWidth);
-        const double d=(railWidth*(radius-1)-.008)*ease((.030-height)/.016);
-        if (d<gap) {
-            gap=d;
-            lever=arm;
-            outward.set(x/sq(endRadius),0,point.z/sq(railWidth)).normalize().applyQuaternion(deck);
-        }
-    }
-    return gap;
+        const double edge=railWidth*(sqrt(sq(x/endRadius)+sq(point.z/railWidth))-1);
+        if (edge>=min(gap,2*clearance)) return;
+        const double y=point.y-profile(point.x,point.z);
+        // While the grip faces up the shoe approaches from that face.
+        // As it turns edge-on, let the shorter escape around the rail
+        // take over before allowing the opposite face to carry the gap.
+        const double face=abs(y+bias)-bias-.006;
+        if (face>=gap) return;
+        gap=max(edge,face);
+        lever=arm;
+        if (edge>face) outward.set(x/sq(endRadius),0,point.z/sq(railWidth)).normalize().applyQuaternion(deck);
+        else outward.copy(normal).multiplyScalar(y< -bias ? -1 : 1);
+    };
+    test(V());
+    for (const RimPoint& p:rim)
+        test(V((l.i ? -1 : 1)*p.x*shoe,0,p.z*shoe).applyQuaternion(relative));
+    return gap-clearance;
 }
 
 // Linearize clearance at the nearest rim point about the shoe pivot.
 int clearRail(Link& l,int row,double* r,bool refining) {
-    if (!flip) return row;
-    const bool corner=!heelFlip && !l.i && l.rollRoom;
+    if (!flip && !shove) return row;
+    const bool corner=flip && !l.i && l.rollRoom;
     if (!l.freedom && !corner) return row;
     // The rising rail needs full sole clearance well before the leg
     // finishes releasing its contact constraint.
@@ -281,22 +281,24 @@ int clearRail(Link& l,int row,double* r,bool refining) {
     const double clearance=max(corner && model.settings.legPop ? .002 : corner || departing ? .0013 : 0,
         .008*min(1,4*l.freedom));
     V lever{},outward=normal;
-    const double gap=abs(frameRoll)>pi/2 ? edgeGap(l,lever,outward) :
-        rimClearance(l.ball,l.foot,inverse,frameY,l.i ? -1 : 1,model.settings.shoe,&lever,true)-clearance;
+    // Penalize a loaded pad's uncorrected gap. The unilateral lift
+    // protects the rim, but cannot carry the pressure point with it.
+    const double gap=normal.y<.5 ? laminateGap(l,lever,outward,clearance) :
+        rimClearance(l.ball,l.foot,inverse,frameY,l.i ? -1 : 1,model.settings.shoe,&lever,true)-clearance
+            -(corner ? guideLift : 0);
     // A late flick can leave the moving rail within one solve step of
     // the unloaded toe. Fade out its normal stiffness across one more
     // clearance width instead of dropping the row the instant it clears.
     // This damps the step only: never attract the shoe back to the deck.
-    const double band=refining && model.settings.legPop && !l.i && l.freedom && abs(frameRoll)<=pi/2 ?
-        clearance : 0;
+    const double band=refining && l.freedom ? clearance : 0;
     if (gap>=band) return row;
     const double stiffness=gap>0 ? 1-ease(gap/band) : 1;
     lever.applyQuaternion(deck);
     if (l.rollRoom) lever.sub(V(l.pad).applyQuaternion(l.foot));
     lever.cross(outward);
     for (Param* p:params) p->jac[row]=0;
-    const double pivot=corner || departing ? l.rollRoom : 0;
-    const double weight=stiffness*(corner && model.settings.reach ? 100 : 6+94*pivot);
+    const double pivot=corner && !l.freedom ? 1 : corner || departing ? l.rollRoom : 0;
+    const double weight=stiffness*(14+86*pivot);
     for (Param* p:l.station) p->jac[row]=weight*p->axis.dot(outward);
     for (Param* p:l.boot) p->jac[row]=weight*p->axis.dot(lever);
     r[row]=weight*min(0,gap);
@@ -339,8 +341,10 @@ void joins(int n) {
         if (hi-lo<=1) continue;
         const int index=l.station[0]->index;
         if (!model.drag) {
-            const int left=int(ceil(lo/dt))+4;
+            const int left=int(ceil(lo/dt))+4,right=int(floor(hi/dt))-4;
             if (left*dt+dt<hi) edges.push({lo,left*dt-lo,index,left,boundary(l,lo,1)});
+            if (right>=left && model.grips[l.i].seat)
+                edges.push({hi,right*dt-hi,index,right,boundary(l,hi,-1)});
             continue;
         }
         const Tangent a=boundary(l,lo,1), b=boundary(l,hi,-1);

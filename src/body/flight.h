@@ -18,8 +18,14 @@ struct Interval {
 // Allow three steps even on a short interval, plus three spline controls.
 constexpr int maxIntervals=6, maxKnots=maxTime/10+6*maxIntervals;
 static Knot controlsPath[maxKnots], priors[maxKnots];
+struct Approach {
+    Sole at;
+    V velocity;
+    Q next;
+};
 struct Plan {
     double start,end,leave;
+    Approach approach[2];
     bool landed;
     const Stroke* pull;
     List<Interval,maxIntervals> intervals;
@@ -81,12 +87,14 @@ static void planInterval(Interval& interval,Body& body,Sole* feet) {
             mark(knot(t)); mark(knot(t+pulse.width/2)); mark(knot(t+pulse.width));
         }
     } else {
-        // More resolution at the scoop/flick and at the two distinct catches.
-        constexpr double fractions[]={.24,.4,.5,.7};
-        constexpr int offsets[]={-60,-40,-30,-20,-10,0};
+        // Resolve the moving contact at both ends of either free interval.
         for (const Grip& g:model.grips) {
-            for (double fraction:fractions) mark(knot(g.free+fraction*(g.meet-g.free)));
             for (int offset=-1;offset<=1;offset++) mark(knot(g.free)+offset);
+            if (!model.trick) {
+                constexpr double fractions[]={.24,.4,.5,.7};
+                for (double fraction:fractions) mark(knot(g.free+fraction*(g.meet-g.free)));
+            }
+            constexpr int offsets[]={-60,-40,-30,-20,-10,0};
             for (int offset:offsets) mark(knot(g.meet+offset));
         }
         for (int j=4;j<count-1;j+=2) mark(j);
@@ -282,7 +290,24 @@ struct Swing {
         }
         if (!g.seat || plan.pull) return;
         const double left=g.meet-t;
-        const double align=left<=0 ? 1 : !model.trick ? ease((90-left)/50) : 0;
+        if (model.trick && left>0) {
+            const double align=ease(1-left/min(30,(g.meet-g.free)/2));
+            if (!align) return;
+            const Approach& approach=plan.approach[i];
+            grip.position.copy(approach.at.position).sub(V(f.x,0,f.z)).addScaledVector(approach.velocity,-left);
+            grip.quaternion.slerpQuaternions(approach.at.quaternion,approach.next,-left);
+            foot.position.lerp(grip.position,align);
+            foot.quaternion.slerp(grip.quaternion,align);
+            // Backward continuation of a planted pad can intersect a
+            // faster approaching rail. Keep the rim above it as the
+            // clearance closes, then solve the whole leg about that seed.
+            const double gap=rimClearance(foot.position,foot.quaternion,deck.inverse,f.y,
+                i ? -1 : 1,model.settings.shoe,nullptr,true);
+            if (gap<.002) foot.position.addScaledVector(deck.normal,.002-gap);
+            constrain(l,foot,i,V());
+            return;
+        }
+        const double align=left<=0 ? 1 : ease((90-left)/50);
         if (align) {
             seat(i,grip,f,max(t,g.meet));
             if (left>0) {
@@ -336,6 +361,20 @@ inline void initFlight() {
     plan.landed=grips[0].seat && grips[1].seat;
     plan.leave=max(grips[0].free,grips[1].free);
     plan.pull=model.drag && model.returns ? &model.returns[0] : nullptr;
+    // Cache the one-sided material velocity at each meeting grip.
+    // A banking ankle need not turn at the rate of the moving deck.
+    if (model.trick && !plan.pull) for (int i=0;i<2;i++) {
+        const Grip& g=grips[i];
+        if (!g.seat) continue;
+        const Frame &at=model.at(g.meet), &after=model.at(g.meet+1);
+        Approach& approach=plan.approach[i];
+        Sole next{};
+        seat(i,approach.at,at,g.meet);
+        seat(i,next,after,g.meet+1);
+        approach.at.position.add(V(at.x,0,at.z));
+        approach.velocity.copy(next.position).add(V(after.x,0,after.z)).sub(approach.at.position);
+        approach.next=next.quaternion;
+    }
     // A change of support is a hard boundary, not a soft prior. A spline
     // straddling impact would average the incoming swing and loaded stance.
     List<double,maxIntervals+1> cuts{};
@@ -401,11 +440,9 @@ inline bool flight(Body& out,Sole* feet,const Frame& f,double t) {
     const Knot* path=interval.path+j;
     for (int i=0;i<stride;i++) state[i]=w0*path[0][i]+w1*path[1][i]+w2*path[2][i]+w3*path[3][i];
     Deck deck{};
-    if (plan.pull || !model.trick) {
-        deck.board.set(f.qx,f.qy,f.qz,f.qw);
-        deck.normal.copy(Y).applyQuaternion(deck.board);
-        if (plan.pull) deck.inverse.copy(deck.board).invert();
-    }
+    deck.board.set(f.qx,f.qy,f.qz,f.qw);
+    deck.normal.copy(Y).applyQuaternion(deck.board);
+    deck.inverse.copy(deck.board).invert();
     out.center.set(f.riderX-f.x,f.riderY,f.riderZ-f.z);
     out.pelvis.fromArray(state).add(out.center);
     for (int i=0;i<2;i++) {

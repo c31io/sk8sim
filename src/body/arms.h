@@ -121,10 +121,8 @@ Upper armMotion(double time,const Body& body) {
     // so shoulders stay level, then unwind into the smaller riding twist.
     const double heading=atan2(model.direction*across.x,-model.direction*across.z);
     const double opened=opening(time);
-    const double turnShare=model.trick==2 ? .54 : .46;
-    across.applyAxisAngle(Y,(1-opened)*clamp(turnShare*heading,-.76,.76));
-    // The bent scoop knee doesn't imply the torso is still crouching.
-    const double hinge=.10*(a.flex+b.flex)*(model.trick>=4 ? 1-.25*opened : 1);
+    across.applyAxisAngle(Y,(1-opened)*clamp(.46*heading,-.76,.76));
+    const double hinge=.10*(a.flex+b.flex);
     const double forward=sin(hinge);
     up.set(-across.z*forward,cos(hinge),across.x*forward);
     const double fold=absorption(time), weight=1-fold;
@@ -133,7 +131,7 @@ Upper armMotion(double time,const Body& body) {
     const double out=sin(open), down=-cos(open);
     left.copy(across).multiplyScalar(out).setY(down);
     right.copy(across).multiplyScalar(-out).setY(down);
-    if (model.trick<4 && opened<1) {
+    if (opened<1) {
         // Sweep behind the shoulder and outside the knee, not across the
         // lap. Rear means trailing in travel, not necessarily popping.
         const double rear=-model.direction*model.settings.hand;
@@ -142,10 +140,7 @@ Upper armMotion(double time,const Body& body) {
         trailing.addScaledVector(across,rear*.32*(1-opened)).addScaledVector(facing,-.36*(1-opened)).normalize();
     }
     Q rotation;
-    // Counter the outward heel stroke with the shoulders rather than
-    // reaching both hands across the guide knee. Unwind as the hips rise.
-    const double turn=model.trick==3 ? mix(-.35,.25,relax) : .25;
-    rotation.setFromAxisAngle(up,opened*turn*heading);
+    rotation.setFromAxisAngle(up,opened*.25*heading);
     across.applyQuaternion(rotation);
     left.applyQuaternion(rotation);
     right.applyQuaternion(rotation);

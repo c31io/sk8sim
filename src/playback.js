@@ -59,6 +59,7 @@ function reflectRun(m) {
   }
   return {...m,lead:1-m.lead,roll:-m.roll,yaw:-m.yaw,centerZ:-m.centerZ,wind:across(m.wind),
     settings:{...settings,hand:-1,feet:reflectFeet(settings.feet)},
+    driveRecruitment:m.driveRecruitment?.slice().reverse(),
     obstacle:{...obstacle,z:-obstacle.z},feet:reflectFeet(m.feet),
     landing:landing && {...landing,hand:-landing.hand,feet:reflectFeet(landing.feet)},
     pulses:m.pulses.map(reflectPush),returns:m.returns.map(reflectPush)};

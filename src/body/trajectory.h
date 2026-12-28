@@ -82,9 +82,7 @@ struct Rotation {
                 }
                 row(start,size,velocity,rate,track.weight*rateScale);
                 if (start>=2*n) {
-                    const bool drive=track.brace && start*dt/n<strike+160;
-                    row(start,0,change.subVectors(velocity,lastVelocity),acceleration,
-                        (drive ? 14 : 1)*track.weight*accelerationScale);
+                    row(start,0,change.subVectors(velocity,lastVelocity),acceleration,track.weight*accelerationScale);
                 }
             }
             lastVelocity=velocity;
@@ -257,7 +255,7 @@ static void solve() {
     }
 }
 
-void advance(double tension,double damping) {
+bool advance(double tension,double damping) {
     for (int i=0;i<count;i++) {
         const Param& p=*params[i%n];
         const int base=stride*i;
@@ -292,12 +290,12 @@ void advance(double tension,double damping) {
         matrix[base+n]-=k;
         // Minimum change of slide velocity. A free station has no position
         // target: only loaded neighbours, limb dynamics and the deck bound it.
-        if (p.spatial && i>=2*n) {
+        if ((p.spatial || p.acceleration) && i>=2*n) {
             // During the snap the deck frame itself accelerates sharply.
             // Let joint rates dominate until the stencil clears the impact.
-            const bool released=dt==1 && model.settings.legPop && i/n>model.grips[1].free &&
+            const bool released=p.spatial && dt==1 && model.settings.legPop && i/n>model.grips[1].free &&
                 p.index>=pose.links[1].station[0]->index;
-            const double w=(released ? 80 : i<slideStart ? .02 : 10)*sq(rateScale);
+            const double w=(p.spatial ? (released ? 80 : i<slideStart ? .02 : 10) : p.acceleration)*sq(rateScale);
             const double a=w*(d-path[i-n]+path[i-2*n]);
             rhs[i]-=a;
             rhs[i-n]+=2*a;
@@ -332,9 +330,21 @@ void advance(double tension,double damping) {
         }
         if (!changed) break;
     }
+    // Measure the step actually taken after clipping. A metre of shoe
+    // motion is not a radian: express it as rotation over a shin length.
+    double squared=0,peak=0;
+    int active=0;
     for (int i=0;i<count;i++) {
-        const double x=path[i]+max(-.3,min(.3,.65*step[i]));
-        path[i]=max(low[i],min(high[i],x));
+        if (low[i]==high[i]) continue;
+        const double x=clamp(path[i]+clamp(.65*step[i],-.3,.3),low[i],high[i]);
+        const double change=abs(x-path[i])/(params[i%n]->spatial ? shin : 1);
+        path[i]=x;
+        squared+=sq(change);
+        peak=max(peak,change);
+        active++;
     }
+    // Require small changes over the whole path AND at isolated impacts.
+    const double tolerance=dt==1 ? .0025 : .0065;
+    return squared<=active*sq(tolerance) && peak<=.03*dt;
 }
 }

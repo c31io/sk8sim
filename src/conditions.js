@@ -165,7 +165,7 @@ export function conditionEditor(edit,inspect) {
     open:()=>select(selected),
     setup(inputs,run) {
       settings=inputs; model=run;
-      if (!settings.conditions) return;
+      if (model.trick!==2) return;
       for (const input of switches) input.checked=settings.conditions[input.name];
       const pop=panel.querySelector('#pop-angles'), angles=model.popAngles;
       pop.hidden=!angles || model.finish<model.snap+model.popWidth;

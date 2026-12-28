@@ -21,23 +21,17 @@ static V pelvis(const Frame& f,double hand,double soleHeight) {
 
 struct Swing {
     V hipAxis,facing;
-    double fold,thrust,returning;
 
     void setHipAxis(double tilt) {
         const double width=halfPelvis*cos(tilt);
         hipAxis.set(facing.z*width,halfPelvis*sin(tilt),-facing.x*width);
     }
-    V bendPlane(int side,const V& position,double d,double hipY,const Q& inverse) const {
-        const double hand=model.settings.hand;
-        const int end=model.end;
+    V bendPlane(int side,const V& position,double hipY,const Q& inverse) const {
         const double tuck=clamp((.86-hipY+position.y)/.5,0,1);
-        const double opening=fold ? fold*(.12+ease((d-.45)/.34)) : 0;
-        const double splay=side*(.35*tuck-.16+opening);
-        V delta(facing.x+splay*facing.z,.35*fold,facing.z-splay*facing.x);
-        V pole(side*.21,1-.65*fold,.47);
-        pole.addScaledVector(delta.applyQuaternion(inverse),1.55);
-        if (thrust && side*hand!=end) pole.lerp(delta.set(end*.4,.4,hand).applyQuaternion(inverse),.4*thrust);
-        return pole;
+        const double splay=side*(.35*tuck-.16);
+        V delta(facing.x+splay*facing.z,0,facing.z-splay*facing.x);
+        V pole(side*.21,1,.47);
+        return pole.addScaledVector(delta.applyQuaternion(inverse),1.55);
     }
 
     // Solve in shoe coordinates. The knee lies on the intersection circle
@@ -60,18 +54,10 @@ struct Swing {
             // A support constraint acts on the existing swing. Preserve the
             // planned knee plane instead of choosing another one from the shoe.
             pole.subVectors(leg.knee,leg.hip).applyQuaternion(inverse);
-        } else pole=bendPlane(side,position,d,leg.hip.y,inverse);
+        } else pole=bendPlane(side,position,leg.hip.y,inverse);
         pole.addScaledVector(axis,-pole.dot(axis)).normalize();
         V tibia=axis;
         tibia.multiplyScalar(along).addScaledVector(pole,sqrt(shin*shin-along*along)).divideScalar(shin);
-        if (fold && side*model.settings.hand==model.end) {
-            // Leave ankle travel for the return. Swivelling about hip–ankle
-            // keeps both lengths and the edge contact fixed.
-            const double flex=acos((d*d-thigh*thigh-shin*shin)/(2*thigh*shin));
-            const double targetBend=.5*flex-33*rad+returning*(.25*flex-37*rad);
-            const double error=targetBend-atan2(tibia.z,tibia.y);
-            tibia.applyAxisAngle(axis,side*(1.25+.55*returning)*fold*error);
-        }
         // At the incoming truck, use the knee's remaining swivel before
         // rolling the sole through the rail at the lateral ankle stop.
         if (planted && abs(tibia.x)>.5) {
@@ -169,8 +155,6 @@ void posture(Body& body,Sole* feet,const Frame& f,double time) {
     const double follow=ease((t-64)/135);
     const double ahead=hand*((l.x+r.x)/2-body.center.x);
     const double stagger=atan2(hand*(l.z-r.z),max(2*halfPelvis,hand*(l.x-r.x)));
-    const V& guide=end*hand<0 ? l : r;
-    swing.thrust=trick==3 ? ease((-end*(guide.x-body.center.x)-.24)/.21) : 0;
     const double yaw=stance*(1-ease((t+120)/110))+
         follow*((bone ? .80 : .24)*atan(ahead/.32)-.14*stagger);
     swing.facing.set(hand*sin(yaw),0,hand*cos(yaw));
@@ -202,31 +186,7 @@ void posture(Body& body,Sole* feet,const Frame& f,double time) {
             body.pelvis.y=mix(body.pelvis.y,body.center.y,rise);
         }
     }
-    if (bone) {
-        // Keep the knee tucked out over the rear shoe until the pull back.
-        if (catchTime>=0) swing.returning=ease((time-catchTime-10)/40);
-        const double rearHeight=body.center.y-(end*hand>0 ? l.y : r.y);
-        const double reach=-end*hand*ahead;
-        swing.fold=follow*ease(reach/.08)*ease((.89-rearHeight)/.30);
-        const double stretch=follow*ease((reach-.045)/.13)*ease((.94-rearHeight)/.39);
-        // Sit toward the raised kick. The rolled shoe lifts the rear
-        // ankle; leave room to keep the outside forefoot on the grip.
-        body.pelvis.x+=end*.104*stretch;
-        body.pelvis.y+=(.060+.038*ease((.68-body.center.y+f.y)/.10))*stretch;
-    }
-    if (trick>=4 && catchTime>=0) {
-        // Give the trailing knee room while the guide takes pressure.
-        const double t=time-catchTime;
-        const double unwind=1-ease((t-35)/175), tuck=ease((t+105)/105)*unwind;
-        swing.fold=.22*tuck;
-        tilt-=end*hand*.45*tuck;
-        body.pelvis.x+=end*.14*tuck;
-        body.pelvis.y-=.028*tuck;
-        // Sit back before the incoming truck passes under the tucked heel.
-        body.pelvis.z+=hand*(.03*swing.fold-.44*shoe*ease((t+150)/85)*unwind);
-    }
     swing.setHipAxis(tilt);
-    body.pelvis.y-=.10*swing.fold;
     if (bone || !end) {
         // As both feet reach down together retain a heelward hip offset
         // proportional to reach. Blend back into the squat under load.
@@ -234,19 +194,6 @@ void posture(Body& body,Sole* feet,const Frame& f,double time) {
         const double extension=(end ? follow : 1)*ease((height-.70)/.18);
         const double back=.09+.25*height;
         body.pelvis.z+=extension*(body.center.z-hand*back-body.pelvis.z);
-    }
-    if (trick==3 && catchTime>=0) {
-        // Sit over the catching heel to follow the rising rail without
-        // peeling the sole off the pressure point.
-        const double t=time-catchTime;
-        body.pelvis.z-=hand*.045*ease((t+104)/95)*(1-ease((t-10)/95));
-    }
-    if (trick>=4 && catchTime>=0) {
-        // A raised toe rail uses up ankle bend. Hinge over the heels
-        // rather than roll off the pressure point; unwind as deck levels.
-        const double catchLoad=ease((time-catchTime+130)/135);
-        const double tuck=1-ease((f.riderY-soleHeight-.48)/.37);
-        body.pelvis.z-=hand*.14*catchLoad*tuck*ease((.1+hand*f.roll)/.28);
     }
     if (model.landing && time>model.landing->rolling) {
         // Release the landing hinge without moving either planted ball.

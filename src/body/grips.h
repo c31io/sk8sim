@@ -6,24 +6,43 @@ namespace gripPlan {
 // Assumed active ankle recovery speed, radians per millisecond.
 constexpr double ankleRate=.010;
 
-// Integrate two linear velocity ramps with a constant-speed crossing
-// between them. Solve the crossing speed from the distance (m, ms).
-struct Glide {
-    double duration,turn,start,end,v0,v1,brake,v;
-    double operator()(double t) const {
-        if (t<turn) return start+t*(v0+.5*(v-v0)*t/turn);
-        const double left=duration-t;
-        if (left<brake) return end-left*(v1+.5*(v-v1)*left/brake);
-        return start+v*t+.5*turn*(v0-v);
+Q board(const Frame& f) { return Q(f.qx,f.qy,f.qz,f.qw); }
+
+// Cast upwards through the moving laminate in board coordinates. Bound
+// each remaining part of the ray by the highest kick, lowest concave and
+// widest section it spans. Both faces and the rounded ends participate,
+// even when the grip is vertical or underneath the graphic.
+struct Sweep {
+    V point,up;
+    double low=-inf,high=inf;
+    void clip(double p,double v,double a,double b) {
+        if (!v) {
+            if (p<a || p>b) high=-inf;
+            return;
+        }
+        const double u=(a-p)/v,w=(b-p)/v;
+        low=max(low,min(u,w));
+        high=min(high,max(u,w));
+    }
+    double rise(double margin,double best) {
+        const double skin=.006+margin;
+        clip(point.y,up.y,-skin,.052+skin);
+        clip(point.z,up.z,-railWidth-margin,railWidth+margin);
+        clip(point.x,up.x,-.390-margin,.415+margin);
+        for (int j=0;j<3 && high>best && low<=high;j++) {
+            const double a=point.x+low*up.x,b=point.x+high*up.x;
+            const double c=point.z+low*up.z,d=point.z+high*up.z;
+            const double x=clamp(0,min(a,b),max(a,b)),z=clamp(0,min(c,d),max(c,d));
+            const double width=halfWidth(x)+margin;
+            clip(point.z,up.z,-width,width);
+            const double far=min(railWidth,max(abs(c),abs(d)));
+            clip(point.y,up.y,profile(x,z)-skin,max(profile(a,far),profile(b,far))+skin);
+        }
+        return low<=high ? max(high,best) : best;
     }
 };
-Glide glide(double duration,double turn,double start,double end,double v0,double v1,double braking=.20) {
-    const double brake=braking*duration;
-    const double v=(end-start-.5*(turn*v0+brake*v1))/(duration-.5*(turn+brake));
-    return {duration,turn,start,end,v0,v1,brake,v};
-}
-
-Q board(const Frame& f) { return Q(f.qx,f.qy,f.qz,f.qw); }
+constexpr int step=5;
+struct Lift { double time,height; };
 
 // A grip describes release, task-space planning cues and reattachment.
 // Only the contact phases run at playback. Flight is solved in joint space.
@@ -33,18 +52,21 @@ struct Plan {
     const Foot *foot,*target;
     const Stroke *guide,*rear,*intercept;
     const RimPoint *bearing,*edge;
-    bool flip,bone,sliding,shove,scooping,descending;
+    bool flip,bone,sliding,shove,scooping;
     double initial,finalHeading,slideStart,engage,off,flick,twist,leave,lead,scoopHeading,startToe;
-    V tip,firstAnchor,anklePivot,approach,rails[4],toePad;
+    V tip,firstAnchor,anklePivot,approach,toePad;
     Sole first,take,from,to,grip;
     Q startRotation,catchPose,airborne;
-    double plantedLift,tipHeight,releaseY,startX,startZ,endX,endZ,duration;
+    Q tangent,braking;
+    double settle;
+    double plantedLift,startX,startZ,endX,endZ,duration;
     // Continuous drag and pull.
     const Stroke* stroke;
     double pullStart,flatten,lean,outward,towardToe,pocket;
     // Free swing and interception.
-    Glide reachX,reachZ;
-    double vy,crest,peak,alignFrom,alignUntil,lift,sideReach,alongReach,ankleFlick,bankFlick;
+    double lift;
+    V departure,arrival,velocity;
+    List<Lift,maxTime/step+2> envelope;
 
     Grip& stages() const { return model.grips[i]; }
     double heading(const Foot& f,double h) const { return (h<0 ? pi : 0)+side*f.angle*pi/180; }
@@ -204,11 +226,15 @@ struct Plan {
         // onto the forefoot; frontside comes off the tip of the toe.
         const bool backside=model.trick==5;
         planted(out,f,x,z,scoopHeading-f.yaw,true);
+        // Keep the pad on the same travelling chord as the pressure.
+        // Project rim support with the leg so the leverage cost sees
+        // any separation, rather than hiding it in a pre-lifted shoe.
+        out.position.set(x,rear->point.y-.018+rear->rise*offset,z).applyQuaternion(board(f));
+        out.position.y+=f.y;
         out.quaternion.multiply(Q().setFromAxisAngle(X,backside ? .18 : .60));
         if (u<1) out.quaternion.slerp(board(f).multiply(first.quaternion),1-u);
         g.anchor.set(0,0,mix(startToe,(backside ? .08 : popToeFraction)*shoe,u));
         out.position.sub(V(g.anchor).applyQuaternion(out.quaternion));
-        clearRim(out,f,false);
     }
 
     // Bank about the loaded shoe, then swing from the actual release
@@ -234,7 +260,6 @@ struct Plan {
         out.position.sub(V(anchor).applyQuaternion(out.quaternion).multiplyScalar(1-travel));
         // Match the incoming toe tangent to the moving pocket.
         if (stages().kick) out.position.addScaledVector(approach,v*v*(1-v));
-        if (model.trick==3) out.position.x-=model.end*.010*sq(sin(pi*u));
         clearRim(out,f,false);
     }
 
@@ -246,27 +271,44 @@ struct Plan {
         if (g.kick && time<engage) g.anchor.lerp(V(0,0,shoe*.265),1-ease((time-leave)/(engage-leave)));
     }
 
-    // Meet the rising rail in a reachable world orientation. As the roll
-    // slows, transfer from that orientation to the loaded deck tangent.
+    // Find the first moving tangent the ankle can reach and match in
+    // velocity. A straight turn followed by a quadratic blend spends
+    // the last few milliseconds braking into that tangent, not chasing
+    // the instantaneous slope as it passes under the pad.
+    static constexpr double brake=8;
+    void interceptRail() {
+        const double meet=stages().meet;
+        for (settle=brake;meet+settle<model.finish;settle++) {
+            Sole at{},next{};
+            planted(at,model.at(meet+settle),target->x,target->z,finalHeading);
+            planted(next,model.at(meet+settle+1),target->x,target->z,finalHeading);
+            tangent=at.quaternion;
+            if (tangent.angleTo(next.quaternion)>ankleRate) continue;
+            braking.copy(tangent).slerp(next.quaternion,-brake/2);
+            if (catchPose.angleTo(braking)<=ankleRate*(settle-brake/2)) return;
+        }
+        // A truncated attempt can end before the shoe has flattened.
+        settle=inf;
+    }
+
     void seat(Sole& out,const Frame& f,double time) {
         planted(out,f,target->x,target->z,finalHeading);
-        if (!catchesFlip()) {
-            clearRim(out,f,true);
-            return;
+        const double dt=time-stages().meet;
+        const bool locked=!catchesFlip() || dt>=settle;
+        if (!locked) {
+            if (settle==inf) {
+                const double angle=catchPose.angleTo(out.quaternion);
+                if (angle>ankleRate*dt) out.quaternion.slerp(catchPose,1-ankleRate*dt/angle);
+            } else {
+                const double turn=settle-brake;
+                out.quaternion.slerpQuaternions(catchPose,braking,min(turn,dt)/(turn+brake/2));
+                if (dt>turn) {
+                    const double u=(dt-turn)/brake;
+                    out.quaternion.slerp(braking,u).slerp(Q(braking).slerp(tangent,u),u);
+                }
+            }
         }
-        const double angle=catchPose.angleTo(out.quaternion);
-        const double reach=ankleRate*(time-stages().meet);
-        // The coarse stroke estimate uses a constant angular speed. On
-        // the millisecond mesh brake into the moving tangent instead of
-        // stopping at full speed. Limit the blend to a quarter of the
-        // available travel so a short intercept still respects the rate.
-        const double brake=model.refine ? min(.25*reach,5*ankleRate) : 0;
-        const double gap=angle-reach;
-        if (gap> -brake) {
-            const double remaining=gap>=brake ? 1-reach/angle : .25*sq(gap+brake)/(brake*angle);
-            out.quaternion.slerp(catchPose,remaining);
-        }
-        clearRim(out,f,gap<=-brake);
+        clearRim(out,f,locked);
     }
 
     // At interception an ankle stop can turn the opposite edge back
@@ -315,7 +357,7 @@ struct Plan {
         off=shove || sliding ? strike+guide->start+guide->width : foot->pop ? snap+model.popWidth : slideStart;
         flick=sliding && flip ? (trick==2 ? -1 : 1)*hand*spinScale : 0;
         g.kick=trick==2 && flick!=0;
-        twist=end*flick*(g.kick ? .15 : .30);
+        twist=g.kick ? end*flick*.15 : 0;
         bearing=bone ? &forefoot : &outside;
         edge=trick==2 ? &toe : trick==3 ? &heel : bearing;
         tip.set(side*edge->x*shoe,0,edge->z*shoe);
@@ -327,17 +369,10 @@ struct Plan {
         finalHeading=target ? heading(*target,model.landing ? model.landing->hand : shove ? -hand : hand) : initial;
         g.meet=intercept ? strike+intercept->start : target && target->plant>=0 ? target->plant : model.land;
         const auto& release=model.at(off);
-        releaseY=release.riderY;
-        // During the approach the far rail can still be higher than the catch
-        // point. Bound the grip under this shoe by its four outer corners.
-        if (catchesFlip()) for (int j=0;j<4;++j) {
-            const double x=intercept->point.x+(j<2 ? -.05 : .05),z=(j&1) ? railWidth : -railWidth;
-            rails[j].set(x,.006+profile(x,z),z);
-        }
         // The farther-back shove guide starts rolling toward the nose
         // during the last part of unloading, not after pressure has vanished.
         leave=snap+model.overlap-(shove ? 4 : 0);
-        lead=bone || trick==3 ? .88 : g.kick ? .77 : .79;
+        lead=bone ? .88 : .79;
         if (sliding) {
             contact(first,model.at(engage),engage);
             firstAnchor=g.anchor;
@@ -373,24 +408,10 @@ struct Plan {
         }
         const auto& unload=scooping ? model.at(g.free) : release;
         startToe=g.anchor.z;
-        double vx=0,vz=0;
         if (scooping) {
             first.quaternion=board(release).invert().multiply(from.quaternion);
-            if (intercept) {
-                const auto& before=model.at(g.free-1);
-                scoopThrough(from,before,g.free-1);
-                vx=from.position.x+before.x-before.riderX;
-                vy=from.position.y;
-                vz=from.position.z+before.z-before.riderZ;
-            }
             scoopThrough(from,unload,g.free);
-            if (intercept) {
-                vx=from.position.x+unload.x-unload.riderX-vx;
-                vy=from.position.y-vy;
-                vz=from.position.z+unload.z-unload.riderZ-vz;
-            }
         }
-        tipHeight=from.position.y+V(tip).applyQuaternion(from.quaternion).y;
         g.releaseAnchor=g.anchor;
         if (sliding) {
             Sole start{};
@@ -422,6 +443,7 @@ struct Plan {
             catchPose=board(touchdown);
             catchPose.multiply(Q().setFromAxisAngle(X,target->bank));
             catchPose.multiply(Q().setFromAxisAngle(Y,finalHeading));
+            interceptRail();
         }
         if (target) seat(to,touchdown,g.meet);
         else {
@@ -431,9 +453,6 @@ struct Plan {
                 touchdown.riderZ-touchdown.z+hand*.025);
             to.quaternion.setFromAxisAngle(Y,initial);
         }
-        // Track the hips in free flight, then match the moving grip before
-        // contact. Keep the sole clear until the deck has finished flipping.
-        descending=target && !intercept && g.meet==model.land;
         duration=g.meet-g.free;
         if (target) {
             const Q inverse=board(touchdown).invert();
@@ -442,38 +461,29 @@ struct Plan {
             grip.position.applyQuaternion(inverse);
             grip.quaternion.multiplyQuaternions(inverse,to.quaternion);
         }
-        airborne.setFromAxisAngle(Y,initial+twist);
+        anklePivot.set(0,.075,-.35*shoe);
+        if (flip || shove) {
+            if (duration<=0) return;
+            // Measure release in the rider's translating frame. A scoop
+            // carries its own exit velocity; the deck cannot keep driving
+            // the free foot through the rest of the turn.
+            departure=relative(from,unload);
+            arrival=relative(to,touchdown);
+            Sole previous{};
+            const Frame& before=model.at(g.free-1);
+            launch(previous,before,g.free-1);
+            velocity.subVectors(departure,relative(previous,before));
+            g.anchor=g.releaseAnchor;
+            sweep();
+            return;
+        }
+        airborne.setFromAxisAngle(Y,initial);
         startX=unload.x-unload.riderX;
         startZ=unload.z-unload.riderZ;
         endX=touchdown.x-touchdown.riderX;
         endZ=touchdown.z-touchdown.riderZ;
-        anklePivot.set(0,.075,-.35*shoe);
-        const double sweep=scooping ? (trick==5 ? hand : -hand)*.115*spinScale : 0;
-        if (shove && intercept) {
-            // The guide clears the pocket first. The rear toe leaves the rising
-            // tail later, sometimes already on the side it needs to clear.
-            const double x0=from.position.x+startX,z0=from.position.z+startZ;
-            const bool sweptOutside=scooping && sweep*z0>0;
-            crest=scooping ? (sweptOutside ? .31 : .46) : .53;
-            peak=to.position.y+(scooping ? .32 : .38)*shoe;
-            // Aim at the incoming grip in the rider frame. The rotating truck
-            // is not a support before interception, even directly below the shoe.
-            reachZ=glide(duration,.22*duration,z0,to.position.z+endZ,vz,0,.35);
-            reachX=glide(duration,duration*(sweptOutside ? .375 : .10),x0,to.position.x+endX,vx,0);
-            return;
-        }
-        alignFrom=descending ? .5 : flip ? 1-48/duration : .60;
-        alignUntil=descending ? .82 : 1;
-        const double apex=end ? model.height+(flip ? .15 : .18) : from.position.y+9.81*sq((model.land-off)/1000)/8;
+        const double apex=end ? model.height+.18 : from.position.y+9.81*sq((model.land-off)/1000)/8;
         lift=apex-(from.position.y+to.position.y)/2;
-        // Follow the outside toe past the heel-side corner before drawing
-        // it back over the rising rail. Reach is relative to the rider.
-        if (!g.kick || model.settings.reach) {
-            sideReach=(g.kick ? .175 : .12)*flick+sweep;
-            alongReach=(g.kick ? -.22 : -.275)*end*abs(flick);
-        }
-        ankleFlick=trick==3 ? -.24*hand*flick : 0;
-        bankFlick=trick==3 ? -.45*end*flick : 0;
     }
 
     void pullPrior(Sole& out,const Frame& f,double time) {
@@ -509,107 +519,105 @@ struct Plan {
         g.anchor.copy(g.releaseAnchor).lerp(anklePivot,ease(u/.2)).multiplyScalar(1-ease((u-.5)/.35));
     }
 
-    void shovePrior(Sole& out,const Frame& f,double time) const {
-        const auto& g=stages();
-        const double dt=time-g.free,u=dt/duration,drift=ease(u);
-        const double rise=u/crest,fall=(u-crest)/(1-crest);
-        freeAnkle(u);
-        const Q q=board(f);
-        const double z=V(grip.position).applyQuaternion(q).z;
-        out.position.x=f.riderX-f.x+reachX(dt);
-        // Pick up the grip's lateral velocity only as the pad engages.
-        const double engage=ease(1-(g.meet-time)/25);
-        out.position.z=mix(f.riderZ-f.z+reachZ(dt),z,engage);
-        // Carry the loaded toe's vertical speed into a single lift, with
-        // zero vertical speed at the crest and no pause on the way down.
-        if (fall>=0) out.position.y=mix(peak,to.position.y,fall*fall);
-        else if (scooping) out.position.y=mix(from.position.y,peak,ease(rise))+vy*dt*sq(1-rise);
-        else out.position.y=mix(peak,from.position.y,sq(1-rise));
-        out.quaternion.slerpQuaternions(from.quaternion,airborne,ease(u/(scooping ? .5 : .45))).slerp(to.quaternion,drift);
-        if (engage) out.quaternion.slerp(Q().multiplyQuaternions(q,grip.quaternion),engage);
+    static V relative(const Sole& sole,const Frame& f) {
+        return V(sole.position).add(V(f.x-f.riderX,-f.riderY,f.z-f.riderZ));
+    }
+
+    void crossing(Sole& out,const Frame& f,double time) const {
+        const double dt=time-stages().free,left=duration-dt,u=dt/duration;
+        const double blend=min(95,duration/2);
+        // Ease from the outgoing tangent to the chord, then towards
+        // the actual incoming grip. Do not chase it through the spin.
+        out.position.lerpVectors(departure,arrival,ease(u));
+        out.position.addScaledVector(velocity,dt*sq(max(0,1-dt/blend)));
+        out.position.add(V(f.riderX-f.x,f.riderY,f.riderZ-f.z));
+        out.quaternion.slerpQuaternions(from.quaternion,to.quaternion,ease(u));
+        if (target && left<blend) {
+            V meeting=V(grip.position).applyQuaternion(board(f));
+            meeting.y+=f.y;
+            out.position.lerp(meeting,ease(1-left/blend));
+        }
+    }
+
+    // The least concave majorant of the swept gaps anticipates the
+    // rising rail and carries the motion across changes of closest point.
+    // It seeds the joint spline only; it never offsets a rendered shoe.
+    void sweep() {
+        const Grip& g=stages();
+        envelope.push({g.free,0});
+        for (double t=g.free+step;t<g.meet+step;t+=step) {
+            const double time=min(t,g.meet);
+            double rise=0;
+            if (time<g.meet) {
+                const Frame& f=model.at(time);
+                Sole sole;
+                crossing(sole,f,time);
+                const Q inverse=board(f).invert();
+                const Q rotation=Q().multiplyQuaternions(inverse,sole.quaternion);
+                const V up=V(Y).applyQuaternion(inverse);
+                V origin=sole.position;
+                origin.y-=f.y;
+                origin.applyQuaternion(inverse);
+                const double margin=.010*ease(min(time-g.free,g.meet-time)/40);
+                rise=Sweep{origin,up}.rise(margin,0);
+                for (const RimPoint& p:rim) {
+                    V point(side*p.x*shoe,0,p.z*shoe);
+                    point.applyQuaternion(rotation).add(origin);
+                    rise=Sweep{point,up}.rise(margin,rise);
+                }
+            }
+            while (envelope.length>1) {
+                const Lift &a=envelope[envelope.length-2], &b=envelope[envelope.length-1];
+                if ((b.height-a.height)*(time-b.time)>(rise-b.height)*(b.time-a.time)) break;
+                --envelope.length;
+            }
+            envelope.push({time,rise});
+        }
     }
 
     void prior(Sole& out,const Frame& f,double time) {
         if (bone) return pullPrior(out,f,time);
-        if (shove && intercept) return shovePrior(out,f,time);
         const auto& g=stages();
-        const int trick=model.trick,end=model.end;
         const double u=min(1,(time-g.free)/duration);
         freeAnkle(u);
-        const double reach=ease(u/.24)*(1-ease((u-.24)/.56));
-        // The heel follows through past the nose after the side stroke
-        // has peaked. Keep the shin extending forward as the board rolls.
-        const double forward=trick==3 ? ease(u/.39)*(1-ease((u-.39)/.45)) : reach;
+        if (flip || shove) {
+            crossing(out,f,min(time,g.meet));
+            for (int j=1;j<envelope.length;j++) {
+                const Lift &a=envelope[j-1], &b=envelope[j];
+                if (time>b.time) continue;
+                out.position.y+=mix(a.height,b.height,(time-a.time)/(b.time-a.time));
+                break;
+            }
+            return;
+        }
+        const int end=model.end;
         const double drift=ease(u);
         out.position.lerpVectors(from.position,to.position,drift);
-        out.position.x+=mix(startX,endX,drift)+f.riderX-f.x+alongReach*forward;
-        out.position.z+=mix(startZ,endZ,drift)+f.riderZ-f.z+sideReach*reach;
-        const double tuck=foot->pop && flip ? 1-.87*pow(1-u,4) : 1;
-        const double arc=4*u*(1-u)*tuck;
-        // Lead knee folds first. The trailing leg stays tucked a little
-        // longer; both straighten again before taking the rider's weight.
+        out.position.x+=mix(startX,endX,drift)+f.riderX-f.x;
+        out.position.z+=mix(startZ,endZ,drift)+f.riderZ-f.z;
+        const double arc=4*u*(1-u);
         double gap=arc*lift;
-        if (foot->pop && trick==3) {
-            // Delay the rear tuck until the kicking hip has opened.
-            gap*=1-.40*ease(u/.26)*(1-ease((u-.26)/.46));
-        }
         if (!end) {
             const double phase=u+.022*side*hand*model.direction*arc;
             gap+=.48*sq(4*phase*(1-phase));
         }
         out.position.y=mix(from.position.y,to.position.y,u)+gap;
-        // The turned-out toe needs the whole interval after unbanking to
-        // return to its catch heading on a short flight.
-        const double unbank=.41,recover=g.kick ? unbank : .48;
-        out.quaternion.copy(from.quaternion).slerp(airborne,ease(u/unbank));
-        if (ankleFlick) {
-            out.quaternion.multiply(Q().setFromAxisAngle(X,reach*ankleFlick));
-            out.quaternion.multiply(Q().setFromAxisAngle(Z,reach*bankFlick));
-        }
-        out.quaternion.slerp(to.quaternion,ease((u-recover)/(1-recover)));
-        if (target && u>alignFrom) {
-            const double align=ease((u-alignFrom)/(alignUntil-alignFrom));
+        out.quaternion.copy(from.quaternion).slerp(airborne,ease(u/.41));
+        out.quaternion.slerp(to.quaternion,ease((u-.48)/.52));
+        if (target) {
+            const bool descending=!intercept && g.meet==model.land;
+            const double align=descending ? ease((u-.5)/.32) : ease((u-.60)/.40);
+            if (!align) return;
             const Q q=board(f);
-            V shift=grip.position;
-            shift.applyQuaternion(q);
+            V shift=V(grip.position).applyQuaternion(q);
             shift.y+=f.y;
             if (descending) {
-                // Horizontal placement finishes before the vertical descent.
                 // A hippie jump retains its ballistic fall to the rolling deck.
                 const double rise=end ? gap*(1-ease((u-.5)/.5)) : gap;
                 shift.addScaledVector(V(Y).applyQuaternion(q),rise);
             } else shift.y+=gap*(1-align);
             out.position.lerp(shift,align);
-            // A free foot aims at the interception pose, not the current
-            // roll angle of the still-flipping deck underneath it.
-            if (!flip) out.quaternion.slerp(Q().multiplyQuaternions(q,grip.quaternion),align);
-        }
-        if (flick && !g.kick) {
-            // On a high jump the heel drives down relative to the
-            // rising skater. Holding it near the floor locks the knee.
-            const double progress=ease(u/.24)*(1-ease((u-.24)/.33));
-            const double offset=V(tip).applyQuaternion(out.quaternion).y;
-            const double rise=f.riderY-releaseY;
-            const double strength=min(1,abs(flick));
-            out.position.y=mix(out.position.y,tipHeight-.05-offset+rise,progress*strength);
-            out.position.y+=.145*strength*ease((u-.18)/.19)*(1-ease((u-.37)/.31));
-        }
-        // Keep the other shoe clear while the first one arrests the
-        // rotation. Both ends of this tuck follow solved contact times.
-        if (flip && model.catchTime>=0 && g.meet>model.catchTime && time>model.catchTime-80) {
-            out.position.y+=.044*ease((time-model.catchTime+80)/56)*ease((g.meet-time)/40);
-        }
-        if (catchesFlip() && u>.50) {
-            const Q q=board(f);
-            const V normal=V(Y).applyQuaternion(out.quaternion);
-            double rise=0;
-            for (const auto& rail:rails) {
-                V shift=rail;
-                shift.applyQuaternion(q).sub(out.position);
-                shift.y+=f.y;
-                rise=max(rise,shift.dot(normal)/normal.y);
-            }
-            out.position.y+=ease((u-.50)/.12)*(rise+.018*ease((g.meet-time)/24));
+            out.quaternion.slerp(Q().multiplyQuaternions(q,grip.quaternion),align);
         }
     }
 };

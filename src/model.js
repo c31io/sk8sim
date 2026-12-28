@@ -49,7 +49,7 @@ export function preset(trick, shoe = .27) {
     depth:{mode:'preferred',target:.60},
     lead:{mode:'auto',target:.05},
     catch:[mount,mount]
-  } : null;
+  } : {activation:false};
   return {...capacities,feet,landing,conditions,hand:1,shoe,share:null,popScale:1,travelScale:1,spinScale:1,guideScale:1,
     catchScale:1,air:true,wind:0,crosswind:0,stiffness:stockStiffness,carve:0};
 }
@@ -457,6 +457,24 @@ export function supportMargin(f) {
     edge(nx+hx,nz+hz,tx+sx,tz+sz),edge(tx+sx,tz+sz,tx-sx,tz-sz));
 }
 
+// A search may only select a completed attempt, not a diagnostic replay
+// of rejected loads. A level board alone does not establish a maneuver.
+export function rolloutMargin(m) {
+  const {trick,landing,land,finish,trucks}=m;
+  if (!landing || m.requested || m.conditionMiss || m.joints.first || !m.wheels || m.inFlight ||
+      m.balanceLost!=null || trucks.bite!==null || !(trucks.clearance>0) || !(m.obstacle.clearance>0) ||
+      m.airborne!==(trick!==0) || (trick>=2 && m.catchTime===null) ||
+      landing.noseTouch==null || landing.tailTouch==null || !(land<landing.rolling && landing.rolling+landing.rise<finish))
+    return null;
+  const turn=Math.PI*m.settings.hand;
+  const roll=m.roll-(trick===2 ? -2*turn : trick===3 ? 2*turn : 0);
+  const yaw=m.yaw-(trick===4 ? turn : trick===5 ? -turn : 0);
+  const exit=m.at(finish);
+  if (!(Math.hypot(roll,yaw,m.pitch)<Math.PI/12 && exit.contact<4 && upright(exit)>.98 &&
+      exit.vx*m.direction>0 && exit.riderVx*m.direction>0 && Math.abs(exit.riderVy)<.01)) return null;
+  return landing.margin>=0 ? landing.margin : null;
+}
+
 // The landing setup is a boundary condition, not a path from the kick.
 // Share the lateral rider offset when the shoes settle, then hold grip.
 function olliePlant(settings,result) {
@@ -482,7 +500,8 @@ function rideAway(run,result,settings,drag,returns,catchTime) {
   // A sideways or edge-first impact is not a rideable landing. Do not snap
   // orientation to the nearest trick or reattach feet on a failed launch.
   if (!wheels || inFlight || up<Math.cos(Math.PI/9) || Math.abs(nose)<Math.cos(Math.PI/6)) return null;
-  if (supportMargin(contact)<0) {
+  let margin=supportMargin(contact);
+  if (margin<0) {
     result.balanceLost=land;
     return null;
   }
@@ -559,12 +578,13 @@ function rideAway(run,result,settings,drag,returns,catchTime) {
       trucks.time=t;
       if (last.clearance<=0) { trucks.bite=finish=t; break; }
     }
-    if (supportMargin(last)<0) {
+    margin=Math.min(margin,supportMargin(last));
+    if (margin<0) {
       result.balanceLost=finish=t;
       break;
     }
   }
-  return {hand,feet,finish,noseTouch,tailTouch,rise,rolling:Math.min(finish,land+absorb),distance:Math.hypot(last.x-contact.x,last.z-contact.z),
+  return {hand,feet,finish,noseTouch,tailTouch,margin,rise,rolling:Math.min(finish,land+absorb),distance:Math.hypot(last.x-contact.x,last.z-contact.z),
     speed:Math.hypot(last.vx,last.vz)};
 }
 
@@ -701,10 +721,10 @@ export async function loadModel(bytes,ollieSearch) {
   }
   function planOllie(config,settings) {
     const {shoe,landing}=settings;
-    const key=[shoe,...landing.flatMap(p=>[p.x,p.z,p.angle])].join('/');
+    const key=[shoe,settings.conditions.activation,...landing.flatMap(p=>[p.x,p.z,p.angle])].join('/');
     if (key!==stance) {
       const {share,commands}=referenceDrive(1);
-      const baseline={...preset(1,shoe),landing,share};
+      const baseline={...preset(1,shoe),conditions:settings.conditions,landing,share};
       const launch=solve({...experiment(solve,1,baseline,commands),duration:snap+110});
       reference=ollieFlight(launch,baseline,contacts=>{
         const trial=experiment(solve,1,baseline,commands);
@@ -722,14 +742,14 @@ export async function loadModel(bytes,ollieSearch) {
     // For a joint-driven pop even the guide seed has no reach goal.
     // Explicit follow-through edits affect the final motion only.
     const aims=conditions?.catch;
-    const loaded=conditions?.loaded.mode==='preferred' ? conditions.loaded.target : null;
+    const loaded=conditions.loaded?.mode==='preferred' ? conditions.loaded.target : null;
     const previous=spinPlans.get(trick);
     const {activation,sliding,legPop}=conditions??{};
     const reach=legPop ? false : conditions?.reach;
     if (!previous || previous.loaded!==loaded || previous.activation!==activation || previous.legPop!==legPop ||
         previous.reach!==reach || previous.sliding!==sliding || aims?.some((x,i)=>x!==previous.aims[i])) {
       const baseline=preset(trick);
-      if (conditions) Object.assign(baseline.conditions,{activation,reach,sliding,legPop,catch:aims,loaded:conditions.loaded});
+      baseline.conditions={...conditions,reach};
       baseline.share=plan.share;
       // Start near the mounts. Only the first, unarticulated pass uses
       // the drift estimate. All subsequent trials supply both stations.
