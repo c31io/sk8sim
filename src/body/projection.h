@@ -560,7 +560,9 @@ int ankleReserve(int row,Link& leg) {
         // Normalize each coupled torque by its own stiffness (N m/rad).
         const V stiffness(bend.x,bank.y,twist.z);
         for (int k=0;k<3;k++) {
-            const double weight=.12*mobility/stiffness[k];
+            // Favor taking the turn at the hip over winding the foot
+            // around the loaded shin. No world-space heading target.
+            const double weight=(k==2 ? .33 : .12)*mobility/stiffness[k];
             clearRow(row);
             leg.bend.jac[row]=-weight*bend[k];
             leg.tilt.jac[row]=weight*bank[k];
@@ -823,13 +825,13 @@ void planRows(int start,int rows,double free,double ground) {
         r[rows++]=ready*(l.shin.x+(ollie ? .25*l.rig.lower : 0));
     }
     if (flip && !kick) {
-        // Carry the heel beyond the knee toward the nose and toe side.
-        // The swing opens as the heel unloads; its overlap with the
-        // departing pivot fades before the catch. Leave the boot free.
+        // Lead toward the nose with the knee while the heel bears,
+        // then extend across the rail as the shoe comes free. Asking
+        // the shin alone for forward reach lets the knee retreat.
         Link& guide=links[0];
-        const V outward(.6,0,.8);
-        const double reach=8*sq(guide.freedom)*guide.freedom*guide.rollRoom;
-        rows=direction(rows,guide,guide.shin,outward,.85*guide.rig.lower,reach);
+        const double reach=5*sq(guide.freedom)*guide.freedom*guide.rollRoom;
+        rows=direction(rows,guide,guide.thigh,X,.55*guide.rig.upper,.5*guide.rollRoom);
+        rows=direction(rows,guide,guide.shin,Z,.65*guide.rig.lower,reach);
     }
     if (flip) rows=ankleReserve(rows,links[0]);
     if (followKnot && links[0].freedom) rows=followGoal(rows,links[0]);

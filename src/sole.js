@@ -13,12 +13,15 @@ export const outlinePoints=outline.getPoints();
 // In shoe lengths from the ball marker: +x outboard, +z toward the toes.
 // For a bank toward (cos a, sin a), the lowest point maximizes that projection.
 export const rim=outlinePoints.map(({x,y})=>({x:.39*(.5-x/240),z:.28-y/576}));
-function support(a) {
+function support(a,points=rim) {
   const x=Math.cos(a), z=Math.sin(a);
-  const point=rim.reduce((p,q)=>q.x*x+q.z*z>p.x*x+p.z*z ? q : p);
+  const point=points.reduce((p,q)=>q.x*x+q.z*z>p.x*x+p.z*z ? q : p);
   return {...point,a};
 }
 export const outside=support(0), forefoot=support(.18), toe=support(.85), heel=support(-.84);
+// The rising rail bears on the outer heel wall, not the back corner
+// tracked for shoe speed. Exclude the wider forefoot from this support.
+export const heelEdge=support(0,rim.filter(p=>p.z<-.4));
 
 // Projection of the farthest outboard point, measured from the ball.
 export function leadingEdge(angle) {

@@ -1,5 +1,5 @@
 import { Quaternion, Vector3 } from 'three/webgpu';
-import { outside, forefoot, toe, heel, rim } from './sole.js';
+import { outside, forefoot, toe, heelEdge, rim } from './sole.js';
 import { obstacleClearance } from './obstacle.js';
 import { channels, jointSamples, jointStride } from './actuation.js';
 import { poseReader, poseStride } from './pose.js';
@@ -10,7 +10,7 @@ export function bodySolver(wasm,view) {
   const input=view(wasm.bodyInputs(),85+2*wasm.capacity()*22);
   let n=0;
   for (const p of rim) { input[n++]=p.x; input[n++]=p.z; }
-  for (const p of [outside,forefoot,toe,heel]) { input[n++]=p.x; input[n++]=p.z; input[n++]=p.a; }
+  for (const p of [outside,forefoot,toe,heelEdge]) { input[n++]=p.x; input[n++]=p.z; input[n++]=p.a; }
   wasm.outline(rim.length);
 
   function foot(p) {
