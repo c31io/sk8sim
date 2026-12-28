@@ -7,6 +7,7 @@ const strips=[
   ['ribbonB',20,4],['ribbonF',25,4],['L_ribbonA',15,4],['R_ribbonA',15,4]
 ];
 const step=8, dt=step/1000;
+const fall=.5*9.81*dt*dt; // Half gravity on hair, sleeves and ribbons.
 const cuffFloor=.15, cuffRate=26;
 // Allow a quarter turn to fold a descending cuff against the ground.
 const floorDecay=Math.exp(-dt*cuffRate/(Math.PI/2));
@@ -19,7 +20,7 @@ const mass=t=>1-.85*t+.10*t*t;
 function taper(i,last,lastBend=last) {
   const s=last ? i/last : 0;
   const previous=mass(i ? (i-1)/last : 0);
-  return {share:previous/(previous+mass(s)),retention:.987+.008*s,
+  return {s,share:previous/(previous+mass(s)),retention:.987+.008*s,
     bend:lastBend ? .065-.05*Math.min(1,i/lastBend) : .065};
 }
 
@@ -38,7 +39,7 @@ function panel(bones,[name,count,stride],samples) {
       continue;
     }
     const length=rest.length();
-    links.push({bone:joints[i],length,p:point(),prev:point(),last:wide ? point() : null,
+    links.push({bone:joints[i],length,p:point(),prev:point(),last:tail ? null : point(),
       // The final strip segment has no further bend beyond it.
       ...taper(links.length,lastLink,lastLink-1),
       axis:tail ? rest.normalize() : null,
@@ -146,13 +147,15 @@ export function clothMotion(bones,locks,model,poseBody) {
         prev.copy(p);
         flow.subVectors(wind,move);
         p.add(move).addScaledVector(flow,drag*flow.length());
-        p.y-=9.81*dt*dt;
+        p.y-=fall;
       }
       tension(links);
     }
     parent.copy(base);
-    for (const {axis,length,frequency,p,prev,min,max,back,bank,gather,swing,rotations,bend:stiffness} of links) {
-      if (long) target.copy(base).multiply(gather).slerp(parent,.56);
+    for (const {axis,length,frequency,p,prev,min,max,back,bank,gather,swing,rotations,bend:stiffness,s} of links) {
+      // The scalp sets the root direction. Farther down a lock, follow
+      // the preceding bend instead of turning directly with the head.
+      if (long) target.copy(base).multiply(gather).slerp(parent,.56+.44*s);
       else if (floating) target.copy(parent).slerp(base,.55);
       else target.copy(parent);
       rest.copy(axis).applyQuaternion(target);
@@ -189,7 +192,7 @@ export function clothMotion(bones,locks,model,poseBody) {
         // propagating it down the chain. The socket itself stays rigid.
         if (sample===-100) swing.copy(parent);
         const rate=swing.angleTo(parent)/dt;
-        swing.slerp(parent,1/Math.hypot(1,rate/11));
+        swing.slerp(parent,1/Math.hypot(long ? 1+.28*s : 1,rate/11));
         parent.copy(swing);
       } else {
         direction.applyQuaternion(local.copy(parent).invert());
@@ -224,10 +227,8 @@ export function clothMotion(bones,locks,model,poseBody) {
     const initial=front ? 0 : -100;
     if (sample<initial) return;
     const drag=.5*model.density*(wide ? .65 : 1.2);
-    const fall=(wide ? .5 : 1)*9.81*dt*dt;
     if (sample===initial) {
-      direction.copy(down);
-      if (wide || front) direction.multiplyScalar(fall).addScaledVector(wind,drag*wind.length()).normalize();
+      direction.copy(down).multiplyScalar(fall).addScaledVector(wind,drag*wind.length()).normalize();
       // Lay the leading arm's loose fabric around the outside of the hip
       // and across the back hem. Only the initial drape uses this route.
       if (front) hipCenter.lerpVectors(legs[0].hip,legs[1].hip,.5).add(offset);
@@ -280,18 +281,22 @@ export function clothMotion(bones,locks,model,poseBody) {
           if (wide) p.y=Math.max(p.y,cuffFloor+floorDecay*(links[i].prev.y-cuffFloor));
         }
         delta.subVectors(p,a).setLength(length);
-        if (wide && pass===4) {
-          // Damp rapid bends as tension reaches the free cuff. Feed the
-          // corrected direction back into Verlet, preserving link length.
-          const {last}=links[i];
+        if (pass===4) {
+          const {last,s}=links[i];
           if (sample>initial) {
+            // Pass the upstream segment's previous direction down the
+            // ribbon, not the bend just solved in this same step.
+            if (!wide && i) delta.lerp(carry.setLength(length),.6*s).setLength(length);
             const rate=last.angleTo(delta)/dt;
-            delta.lerp(last,1-1/Math.hypot(1,rate/cuffRate)).setLength(length);
+            const response=1/Math.hypot(wide ? 1 : 1+3*s,rate/(wide ? cuffRate : 18));
+            delta.lerp(last,1-response).setLength(length);
+            if (!wide) carry.copy(last);
           }
           // Restoring length and damping can undo the floor projection.
           // Lay the remaining link length along the floor, not through it.
-          if (a.y+delta.y<cuffFloor) {
-            const drop=a.y-cuffFloor;
+          const floor=wide ? cuffFloor : .055;
+          if (a.y+delta.y<floor) {
+            const drop=a.y-floor;
             delta.y=0;
             if (!delta.lengthSq()) delta.subVectors(a,pelvis).sub(offset).setY(0);
             delta.setLength(Math.sqrt(length*length-drop*drop)).setY(-drop);
