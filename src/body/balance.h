@@ -132,10 +132,15 @@ static void poseAt(double t,Body& body,Sole* soles,const Frame& frame,const doub
     const double rise=landing ? ease((t-landing->rolling)/landing->rise) : 0;
     open.high=26*rad*ease((t-model.snap+100)/100);
     open.low=-open.high;
-    if (catchSupport) for (Link& l:links) {
-        const Grip& g=model.grips[l.i];
-        const double recovery=ease((t-toeRelease)/max(1,g.meet-toeRelease));
-        l.tracking=.5*sq(recovery)*(1-rise);
+    if (catchSupport) {
+        // As the Heelflip settles onto both trucks, resist the knees
+        // buckling across the planted shoes. Keep forward flexion free.
+        const double tracking=flip && !kick ? .5+3*arms::absorption(t) : .5;
+        for (Link& l:links) {
+            const Grip& g=model.grips[l.i];
+            const double recovery=ease((t-toeRelease)/max(1,g.meet-toeRelease));
+            l.tracking=tracking*sq(recovery)*(1-rise);
+        }
     }
     // As the rider stands, return to the relaxed arm swing with some
     // steering room left for balance.
