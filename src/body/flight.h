@@ -207,15 +207,14 @@ struct Swing {
         return rimClearance(foot.position,foot.quaternion,deck.inverse,f.y,i ? -1 : 1,model.settings.shoe);
     }
     void support(bool guide) {
-        const double slack=1-ease(min(t-ceil(plan.leave),plan.end-t)/45);
         double lastGap=0,step=0,goal=0;
         for (int pass=0;pass<7;pass++) {
             const double gap=rimGap();
             if (!pass) {
                 // Take up the last 2 mm progressively instead of stopping the
                 // rear ankle in a single frame when it first touches the grip.
-                if (guide) goal=.00065+slack*clamp(gap-.00065,0,.010);
-                else goal=gap<.0024 ? .0004+sq(max(0,gap+.0016))/.008 : min(.034,gap);
+                if (guide && gap>=.0024) return;
+                goal=gap<.0024 ? .0004+sq(max(0,gap+.0016))/.008 : min(.034,gap);
             }
             const double correction=goal-gap;
             if (abs(correction)<.00001) break;
@@ -262,10 +261,9 @@ struct Swing {
         foot.position.lerp(target,weight);
         foot.quaternion.slerp(pad,weight);
         const double gap=rimGap();
-        // Only the guiding edge stays against the board while unloaded.
-        // Let a free rear shoe lift out with the same blend it came in on.
-        const double settle=i ? 0 : ease((plan.end-t)/35);
-        foot.position.addScaledVector(deck.normal,(.0007-gap)*(gap>.0007 ? settle : 1));
+        // The pressure interval seats the pad. Outside it, only lift
+        // a penetrating rim; never pull a free shoe down to the grip.
+        if (gap<.0007) foot.position.addScaledVector(deck.normal,.0007-gap);
         // An ankle stop can rotate the far rim through the grip even if
         // the pad stays put. Restore clearance and joint closure together.
         for (int pass=0;pass<5;pass++) {

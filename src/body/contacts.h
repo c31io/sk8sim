@@ -122,16 +122,18 @@ void limits(double t,Body& body,Sole* soles,double deckY,const double* seed,bool
         for (const Swing& s:swings[l.i])
             slack=max(slack,min(t-s.off,(s.on-t)*(95/s.rollIn)));
         l.freedom=ease(slack/95);
-        if (model.drag) {
+        if (model.drag && !l.i) {
+            // Between pressure intervals the guide travels with the
+            // rider. Only the rear shoe follows the deck during the pull.
+            local.subVectors(sole.position,body.center);
+        } else if (model.drag) {
             // A planted rear toe is a pivot, not a welded shoe. Transfer
             // to the free station as the pressure disappears.
-            if (l.i) {
-                const double unload=ease((l.off-t)/30);
-                l.rollRoom=.32*ease((t-model.snap+60)/62)*unload;
-                if (l.rollRoom) {
-                    l.pad.copy(g.anchor);
-                    l.pivot.copy(l.pad).applyQuaternion(sole.quaternion);
-                }
+            const double unload=ease((l.off-t)/30);
+            l.rollRoom=.32*ease((t-model.snap+60)/62)*unload;
+            if (l.rollRoom) {
+                l.pad.copy(g.anchor);
+                l.pivot.copy(l.pad).applyQuaternion(sole.quaternion);
             }
             const bool active=t>=l.off-2*dt && t<=model.drag->plant+2*dt;
             local.copy(sole.position);
@@ -162,12 +164,15 @@ void limits(double t,Body& body,Sole* soles,double deckY,const double* seed,bool
             x.low=x.high=local.x;
             z.low=z.high=local.z;
             h.low=h.high=local.y;
+        } else if (model.drag && !l.i) {
+            x.low=z.low=h.low=-inf;
+            x.high=z.high=h.high=inf;
         } else if (model.drag) {
             const double radius=forefoot.x*shoe;
             // A departing toe can overhang the tail; don't teleport the
             // ball inward by a whole forefoot radius at separation.
-            x.low=l.i ? -.390 : 0;
-            x.high=l.i ? 0 : .415-radius;
+            x.low=-.390;
+            x.high=0;
             z.low=-railWidth+radius/2;
             z.high=-z.low;
             h.low=.0004;
@@ -206,7 +211,7 @@ void project(Link& l,Body& body,double deckY,Sole& sole) {
     V lever{};
     if (l.freedom) {
         const Param &x=*l.station[0], &z=*l.station[1], &h=*l.station[2];
-        if (model.drag) {
+        if (model.drag && l.i) {
             V local(x.value,0,z.value);
             local.applyQuaternion(deck);
             local.y+=deckY;
@@ -243,7 +248,7 @@ void derivative(Link& l,const V& axis,V& out) {
     if (l.rollRoom) lever.sub(l.pad);
     out.crossVectors(axis,lever.applyQuaternion(l.foot));
     if (l.support) out.addScaledVector(normal,-l.support*lever.crossVectors(axis,l.lever).dot(normal));
-    if (model.drag && l.freedom) out.addScaledVector(normal,-lever.crossVectors(axis,l.lever).dot(normal));
+    if (model.drag && l.i && l.freedom) out.addScaledVector(normal,-lever.crossVectors(axis,l.lever).dot(normal));
 }
 
 // Near inversion the sole can pass from one face to the other only
@@ -281,7 +286,7 @@ double laminateGap(const Link& l,V& lever,V& outward,double clearance) {
 
 // Linearize clearance at the nearest rim point about the shoe pivot.
 int clearRail(Link& l,int row,double* r,bool refining) {
-    if (!flip && !shove) return row;
+    if (!flip && !shove && !(model.drag && !l.i)) return row;
     const bool corner=flip && !l.i && l.rollRoom;
     if (!l.freedom && !corner) return row;
     // The rising rail needs full sole clearance well before the leg
@@ -321,7 +326,7 @@ static V stationAt(const Link& l,double t) {
     seedAt(body,feet,f,t);
     const Sole& sole=feet[l.i];
     V local=sole.position;
-    if (!model.drag) {
+    if (!model.drag || !l.i) {
         local.sub(body.center);
         return V(local.x,local.z,local.y);
     }
