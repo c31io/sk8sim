@@ -103,7 +103,7 @@ EXPORT(demand) double *supportDemand(int i,double t,double u,int anchor,double d
         const Frame *next=f+1;
         force.x=p.foot ? f->rightX+w*(next->rightX-f->rightX) : f->leftX+w*(next->leftX-f->leftX);
         force.z=p.foot ? f->rightZ+w*(next->rightZ-f->rightZ) : f->leftZ+w*(next->leftZ-f->leftZ);
-        if (p.shape==drivenFlick || p.shape==sliding) force.y=-(f->left+w*(next->left-f->left));
+        if (toeDriven(p)) force.y=-(p.foot ? f->right+w*(next->right-f->right) : f->left+w*(next->left-f->left));
     }
     double twist=p.foot ? f->rightTwist : f->leftTwist;
     double next=p.foot ? f[1].rightTwist : f[1].leftTwist;

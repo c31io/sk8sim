@@ -712,25 +712,6 @@ void planRows(int start,int rows,double free,double ground) {
     rows=avoidHead(rows);
     if (openingWeight) rows=liftArms(rows);
     Link& rear=links[1];
-    if (model.settings.legPop) {
-        const double t=(start/params.length)*trajectory::dt-model.snap;
-        if (t>=0 && t<=model.popWidth) {
-            // Fit the remaining body around the integrated leg. The toe
-            // station already comes from the moving material contact.
-            const auto& leg=rider::rear::trace.samples[round(2*t)];
-            auto fit=[&](Param& p,double angle) {
-                clearRow(rows);
-                const double strength=refining ? 55 : 2;
-                p.jac[rows]=strength;
-                r[rows++]=strength*(p.value-angle);
-            };
-            fit(rear.flex,leg.flex);
-            fit(rear.bend,leg.bend);
-            fit(rear.tilt,-leg.bank);
-            fit(rear.twist,leg.twist);
-            for (Param* p:rear.boot) fit(*p,0);
-        }
-    }
     if (refining && ground) {
         // On approach and roll-away let the torso carry the turn instead
         // of protracting one shoulder and retracting the other against it.
@@ -842,8 +823,7 @@ void solve(Body& body,Sole* soles,const Upper& upper,double free,double ground,d
     const bool outgoing=refining && flip && start/params.length<(model.catchTime+model.release)/2;
     if (seed) for (Param* p:params) {
         if (refining && model.end && p->spatial && (!ollie || !popPhase)) {
-            const bool guideHeight=links[0].station && p==links[0].station[2];
-            if (!outgoing || (!model.settings.legPop && !guideHeight)) p->low=p->high=seed[p->index];
+            if (!outgoing) p->low=p->high=seed[p->index];
         }
         p->value=clamp(seed[p->index],p->low,p->high);
     }

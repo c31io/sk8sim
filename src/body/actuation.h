@@ -523,7 +523,7 @@ void jointDemand(double* values) {
             load.fractions(joint.resolve(leg.motion.ankle.moment)).toArray(out,7);
             out[10]=leg.motion.hip.moment.length();
             out[11]=t ? out[11-2*stride]+integrate(prev.motion,leg.motion) : 0;
-            if (!model.refine && !model.settings.legPop && model.end && i==1 && t>=model.snap && t<=model.grips[i].free)
+            if (!model.refine && model.end && i==1 && t>=model.snap && t<=model.grips[i].free)
                 drive[t].capture(leg,prev,model.at(t));
         }
     }

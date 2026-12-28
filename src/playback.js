@@ -37,16 +37,6 @@ function reflectMotor(motor) {
   }
   return mirrored;
 }
-function reflectLeg(leg) {
-  const effort=leg.effort.slice(), stance=leg.stance.slice();
-  stance[2]*=-1;
-  stance[5]*=-1;
-  for (let i=0;i<effort.length;i+=5) {
-    effort[i]*=-1;
-    effort[i+1]*=-1;
-  }
-  return {...leg,effort,stance};
-}
 function reflectRun(m) {
   const {landing,settings,obstacle}=m;
   // A catch belongs to both lists. Keep a single identity for the timeline.
@@ -54,11 +44,12 @@ function reflectRun(m) {
   function reflectPush(p) {
     if (!pushes.has(p)) pushes.set(p,{...p,foot:1-p.foot,point:across(p.point),force:across(p.force),
       across:-(p.across??0),motion:p.motion?.map((v,i)=>i%2 ? -v : v),motor:p.motor && reflectMotor(p.motor),
-      leg:p.leg && reflectLeg(p.leg),grip:p.grip && {...p.grip,z:-p.grip.z}});
+      grip:p.grip && {...p.grip,z:-p.grip.z}});
     return pushes.get(p);
   }
   return {...m,lead:1-m.lead,roll:-m.roll,yaw:-m.yaw,centerZ:-m.centerZ,wind:across(m.wind),
-    settings:{...settings,hand:-1,feet:reflectFeet(settings.feet)},
+    settings:{...settings,hand:-1,feet:reflectFeet(settings.feet),motors:settings.motors.slice().reverse()},
+    motors:m.motors.slice().reverse(),
     driveRecruitment:m.driveRecruitment?.slice().reverse(),
     obstacle:{...obstacle,z:-obstacle.z},feet:reflectFeet(m.feet),
     landing:landing && {...landing,hand:-landing.hand,feet:reflectFeet(landing.feet)},

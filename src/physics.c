@@ -3,7 +3,7 @@
 // momentum. No trick, stance, desired height, rotation or airtime in this API.
 #define EXPORT(name) __attribute__((export_name(#name)))
 #define MATH(name) __attribute__((import_module("math"), import_name(#name))) double name(double)
-MATH(sin); MATH(cos);
+MATH(sin); MATH(cos); MATH(acos);
 #define sqrt __builtin_sqrt
 #define absd __builtin_fabs
 
@@ -90,7 +90,7 @@ typedef struct {
     double slide, rise, across; // pressure travel in deck axes
     double brakeRadius; // effective radius of a torsional grip patch, m
 } Pulse;
-enum { halfSine, flat, sampled, scoop, passive, drivenScoop, drivenFlick, sliding, extension };
+enum { halfSine, flat, sampled, scoop, passive, drivenScoop, drivenFlick, sliding, actuator };
 static int toeDriven(Pulse p) { return p.shape==drivenScoop || p.shape==drivenFlick || p.shape==sliding; }
 extern void slideStep(int step,int ms,const Q *rotation,const V *com,const V *relative,
                       const V *omega,double stiffness,double grip,V *point,V *force,V *normal);
@@ -101,25 +101,18 @@ static struct {
 } drive;
 EXPORT(toeMotion) double *toeMotion(void) { return &drive.gain; }
 extern void gripSlope(double x,double z,double *slope);
-extern double legDuration(void);
-extern int legStep(int step,double width,const Q *rotation,const V *com,const V *velocity,
-                    const V *omega,const V *angular,const V *guide,const V *guideArm,double preload,V *point,V *force,V *recorded);
 
-// The free toe velocity is relative to the rider, not the ground. A
-// compliant drive resists the speed lost to the moving kick. In a flick
-// the sole also yields vertically: impedance times closing speed produces
-// compression. A scoop still prescribes the vertical component.
+// Free sole velocity is relative to the rider. Resist speed lost to the
+// moving deck at the loaded material point; the shoe cannot pull on it.
 static V toeForce(Body *b,Axes a,V r,V rider,Pulse p,double phase,double down,double forward,double sideways) {
-    int flick=p.shape==drivenFlick;
-    double sample=flick ? phase*drive.intervals : phase*p.duration;
+    double sample=phase*drive.intervals;
     int i=(int)sample;
     double u=sample-i;
     V v=sub(add(b->v,cross(invI(a,b->L),r)),rider);
     double (*toe)[2]=drive.velocity;
     double x=toe[i][0]+u*(toe[i+1][0]-toe[i][0]);
     double z=toe[i][1]+u*(toe[i+1][1]-toe[i][1]);
-    double y=-1;
-    if (flick) y=(drive.vertical[i]+u*(drive.vertical[i+1]-drive.vertical[i])-v.y)*drive.verticalGain;
+    double y=(drive.vertical[i]+u*(drive.vertical[i+1]-drive.vertical[i])-v.y)*drive.verticalGain;
     V force={(forward*x-sideways*z-v.x)*drive.gain,y,(sideways*x+forward*z-v.z)*drive.gain};
     double slope[2];
     gripSlope(p.point.x,p.point.z,slope);
@@ -132,7 +125,7 @@ static V toeForce(Body *b,Axes a,V r,V rider,Pulse p,double phase,double down,do
         force=sub(mul(tangent,limit/sqrt(shear)),mul(n,load));
     }
     if (force.y>=0) return (V){0};
-    return mul(force,flick ? down : -down/force.y);
+    return mul(force,down);
 }
 
 // Impulses change velocity at fixed configuration. Track the direct
@@ -157,14 +150,12 @@ static void effect(Effect *e,Axes a,V dv,V dL) {
 }
 
 static double envelope(Pulse p,double u) {
-    // A continuous scoop builds as the tail rises, then unloads once.
-    // Integral of u³(1-u) is 1/20; retain the half-sine's 2/pi area.
-    if (p.shape==scoop || p.shape==drivenScoop) return 40/pi*u*u*u*(1-u);
-    if (p.shape==drivenFlick) {
-        // Unit-area impedance window with independent smooth ramps.
-        // The reference impulse uses the same 2/pi convention as a sine.
-        double s=clamp(u/drive.rise,0,1)*clamp((1-u)/drive.fall,0,1);
-        return (2/pi)*s*s*(3-2*s)/(1-.5*(drive.rise+drive.fall));
+    if (p.shape==scoop || p.shape==drivenScoop || p.shape==drivenFlick) {
+        // The initial scoop guess builds late as the tail rises. Actual
+        // strokes fit both ramps; the window scales impedance, not load.
+        double rise=p.shape==scoop ? .9 : drive.rise, fall=p.shape==scoop ? .1 : drive.fall;
+        double s=clamp(u/rise,0,1)*clamp((1-u)/fall,0,1);
+        return (2/pi)*s*s*(3-2*s)/(1-.5*(rise+fall));
     }
     return p.shape==flat ? 1 : sin(pi*u);
 }
@@ -200,6 +191,7 @@ enum { maxPulses=48 };
 static Pulse pulses[maxPulses];
 EXPORT(capacity) int capacity(void) { return maxPulses; }
 static Initial initial;
+#include "pop.h"
 static Frame frames[3201];
 static double curves[2][3200];
 // The airborne shooting problem starts immediately after the wood impulse.
@@ -435,6 +427,7 @@ typedef struct {
     Trucks trucks;
     Grip grip;
     double strike,forward,sideways;
+    Leg leg[2];
 } Checkpoint;
 static Checkpoint checkpoints[3201];
 
@@ -467,23 +460,13 @@ static double integrate(int count,int end,int resume,int trial,int from,int thro
         rider.p=add(rider.p,mul(rider.v,dt));
     }
     int start=trial ? hit+1 : resume ? resume*2+1 : 0;
-    // A guide impulse must reach the floating base before its leg solve.
-    // Preserve the external stroke order used by the shooting stencil.
-    int rearMotor=-1;
-    for (int i=0;i<count;i++) if (pulses[i].shape==extension) rearMotor=i;
-    V recordedRear={0};
-    int released=0;
-    if (rearMotor>=0 && from>pulses[rearMotor].start) {
-        // Checkpoints contain rigid bodies, not a partial leg solve.
-        if (from<=pulses[rearMotor].start+legDuration()) from=(int)pulses[rearMotor].start;
-        else released=1;
-    }
     if (from>0) {
         const Checkpoint *c=&checkpoints[from];
         b=c->board;
         rider=c->rider;
         trucks=c->trucks;
         grip=c->grip;
+        legs[0]=c->leg[0]; legs[1]=c->leg[1];
         strike=c->strike;
         forward=c->forward;
         sideways=c->sideways;
@@ -507,7 +490,7 @@ static double integrate(int count,int end,int resume,int trial,int from,int thro
     int airborne=strike>=0;
     for (int step=start;step<=end*2;step++) {
         if (from>=0 && !(step%2))
-            checkpoints[step/2]=(Checkpoint){b,rider,trucks,grip,strike,forward,sideways};
+            checkpoints[step/2]=(Checkpoint){b,rider,trucks,grip,strike,forward,sideways,{legs[0],legs[1]}};
         double ms=step*.5;
         Axes a=axes(b.q);
         V position=add(b.p,mul(a.y,deck));
@@ -551,17 +534,20 @@ static double integrate(int count,int end,int resume,int trial,int from,int thro
             forward=heading.x;
             sideways=heading.z;
         }
-        for (int order=0;order<count-released;order++) {
-            const int i=rearMotor<0 || order<rearMotor ? order : order==count-1 ? rearMotor : order+1;
+        const V incoming=sub(rider.v,b.v),omega=invI(a,b.L);
+        int driving[2]={0};
+        for (int i=0;i<count;i++) {
             Pulse p=pulses[i];
             if (p.onStrike && strike<0) continue;
-            double elapsed=ms+.25-p.start-(p.onStrike ? strike : 0);
+            const int side=p.foot==0 ? 0 : 1;
+            const double elapsed=ms+.25-p.start-(p.onStrike ? strike : 0);
             const int slidingShoe=p.shape==sliding;
-            if (slidingShoe ? ms<drive.start || ms>=drive.start+.5*drive.steps :
-                elapsed<0 || (p.shape!=extension && elapsed>=p.duration)) continue;
-            int side=p.foot==0 ? 0 : 1;
-            double u=elapsed/p.duration;
-            double factor=slidingShoe || p.shape==extension ? 0 : p.shape==sampled ? curves[side][(int)(elapsed*2)] : envelope(p,u);
+            if (p.shape==actuator) {
+                if (step && legs[side].off) continue;
+            } else if (slidingShoe ? ms<drive.start || ms>=drive.start+.5*drive.steps :
+                       elapsed<0 || elapsed>=p.duration) continue;
+            double u=p.shape==actuator ? 0 : elapsed/p.duration;
+            double factor=slidingShoe || p.shape==actuator ? 0 : p.shape==sampled ? curves[side][(int)(elapsed*2)] : envelope(p,u);
             V force=mul(p.force,factor);
             if (!slidingShoe && (p.slide || p.across)) p.point=pressurePoint(p,u);
             // Hold the approach lean between smooth entry and release.
@@ -582,14 +568,12 @@ static double integrate(int count,int end,int resume,int trial,int from,int thro
                 slideStep(step-2*(int)drive.start,(int)drive.start,&b.q,&com,&relative,&omega,
                     -p.force.y*drive.verticalGain,drive.friction,&r,&force,&guideNormal);
                 r=add(r,offset);
-            } else if (p.shape==extension) {
-                V com=sub(rider.p,b.p),velocity=sub(rider.v,b.v),omega=invI(a,b.L);
-                V guideArm=sub(shoes[0].point,com);
-                r=p.point;
-                const int contact=legStep((int)(2*elapsed),p.duration,&b.q,&com,&velocity,&omega,&rider.L,
-                    &push[0],&guideArm,curves[1][2*(int)p.start-1],&r,&force,&recordedRear);
-                if (contact<0) return -3;
-                if (!contact) { released=1; continue; }
+            } else if (p.shape==actuator) {
+                const double length=rider.p.y-b.p.y-r.y;
+                const double separation=ms ? incoming.y-cross(omega,r).y : 0;
+                force=extend(side,ms,length,separation,a,p.point,forward,sideways);
+                if (step%2) legs[side].half=force;
+                driving[side]=force.y<0 || legs[side].half.y<0;
             } else if (toeDriven(p)) {
                 force=toeForce(&b,a,r,rider.v,p,u,-force.y,forward,sideways);
                 if (account) {
@@ -729,12 +713,6 @@ static double integrate(int count,int end,int resume,int trial,int from,int thro
             noseHalf=trucks.noseLoad;
             gripHalf=(V){grip.impulse,0,grip.side};
         } else {
-            // Wheel impulses can modulate tread pressure faster than the
-            // recorded 1 ms grid. Preserve both loaded half-impulses.
-            if (rearMotor>=0 && !released && ms>pulses[rearMotor].start) {
-                push[1]=recordedRear;
-                right=-push[1].y;
-            }
             if (step) {
                 trucks.tailLoad=.5*(tailHalf+trucks.tailLoad);
                 trucks.noseLoad=.5*(noseHalf+trucks.noseLoad);
@@ -755,9 +733,14 @@ static double integrate(int count,int end,int resume,int trial,int from,int thro
                     push[i].z+=traction.z/dt*shoes[i].load/(left+right);
                 }
             }
-            V offset=mul(a.y,deck);
-            frames[step/2]=(Frame){position,b.q,b.v,b.L,left,right,gap,index,normal,airForce,airTorque,
-                sub(shoes[0].point,offset),sub(shoes[1].point,offset),
+            // Average actual drive impulses, not the recruitment target.
+            // Before transfer the shared grip solve already averaged shear.
+            if (step) for (int i=0;i<2;i++) if (driving[i]) {
+                if (ms>initial.gripUntil) push[i]=mul(add(push[i],legs[i].half),.5);
+                else push[i].y=.5*(push[i].y+legs[i].half.y);
+            }
+            frames[step/2]=(Frame){position,b.q,b.v,b.L,-push[0].y,-push[1].y,gap,index,normal,airForce,airTorque,
+                sub(shoes[0].point,mul(a.y,deck)),sub(shoes[1].point,mul(a.y,deck)),
                 push[0].x,push[0].z,push[1].x,push[1].z,rider,trucks,twist[0],twist[1]};
             trucks.maxLean=0;
             // Board-only shots end at the same sampled impact as analyze().

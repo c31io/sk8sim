@@ -54,7 +54,7 @@ struct Plan {
     const RimPoint *bearing,*edge;
     bool flip,bone,sliding,shove,scooping;
     double initial,finalHeading,slideStart,engage,off,flick,twist,leave,lead,scoopHeading,startToe;
-    V tip,firstAnchor,anklePivot,approach,toePad;
+    V tip,firstAnchor,anklePivot,approach;
     Sole first,take,from,to,grip;
     Q startRotation,catchPose,airborne;
     Q tangent,braking;
@@ -154,6 +154,15 @@ struct Plan {
             z=mix(z,guide->point.z,ease((u-.3)/.7));
             angle+=twist*ease((time-snap)/(off-snap));
         }
+        // Move the bearing patch from the setup marker to the actual
+        // resultant while rolling up onto the forefoot. The marker itself
+        // is not the pivot on the curved tail.
+        const double rise=shove ? ease((time-snap+82)/95) : ease((time-snap+60)/102);
+        if (foot->pop && !shove) {
+            const V& point=model.pulses[i].point;
+            x=mix(x,point.x,rise);
+            z=mix(z,point.z,rise);
+        }
         const bool setup=!sliding || shove || time<=snap;
         planted(out,f,x,z,angle,setup);
         if (sliding && !shove && time>=engage) {
@@ -161,30 +170,7 @@ struct Plan {
             const double dy=guide->point.y-.024+guide->rise*(progress-.5)-profile(x,z);
             out.position.add(V(0,dy,0).applyQuaternion(board(f)));
         }
-        if (foot->pop && model.settings.legPop) {
-            const auto& frame=rear::trace.samples[round(2*clamp(time-snap,0,model.popWidth))];
-            if (time>=snap) {
-                out.position.set(f.riderX-f.x,f.riderY,f.riderZ-f.z).add(frame.ball);
-                out.quaternion=frame.shoe;
-                if (f.right) {
-                    anchor.set(f.rightPointX,f.y+f.rightPointY,f.rightPointZ).sub(out.position)
-                        .applyQuaternion(Q(frame.shoe).invert());
-                    anchor.y=0;
-                } else anchor=rear::trace.releasePad;
-                return;
-            }
-            const double load=ease((time-snap+100)/100);
-            out.quaternion.slerp(frame.shoe,load);
-            V point=model.pulses[i].point;
-            point.y-=.018;
-            point.applyQuaternion(board(f));
-            point.y+=f.y;
-            anchor.copy(toePad).multiplyScalar(load);
-            out.position.lerp(point,load).sub(V(anchor).applyQuaternion(out.quaternion));
-        } else if (foot->pop) {
-            // Plantarflex into the rebound. Do not drive the entire ankle
-            // through the kick's pitch change when the wood hits the floor.
-            const double rise=shove ? ease((time-snap+82)/95) : ease((time-snap+60)/102);
+        if (foot->pop) {
             // Bank toward the loaded toe and raise the heel over it. Shorten
             // the ankle's moment arm without moving the board pressure point.
             const double bankAngle=-f.pitch*(bone ? .32 : .55)-end*.09*rise;
@@ -192,7 +178,7 @@ struct Plan {
             out.quaternion.multiply(Q().setFromAxisAngle(X,(shove ? .96 : .52)*rise));
             // Roll over the toe pad instead of driving it through the wood
             // as the heel rises. The scoop continues from that same pivot.
-            anchor.set(0,0,shove ? shoe*.26*pad : shoe*popToeFraction*rise);
+            anchor.set(0,0,shoe*(shove ? .26*pad : .256*rise));
             out.position.sub(V(anchor).applyQuaternion(out.quaternion));
         } else if (shove && time>=strike) {
             // Press the rising pocket with the outside forefoot, not the
@@ -335,9 +321,6 @@ struct Plan {
         shoe=model.settings.shoe;
         side=i==0 ? 1 : -1;
         foot=&model.feet[i];
-        if (model.settings.legPop && foot->pop) {
-            toePad=rear::trace.startPad;
-        }
         guide=guideStroke;
         rear=rearStroke;
         flip=trick==2 || trick==3;
@@ -369,9 +352,7 @@ struct Plan {
         finalHeading=target ? heading(*target,model.landing ? model.landing->hand : shove ? -hand : hand) : initial;
         g.meet=intercept ? strike+intercept->start : target && target->plant>=0 ? target->plant : model.land;
         const auto& release=model.at(off);
-        // The farther-back shove guide starts rolling toward the nose
-        // during the last part of unloading, not after pressure has vanished.
-        leave=snap+model.overlap-(shove ? 4 : 0);
+        leave=snap+model.overlap;
         lead=bone ? .88 : .79;
         if (sliding) {
             contact(first,model.at(engage),engage);

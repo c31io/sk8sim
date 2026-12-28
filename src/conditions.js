@@ -22,16 +22,6 @@ export function conditionEditor(edit,inspect) {
   const switches=panel.querySelectorAll('input[type=checkbox]');
   for (const input of switches) input.onchange=()=>{
     settings.conditions[input.name]=input.checked;
-    // Start the leg-driven experiment without a destination for the
-    // guide shoe. Individual follow-through goals remain editable.
-    if (input.name==='legPop' && input.checked) {
-      settings.conditions.reach=false;
-      panel.querySelector('[name=reach]').checked=false;
-      for (const [i,{key}] of goals.entries()) if (key==='depth' || key==='lead') {
-        settings.conditions[key].mode='auto';
-        update(i);
-      }
-    }
     edit();
   };
   const rows=goals.map(({name,min,max,key},i)=>{
@@ -170,10 +160,6 @@ export function conditionEditor(edit,inspect) {
       const pop=panel.querySelector('#pop-angles'), angles=model.popAngles;
       pop.hidden=!angles || model.finish<model.snap+model.popWidth;
       if (!pop.hidden) pop.textContent=`Rear push · ${angles.hip.toFixed(1)}° from hip to pad · ${angles.shin.toFixed(1)}° from shin · ${angles.vertical.toFixed(1)}° from vertical (load-weighted)`;
-      const motors=panel.querySelector('#rear-drive'), drive=model.rearDrive;
-      motors.hidden=!drive || model.finish<drive.off;
-      if (!motors.hidden) motors.textContent=drive.off===model.snap ? 'No rear contact at transfer.' :
-        `Rear toe-off ${drive.off} ms · Peak motor moments (N·m): hip ${Math.round(drive.hip)}, knee ${Math.round(drive.knee)}, ankle ${Math.round(drive.ankle)}.`;
       const report=panel.querySelector('#tail-response'), tail=model.tail;
       report.hidden=!tail?.loaded || tail.off>model.finish;
       if (!report.hidden) {

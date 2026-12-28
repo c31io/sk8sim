@@ -169,21 +169,22 @@ for (const key of channels) {
   options[key]=key.endsWith('Speed')?1:15;
   const stop=attempt(0,options);
   assert.equal(stop.joints.first.key,key);
-  assert.ok(!stop.landing && stop.requested.landing);
+  assert.ok(!stop.landing && stop.requested);
 }
-// Changing drive share should redistribute the push without changing lift.
+// Share commands recruitment, not an exact redistribution after the
+// joint capacities, moving deck and unilateral release are applied.
 {
   const p=preset(0);
+  const initial=attempt(0,p).motors[0].impulse;
   p.share=.6;
   const run=requested(0,p);
-  let left=0, total=0;
-  for (let t=0;t<run.snap+run.overlap;t++) {
+  assert.ok(run.motors[0].impulse>initial && run.motors[0].impulse>run.motors[1].impulse);
+  let total=0;
+  for (let t=0;t<=run.release;t++) {
     const f=run.at(t);
-    left+=f.left;
-    total+=f.left+f.right;
+    total+=(t ? .001 : .0005)*(f.left+f.right);
   }
-  near(left/total,p.share,.0001);
-  near(total/1000-weight*(run.snap+run.overlap+.25)/1000,run.jumpImpulse,.01);
+  near(total-weight*Math.max(...run.motors.map(m=>m.off))*.001,run.jumpImpulse,.05);
 }
 
 // A loaded isometric hold has a cost. Equal and opposite movements at
@@ -338,9 +339,7 @@ function checkMotion(m,id) {
   const meets=m.landing.feet.map(p=>p.plant??m.drag?.plant??m.land);
   const first=Math.min(...meets);
   const motor=m.pulses.find(p=>p.vertical || p.motor);
-  const scoop=m.pulses.find(p=>p.scoop);
   const passive=m.returns.filter(p=>p.passive);
-  const next={};
   let free=0,longest=0,mid;
   for (let t=0;t<=m.finish;t++) {
     m.at(t,f);
@@ -377,12 +376,10 @@ function checkMotion(m,id) {
       // Check the bearing rim, not the depth of the pressure resultant:
       // a rigid shoe can bridge the hollow between two loaded edges.
       // Check the entire free sweep separately from the compressible pad.
-      if (t<=m.snap || t>=m.release) {
-        const gap=soleGap(ball,rotation,i,shoe,point,flip && t<m.land,m.trick===1 && t<m.land ? 8 : 1);
-        const loaded=f[side]>0;
-        assert.ok(gap>=(loaded ? -.0016 : 0),`${label}: sole cut through deck by ${-gap} m`);
-        if (loaded || t<=m.snap || t>=m.land) assert.ok(gap<.008,`${label}: unsupported sole, gap ${gap}`);
-      }
+      const gap=soleGap(ball,rotation,i,shoe,point,flip && t<m.land,m.trick===1 && t<m.land ? 8 : 1);
+      const loaded=f[side]>0;
+      assert.ok(gap>=(loaded ? -.0016 : 0),`${label}: sole cut through deck by ${-gap} m`);
+      if (loaded || t<=m.snap || t>=m.land) assert.ok(gap<.008,`${label}: unsupported sole, gap ${gap}`);
       const fx=f[side+'ForceX'],fz=f[side+'ForceZ'];
       if (t>=m.land) assert.ok(Math.hypot(fx,fz)<=.8*f[side]+1e-6,`${label}: landing friction`);
       if (t>=m.snap && t<m.snap+m.popWidth && (!m.trick || t<=m.strike))
@@ -390,8 +387,9 @@ function checkMotion(m,id) {
       if (!f[side] && !fx && !fz) continue;
       // A driven slide is constrained in the local contact plane.
       // On a rotating kick its normal is not the world vertical.
-      if ((motor?.foot===i && t+.25>=motor.onset && t+.25<motor.onset+motor.width) ||
-          (scoop?.foot===i && t>=m.strike && t<m.strike+scoop.width)) {
+      const onset=motor?.onset??m.strike;
+      if ((motor?.foot===i && t+.25>=onset && t+.25<onset+motor.width) ||
+          (t>=m.snap && t<m.motors[i].off)) {
         assert.ok(gripRatio(f,side)<=.800001,`${label}: sliding friction`);
       } else assert.ok(f[side]>=0,`${label}: tensile contact`);
       pressure.set(f[side+'PointX'],f[side+'PointY'],f[side+'PointZ']);
@@ -404,7 +402,7 @@ function checkMotion(m,id) {
         assert.ok(body.legs[i].ankle.distanceTo(body.articulation.links[i].rig.ankle)<.001,`${label}: broken ankle closure`);
       } else if (t>=meets[i]) {
         assert.ok(onSole(pressure,i,shoe,.006),`${label}: pressure outside planted sole`);
-      } else if (t>=m.release || (!m.feet[i].pop && t>=m.snap+m.overlap)) {
+      } else {
         assert.ok(onSole(pressure,i,shoe,.012),`${label}: pressure outside driving sole`);
       }
     }
@@ -412,10 +410,17 @@ function checkMotion(m,id) {
   for (const p of passive) {
     // A passive pad can absorb relative motion but cannot drive it.
     const side=m.feet[p.foot].side, start=m.strike+p.start;
-    for (let t=Math.ceil(start);t+1<start+p.width;t++) {
-      m.at(t,f); m.at(t+1,next);
-      const vx=f.vx-f.riderVx+1000*(next[side+'PointX']-f[side+'PointX']);
-      const vz=f.vz-f.riderVz+1000*(next[side+'PointZ']-f[side+'PointZ']);
+    for (let t=Math.ceil(start);t+.25<start+p.width;t++) {
+      m.at(t,f);
+      // Check material slip, not the motion of a shifting pressure
+      // center. Velocity and angular momentum are about the board COM.
+      board.set(f.qx,f.qy,f.qz,f.qw);
+      const omega=point.set(f.lx,f.ly,f.lz).applyQuaternion(rotation.copy(board).invert());
+      omega.set(omega.x/.012,omega.y/.124,omega.z/.115).applyQuaternion(board);
+      const arm=ball.set(0,.018,0).applyQuaternion(board)
+        .add(pressure.set(f[side+'PointX'],f[side+'PointY'],f[side+'PointZ']));
+      omega.cross(arm);
+      const vx=f.vx-f.riderVx+omega.x, vz=f.vz-f.riderVz+omega.z;
       assert.ok(vx*f[side+'ForceX']+vz*f[side+'ForceZ']<=0,`${id}: passive shoe added work at ${t} ms`);
     }
   }
@@ -935,111 +940,85 @@ console.log(`BS shove-it: largest displayed grip change ${maxStep.toFixed(2)}° 
 }
 {
   const s=preset(2);
-  Object.assign(s.conditions,{legPop:true,sliding:true,activation:true,reach:false,loaded:{mode:'preferred',target:.03}});
-  s.conditions.depth.mode='auto';
-  const m=attempt(2,s), id='Rear-leg drive';
-  assert.ok(m.landing && !m.joints.first && m.popAngles.hip>0 && m.popAngles.shin>0 && m.popAngles.vertical>0);
-  checkOutcome(m,id);
-  checkMotion(m,id);
-  checkMomentum(m,id);
-  checkReactions(m,id);
-  checkMotionQuality(m,id);
-  checkLaminate(m,id,m.snap);
-  const pad=new Vector3(), q=new Quaternion(), point=new Vector3(), center=new Vector3();
-  const {off,hip,knee,ankle}=m.rearDrive, time=Math.ceil(m.strike)-1;
-  // Replay in a separate WASM instance: the integrated limb is live
-  // storage, and the projected pose belongs to the original solve.
-  const {leg}=solve({...m,duration:time});
-  near(m.snap+leg[0],off);
-  assert.ok(hip<=180+1e-8 && knee<=180 && ankle<=90);
-  const peaks=[0,0,0];
-  for (let step=0;step<2*leg[0];step++) {
-    // Trace in pop.h: seven summary values, then half-ms samples.
-    const base=7+27*step, j=base+20;
-    peaks[0]=Math.max(peaks[0],Math.hypot(leg[j],leg[j+1],leg[j+2]));
-    peaks[1]=Math.max(peaks[1],Math.abs(leg[j+3]));
-    peaks[2]=Math.max(peaks[2],Math.abs(leg[j+4]));
-    if (step%2) continue;
-    const t=m.snap+step/2, f=m.at(t);
-    assert.ok(f.right>0 && gripRatio(f,'right')<=.800001,`tail lost grip at ${t} ms`);
-    const rear=m.poseAt(joints,f,t).legs[1];
-    center.set(f.riderX-f.x,f.riderY,f.riderZ-f.z);
-    // The display seats the compressed tread on the hard laminate.
-    for (const [i,pos] of [rear.hip,rear.knee,rear.ankle,joints[1].position].entries()) {
-      point.fromArray(leg,base+3*i).add(center);
-      assert.ok(point.distanceTo(pos)<.006,`rear joint ${i} left the driven leg at ${t} ms`);
+  // Both sides and every joint drive the actual board. Replay only the
+  // loaded phase in an independent instance, without refitting the flight.
+  for (const m of presets) {
+    const time=Math.ceil(Math.max(...m.motors.map(l=>l.off)))+1;
+    const base=solve({...m,duration:time},true);
+    const original=base.at(time);
+    base.relaunch(m.pulses,m.snap);
+    assert.deepEqual(base.at(time),original,'checkpoint lost actuator state');
+    for (let i=0;i<2;i++) near(base.legs[15*i+5],m.motors[i].off);
+    for (const [i,motor] of m.motors.entries()) {
+      const {hip,knee,ankle,off}=motor;
+      assert.ok(hip>0 && hip<=180 && knee>0 && knee<=180 && ankle>0 && ankle<=90);
+      assert.ok(m.at(Math.floor(off-.5))[m.feet[i].side]>0);
+      assert.deepEqual(m.goofy.motors[1-i],motor);
+      const p=m.pulses.find(p=>p.foot===i && p.actuator);
+      for (const axis of [8,9,10]) {
+        const actuator=p.actuator.slice();
+        actuator[axis]*=.5;
+        const pulses=m.pulses.map(a=>a===p ? {...p,actuator} : a);
+        const trial=solve({...m,pulses,duration:time});
+        const changed=trial.at(time);
+        assert.ok(Math.abs(changed.riderVy-original.riderVy)>.001,
+          `${tricks[m.trick]}: side ${i} motor ${axis-8} did not affect takeoff`);
+      }
+      // A partial reduction can change impulse without crossing a
+      // different half-step. A slack leg cannot sustain the push.
+      const actuator=p.actuator.slice();
+      actuator.fill(0,8);
+      const slack=solve({...m,pulses:m.pulses.map(a=>a===p ? {...p,actuator} : a),duration:time});
+      assert.ok(slack.legs[15*i+5]>0 && slack.legs[15*i+5]<m.snap);
     }
-    pad.set(f.rightPointX,f.y+f.rightPointY,f.rightPointZ).sub(joints[1].position)
-      .applyQuaternion(q.copy(joints[1].quaternion).invert());
-    // The rolling contact can lie between vertices of the closed rim.
-    const onRim=rim.some((b,i)=>{
-      if (!i) return false;
-      const a=rim[i-1], x=-pad.x/s.shoe-a.x, z=pad.z/s.shoe-a.z;
-      const dx=b.x-a.x, dz=b.z-a.z;
-      const u=Math.max(0,Math.min(1,(x*dx+z*dz)/(dx*dx+dz*dz)));
-      return s.shoe*Math.hypot(x-u*dx,z-u*dz)<.003;
-    });
-    assert.ok(Math.abs(pad.y)<.002 && onRim,`rear pressure missed the toe at ${t} ms`);
   }
-  near(peaks[0],hip); near(peaks[1],knee); near(peaks[2],ankle);
-  for (let t=Math.ceil(off);t<m.catchTime;t++) near(m.at(t).right,0);
-  // Compare before the wood impact, at the same integer time after
-  // unloading. The motor clock must not dictate the contact duration.
-  const p=m.pulses.find(p=>p.leg), nominal=m.at(time);
-  let earliest=off, latest=off;
-  for (const axis of [2,3,4]) {
-    const effort=p.leg.effort.slice();
-    for (let j=axis;j<effort.length;j+=5) effort[j]*=.5;
-    const pulses=m.pulses.map(a=>a===p ? {...p,leg:{...p.leg,effort}} : a);
-    const trial=solve({...m,pulses,duration:time}), changed=trial.at(time);
-    const unloaded=m.snap+trial.leg[0];
-    assert.ok(unloaded<time && !changed.right);
-    earliest=Math.min(earliest,unloaded);
-    latest=Math.max(latest,unloaded);
-    assert.ok(Math.hypot(changed.vx-nominal.vx,changed.vy-nominal.vy,changed.vz-nominal.vz)>.005);
-    if (axis===3) assert.ok(changed.lz<nominal.lz,'weaker knee must reduce nose-up momentum');
-  }
-  assert.ok(earliest<off && latest>off,'independent motor edits must allow both earlier and later toe-off');
-  // A requested destination can change the free leg, never the launch fit.
-  s.conditions.reach=true;
-  s.conditions.depth.mode='preferred';
-  const reached=playback(recordRun(attempt,2,s));
-  near(reached.at(time).vy,nominal.vy);
-  near(reached.at(time).lz,nominal.lz);
-  assert.ok(reached.landing && reached.flick.depth>m.flick.depth && reached.catchTime===m.catchTime);
-  const {goofy}=reached;
-  near(goofy.rearDrive.off,off);
-  for (const t of [m.snap,Math.floor(off-1),Math.ceil(off),m.catchTime,m.land]) {
-    const a=reached.at(t), b=goofy.at(t);
+  const m=presets[2];
+  assert.ok(m.popAngles.hip>0 && m.popAngles.shin>0 && m.popAngles.vertical>0);
+  for (const t of [m.snap,Math.floor(m.motors[1].off-1),Math.ceil(m.motors[1].off),m.catchTime,m.land]) {
+    const a=m.at(t), b=m.goofy.at(t);
     near(a.right,b.left); near(a.rightForceZ,-b.leftForceZ);
-    const original=reached.poseAt(joints,a,t).legs[1], reflected=goofy.poseAt(joints,b,t).legs[0];
+    const original=m.poseAt(joints,a,t).legs[1], reflected=m.goofy.poseAt(joints,b,t).legs[0];
     near(original.knee.z,-reflected.knee.z);
     near(original.flex,reflected.flex);
     near(original.bank,-reflected.bank);
   }
-  s.conditions.reach=false;
-  s.conditions.depth.mode='auto';
-  s.popScale=0;
+  s.motors=preset(2).motors.map(()=>({hip:0,knee:0,ankle:0}));
   const miss=attempt(2,s);
-  assert.ok(!miss.landing && miss.strike<0 && !miss.tail.loaded,'no substitute push when the motors are off');
-  assert.ok(miss.rearDrive.off<off && miss.rearDrive.hip===0);
-  s.popScale=1;
+  assert.ok(!miss.landing && miss.strike<0 && miss.motors.every(l=>!l.hip && !l.knee && !l.ankle));
+  assert.ok(miss.finish===miss.driveLost && miss.finish<miss.snap);
+  for (const i of [0,1]) {
+    const p=preset(2);
+    p.motors[i]=s.motors[i];
+    const one=attempt(2,p);
+    assert.ok(!one.landing && one.finish===one.driveLost && one.finish<one.snap);
+    assert.equal(one.motors[1-i].off,null,'do not report a future release');
+  }
+  s.motors=preset(2).motors;
   s.kneeTorque=90;
   s.ankleTorque=45;
   const limited=attempt(2,s);
-  assert.ok(limited.rearDrive.knee<=90 && limited.rearDrive.ankle<=45);
+  assert.ok(limited.motors.every(m=>m.knee<=90 && m.ankle<=45));
   assert.ok(limited.joints.first && !limited.landing && limited.finish<limited.joints.first.time);
-  s.kneeTorque=m.settings.kneeTorque;
-  s.ankleTorque=m.settings.ankleTorque;
-  // With a late flick the rising rail can cross the toe while the
-  // unloading pivot still constrains the ankle.
+  Object.assign(s,preset(2));
+  Object.assign(s.conditions,{sliding:true,activation:true,reach:false,loaded:{mode:'preferred',target:.03}});
+  s.conditions.depth.mode='auto';
   for (const target of [.06,.09]) {
     s.conditions.loaded.target=target;
     const high=attempt(2,s);
     assert.ok(high.landing && !high.joints.first);
-    checkLaminate(high,id,high.snap);
-    checkMotionQuality(high,id);
+    checkLaminate(high,'Loaded lead',high.snap);
+    checkMotionQuality(high,'Loaded lead');
   }
+}
+// Both the heel and the scoop must yield vertically to moving material.
+// Raising the free sole removes pressure without editing the motor clock.
+for (const m of presets.slice(3)) {
+  const drive=m.pulses.find(p=>p.vertical), side=m.feet[drive.foot].side;
+  const t=Math.round(m.strike+drive.width*.6);
+  const replay=dy=>solve({...m,pulses:m.pulses.map(p=>p===drive ? {...p,vertical:p.vertical.map(v=>v+dy)} : p)});
+  assert.ok(replay(.3).at(t)[side]<m.at(t)[side],'opening speed must reduce pressure');
+  const lifted=replay(20);
+  for (let t=Math.ceil(m.strike);t<m.strike+drive.width-.25;t++) near(lifted.at(t)[side],0);
 }
 {
   // A follow-through edit changes the rider, not the calibrated board
@@ -1120,7 +1099,7 @@ for (const trick of [4,5]) {
   const slower=solve({...paired,pulses:paired.pulses.map(p=>p===sweep ?
     {...p,motion:p.motion.map((v,i)=>i%2 ? v*.5 : v)} : p)}).at(at);
   assert.ok(Math.abs(slower.rightForceZ)<Math.abs(full.rightForceZ) && Math.abs(slower.ly)<Math.abs(full.ly),
-    'slower toe sweep reduces shear and turning momentum at the same pressure');
+    'slower toe sweep reduces shear and turning momentum');
   // Without the guide counterpush the deck rolls out from under the
   // driving toe. Peak drift speed then precedes the end of the stroke.
   const pulses=paired.pulses.map(p=>p.strike && !paired.feet[p.foot].pop ?

@@ -56,6 +56,12 @@ static void sample(Body& b,Sole* feet,const Frame& frame,double t,bool project) 
     const bool free=project && t>model.release && t<model.land && !frame.left && !frame.right;
     const Frame& f=free ? model.at(t) : frame;
     if (grounded || !flight(b,feet,f,t)) supported(b,feet,f,t);
+    // The approximate IK seed can shorten a reach. Restore the contact
+    // boundary before solving the full skeleton; never move a loaded pad
+    // to accommodate that approximation.
+    if (model.end) for (int i=0;i<2;i++) {
+        if (t<=model.snap+(i ? model.popWidth : model.overlap)) launch(i,feet[i],f,t);
+    }
     if (project) {
         // Unloaded chains follow a change of COM rigidly, without changing
         // the contact projection or solving a new ankle target.

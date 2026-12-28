@@ -31,7 +31,7 @@ function supported(m) {
     if (legs[0].knee.distanceToSquared(legs[1].knee)<.11**2) return false;
     board.set(f.qx,f.qy,f.qz,f.qw).invert();
     for (let i=0;i<2;i++) {
-      const {side,pop}=m.feet[i];
+      const {side}=m.feet[i];
       force.set(f[side+'ForceX'],-f[side],f[side+'ForceZ']);
       if (!force.lengthSq()) continue;
       // Use the projected leg, not just the nominal reach at interception.
@@ -52,15 +52,12 @@ function supported(m) {
       }
       if (!(load>0 && force.lengthSq()<=(1+.800001**2)*load*load)) return false;
 
-      // Check the starting station before the heel rolls up. After release
-      // allow the compliant driving edge, then the narrower planted pad.
-      if (!t || t>=m.release || (!pop && t>=m.snap+m.overlap)) {
-        const {position,quaternion}=soles[i];
-        point.y+=f.y;
-        point.sub(position).applyQuaternion(inverse.copy(quaternion).invert());
-        const planted=t>=(m.landing.feet[i].plant??m.drag?.plant??m.land);
-        if (!bears(point,i,m.settings.shoe,!t ? 0 : planted ? .006 : .012)) return false;
-      }
+      // The rolling drive patch must remain under the actual sole too.
+      const {position,quaternion}=soles[i];
+      point.y+=f.y;
+      point.sub(position).applyQuaternion(inverse.copy(quaternion).invert());
+      const planted=t>=(m.landing.feet[i].plant??m.drag?.plant??m.land);
+      if (!bears(point,i,m.settings.shoe,!t ? 0 : planted ? .006 : .012)) return false;
     }
   }
   return true;

@@ -80,6 +80,14 @@ void init() {
             }
             if (model.drag->plant>off) intervals.push({off,model.drag->plant});
         } else if (model.trick!=1 && g.meet>g.free && (!model.end || model.strike>0)) {
+            // Release the outgoing guide before the next moving contact.
+            if (!l.i && flip && !model.settings.sliding) {
+                for (const Stroke& p:model.pulses) if (p.strike && !p.foot) {
+                    const double from=model.snap+model.overlap,engage=model.strike+p.start-.25;
+                    if (engage>from) intervals.push({from,engage});
+                    break;
+                }
+            }
             intervals.push({g.free,g.meet});
         } else continue;
         for (int j=0;j<3;++j) {
@@ -96,7 +104,7 @@ void init() {
 void limits(double t,Body& body,Sole* soles,double deckY,const double* seed,bool planning,const Frame& frame) {
     const int trick=model.trick;
     const double shoe=model.settings.shoe;
-    rearLoad=(shove || model.settings.legPop) && t>=model.snap && t<model.grips[1].free ? frame.right : 0;
+    rearLoad=shove && t>=model.snap && t<model.grips[1].free ? frame.right : 0;
     rearLift=0;
     if (model.drag || flip || shove) {
         frameY=frame.y;
@@ -146,8 +154,7 @@ void limits(double t,Body& body,Sole* soles,double deckY,const double* seed,bool
             if (l.rollRoom) {
                 // The rolling patch ceases to be a pivot on separation.
                 // Carry ball velocity, not rotation about the departed pad.
-                if (l.i && model.settings.legPop && t>g.free) l.pad=V();
-                else l.pad.copy(t>g.free ? g.releaseAnchor : g.anchor).multiplyScalar(bearing);
+                l.pad.copy(t>g.free ? g.releaseAnchor : g.anchor).multiplyScalar(bearing);
                 l.pivot.copy(l.pad).applyQuaternion(sole.quaternion);
             }
         }
@@ -157,7 +164,9 @@ void limits(double t,Body& body,Sole* soles,double deckY,const double* seed,bool
             h.low=h.high=local.y;
         } else if (model.drag) {
             const double radius=forefoot.x*shoe;
-            x.low=l.i ? -.390+radius : 0;
+            // A departing toe can overhang the tail; don't teleport the
+            // ball inward by a whole forefoot radius at separation.
+            x.low=l.i ? -.390 : 0;
             x.high=l.i ? 0 : .415-radius;
             z.low=-railWidth+radius/2;
             z.high=-z.low;
@@ -180,7 +189,7 @@ void limits(double t,Body& body,Sole* soles,double deckY,const double* seed,bool
             h.low=local.y-lift*down; h.high=local.y+lift;
             // Preserve solved tangents between planning knots at both
             // ends; clipping them back into the seed makes a velocity step.
-            const bool departing=model.settings.legPop && l.i && t<(g.free+g.meet)/2;
+            const bool departing=flip && t<(g.free+g.meet)/2;
             if (trick && !planning && (departing || slack<5*dt)) {
                 x.low=z.low=h.low=-inf;
                 x.high=z.high=h.high=inf;
@@ -277,9 +286,7 @@ int clearRail(Link& l,int row,double* r,bool refining) {
     if (!l.freedom && !corner) return row;
     // The rising rail needs full sole clearance well before the leg
     // finishes releasing its contact constraint.
-    const bool departing=model.settings.legPop && l.i && l.freedom;
-    const double clearance=max(corner && model.settings.legPop ? .002 : corner || departing ? .0013 : 0,
-        .008*min(1,4*l.freedom));
+    const double clearance=max(corner ? .0013 : 0,.008*min(1,4*l.freedom));
     V lever{},outward=normal;
     // Penalize a loaded pad's uncorrected gap. The unilateral lift
     // protects the rim, but cannot carry the pressure point with it.
@@ -297,7 +304,7 @@ int clearRail(Link& l,int row,double* r,bool refining) {
     if (l.rollRoom) lever.sub(V(l.pad).applyQuaternion(l.foot));
     lever.cross(outward);
     for (Param* p:params) p->jac[row]=0;
-    const double pivot=corner && !l.freedom ? 1 : corner || departing ? l.rollRoom : 0;
+    const double pivot=corner ? (l.freedom ? l.rollRoom : 1) : 0;
     const double weight=stiffness*(14+86*pivot);
     for (Param* p:l.station) p->jac[row]=weight*p->axis.dot(outward);
     for (Param* p:l.boot) p->jac[row]=weight*p->axis.dot(lever);

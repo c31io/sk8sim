@@ -132,6 +132,18 @@ function showPositions(model,landed) {
   }).join('');
 }
 
+const legs=['Left','Right'], motorJoints=['hip','knee','ankle'];
+function launchPeaks(model) {
+  $('#motor-peaks tbody').innerHTML=model.motors.map((motor,side)=>{
+    const {off}=motor;
+    // A limit stop can truncate the run before the motor peaks are known.
+    const complete=off!==null && off<=model.finish;
+    const peaks=motorJoints.map(key=>`<td>${complete ? motor[key].toFixed(1) : '—'}</td>`).join('');
+    const release=off===null ? 'Loaded' : complete ? `${off} ms` : '—';
+    return `<tr><th scope="row">${legs[side]} · ${side===model.lead?'front':'rear'}</th>${peaks}<td>${release}</td></tr>`;
+  }).join('');
+}
+
 const names={kneeTorque:'Knee torque',ankleTorque:'Ankle torque',kneeSpeed:'Knee speed',ankleSpeed:'Ankle speed'};
 function reason({side,key,demand,limit,time,target,actual}) {
   if (target!==undefined) {
@@ -367,7 +379,7 @@ function breakdown(m, seek) {
       }
     } else phases.push([m.snap+m.popWidth,'Release','No wood strike. No guide stroke.']);
   } else {
-    phases.push([m.release, 'Lift off', 'Release both feet together. The wheels stay on the ground.']);
+    phases.push([m.release, 'Lift off', 'Both feet leave the board. The wheels stay on the ground.']);
     phases.push([Math.round((m.release+m.land)/2), 'Clear', 'The unloaded deck keeps rolling under the jump.']);
   }
   if (m.trick===1 || m.trick===2) phases.sort((a,b)=>a[0]-b[0]);
@@ -376,6 +388,9 @@ function breakdown(m, seek) {
   if (m.requested) {
     while (phases.length && phases.at(-1)[0]>=m.finish) phases.pop();
     phases.push([m.finish,label,reason(m.conditionMiss ?? m.joints.first)]);
+  } else if (m.driveLost!=null && m.driveLost<=m.finish) {
+    while (phases.length && phases.at(-1)[0]>m.finish) phases.pop();
+    phases.push([m.finish,'No launch','A shoe lost support before the push was complete.']);
   } else if (m.landing) {
     const {feet,rolling,distance,speed}=m.landing;
     const location = f => `${Math.round(Math.abs(f.x)*1000)} mm toward ${f.x>0?'nose':'tail'}`;
@@ -590,7 +605,11 @@ async function init() {
     if (positionsOnly) return;
     $('#air').checked=settings.air;
     $('#activation').checked=settings.conditions.activation;
-    for (const id of ['#bushings','#push-inputs','#wind','#capacity-controls']) $(id).replaceChildren();
+    for (const id of ['#motor-inputs','#bushings','#push-inputs','#wind','#capacity-controls']) $(id).replaceChildren();
+    for (const [side,name] of legs.entries()) {
+      const gains=settings.motors[goofy ? 1-side : side];
+      for (const key of motorJoints) slider('#motor-inputs',`${name} · ${key}`,gains,key,'%',100,0,100);
+    }
     for (const key of channels) {
       const speed=key.endsWith('Speed');
       slider('#capacity-controls',names[key],settings,key,speed?' rad/s':' N·m',1,
@@ -723,8 +742,9 @@ async function init() {
     const bounded=goofy ? result.goofy : result;
     model=preview.checked && bounded.requested ? bounded.requested : bounded;
     track=null;
-    if (switching) controls();
-    else if (group==='#stance' || landed) controls(true);
+    if (switching || group==='#stance') controls();
+    else if (landed) controls(true);
+    launchPeaks(model);
     $('#panes button:last-child').hidden=trick!==2;
     if (trick!==2 && !$('#conditions').hidden) $('#panes button').click();
     const activity=$('#drive-activity');

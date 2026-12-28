@@ -3,8 +3,6 @@ import { halfWidth, innerBolt, mount, profile } from './geometry.js';
 import { rim } from './sole.js';
 
 const phases=[.1,.5,.9]; // same support knots as collocate()
-// Step scale and moment bounds (N·m) for hip XYZ, knee and ankle.
-const motorBounds=[[5,-180,180],[3,-100,100],[5,-180,180],[5,-108,180],[2,-40,90]];
 const orientation=new Quaternion(), normal=new Vector3();
 
 // Resolve the measured push against the local kick, including the last
@@ -35,7 +33,7 @@ const driveSpeed=3;
 // the stroke to initialize the compliant drive against that moving deck.
 function toeDrive(body,p,shoes) {
   const velocity=new Float64Array(2*(p.width+1));
-  const vertical=p.scoop ? null : new Float64Array(p.width+1);
+  const vertical=new Float64Array(p.width+1);
   const shoe=shoes[p.foot], q=new Quaternion(), before=new Quaternion(), lastRotation=new Quaternion();
   const origin=new Vector3(), ankle=new Vector3(), last=new Vector3(), deck=new Vector3();
   const pad=new Vector3(), point=new Vector3(), v=new Vector3(), board=new Vector3();
@@ -58,11 +56,9 @@ function toeDrive(body,p,shoes) {
         .applyQuaternion(lastRotation).add(last).sub(pad).multiplyScalar(-1000);
       velocity[2*i]=v.x; velocity[2*i+1]=v.z;
       const d=u-.5;
-      if (vertical) {
-        vertical[i]=v.y;
-        y+=board.y-v.y;
-        dy+=d*(board.y-v.y);
-      }
+      vertical[i]=v.y;
+      y+=board.y-v.y;
+      dy+=d*(board.y-v.y);
       x+=board.x-v.x; z+=board.z-v.z;
       dx+=d*(board.x-v.x); dz+=d*(board.z-v.z);
       w+=d; ww+=d*d;
@@ -70,7 +66,7 @@ function toeDrive(body,p,shoes) {
     before.copy(q); deck.copy(origin); last.copy(ankle); lastRotation.copy(shoe.quaternion);
   }
   velocity[0]=velocity[2]; velocity[1]=velocity[3];
-  if (vertical) vertical[0]=vertical[1];
+  vertical[0]=vertical[1];
   const n=p.width;
   const rateX=(n*dx-w*x)/(n*ww-w*w), rateZ=(n*dz-w*z)/(n*ww-w*w);
   const rateY=(n*dy-w*y)/(n*ww-w*w);
@@ -206,7 +202,7 @@ function brakingSeed(seed,shove,sign,offset,evaluate) {
 }
 
 // The airborne impulses initialize a rideable trajectory. Fit a velocity
-// drive for the outer toe on a kickflip or the rear toe on a shove.
+// drive for the guide shoe on a flip or the rear toe on a shove.
 export function spinFlight(trick,seed,evaluate) {
   const shove=trick>=4, kick=trick===2, sign=kick || trick===5 ? -1 : 1;
   // The board lands heel-side on FS, toe-side on BS. Its target is
@@ -221,16 +217,16 @@ export function spinFlight(trick,seed,evaluate) {
   vary('frontWidth',2,12,60);
   vary('rearWidth',2,12,60);
   vary('guide',.025,.1);
-  if (!kick) {
+  if (shove) {
     vary('forward',.04,0);
     vary('side',.02);
   }
   vary('rear',.05,.1);
   vary('front',.05,.1);
   if (shove) {
-    vary('snapForce',4,0,1040);
-    vary('rollOff',.2,-10,10);
-    vary('travel',.03);
+    vary('burst',4,0,1400);
+    vary('sustain',.2,0,50);
+    vary('shear',.001,-.8,.8);
     vary('back',.04,.1);
     vary('frontX',.04);
     vary('frontZ',.04);
@@ -244,7 +240,7 @@ export function spinFlight(trick,seed,evaluate) {
 
   // Condense the full articulated motion about the loaded strokes. Native
   // supports use the same pulse indices as the integrator, including the
-  // initial drive and travel pulses that do not participate in shooting.
+  // initial drive commands that do not participate in collocation.
   const initial=evaluate(seed), {optimizer}=initial;
   // One station per shoe, shared by braking, descent and roll-away.
   // Reflect both deck axes after a half-turn. Pressure is a distinct
@@ -272,16 +268,6 @@ export function spinFlight(trick,seed,evaluate) {
     for (const key of ['frontToe','frontHeel','rearToe','rearHeel']) {
       controls.push({key,value:0,scale:.02,lo:0,hi:2});
       commands[key]=0;
-    }
-  }
-  // Fit all five axes at each knot against the flight task itself.
-  // Keep the shared motor seed immutable across experiments.
-  const moments=seed.leg?.effort.slice();
-  if (moments) {
-    commands.leg={...seed.leg,effort:moments};
-    for (let key=0;key<moments.length;key++) {
-      const [scale,lo,hi]=motorBounds[key%5];
-      controls.push({station:moments,key,value:moments[key],scale,lo,hi});
     }
   }
   const body=evaluate(commands,true), {settings}=body;
@@ -320,25 +306,29 @@ export function spinFlight(trick,seed,evaluate) {
       supports.push({i,x:normal.x*hand*(i?-1:1),z:normal.z*hand});
     }
   }
-  let toe;
-  if (shove || kick) {
-    toe=toeDrive(body,strokes[0],shoes);
-    commands.motion=new Float64Array(toe.velocity.length);
-    commands.driveGain=1/driveSpeed;
-    if (kick) {
-      commands.vertical=new Float64Array(toe.vertical.length);
-      for (const key of ['leadY','rateY'])
-        controls.push({key,value:toe[key],scale:.03,lo:-8,hi:8});
-      // Absolute rider time, not a negative delay from an impact that
-      // this very contact can move. Start from the reference stroke.
-      controls.push({key:'onset',value:body.strike,scale:2,lo:body.snap+body.overlap+15,hi:body.strike+12},
-        {key:'width',value:strokes[0].width,scale:4,lo:16,hi:80});
-      for (const key of ['rampIn','rampOut'])
-        controls.push({key,value:.36,scale:.05,lo:.12,hi:.5});
-    }
-    for (const key of ['leadX','leadZ','rateX','rateZ'])
-      controls.push({key,value:toe[key],scale:.03,lo:-8,hi:8});
+  const toe=toeDrive(body,strokes[0],shoes);
+  commands.motion=new Float64Array(toe.velocity.length);
+  commands.vertical=new Float64Array(toe.vertical.length);
+  commands.driveGain=1/driveSpeed;
+  for (const key of ['leadY','rateY'])
+    controls.push({key,value:toe[key],scale:.03,lo:-8,hi:8});
+  if (kick) {
+    // Start from measured transfer. The ensuing guide motor can move
+    // the impact itself, so its clock must not be relative to that hit.
+    commands.transfer=body.snap+body.overlap;
+    controls.push({key:'onset',value:body.strike,scale:2,lo:commands.transfer+15,hi:body.strike+12});
   }
+  if (shove) {
+    controls.push({key:'scoopWidth',value:strokes[0].width,scale:4,lo:60,hi:160});
+  } else {
+    controls.push({key:'width',value:strokes[0].width,scale:4,lo:16,hi:80});
+  }
+  for (const key of ['rampIn','rampOut']) {
+    const value=shove ? (key==='rampIn' ? .84 : .16) : .36;
+    controls.push({key,value,scale:.05,lo:.12,hi:.88});
+  }
+  for (const key of ['leadX','leadZ','rateX','rateZ'])
+    controls.push({key,value:toe[key],scale:.03,lo:-8,hi:8});
   const rad=Math.PI/180;
   let rows,free,launch,active=controls;
 
@@ -347,7 +337,7 @@ export function spinFlight(trick,seed,evaluate) {
       const {station,key}=active[i];
       (station??commands)[key]=x[i];
     }
-    if (!kick) commands.forward/=commands.guide;
+    if (shove) commands.forward/=commands.guide;
     if (free) {
       const {motor,onset,width}=commands;
       const {path,basis}=free;
@@ -360,10 +350,10 @@ export function spinFlight(trick,seed,evaluate) {
         motor[j+1]+=weight*(commands.leadY+d*commands.rateY);
         motor[j+2]+=weight*(commands.leadZ+d*commands.rateZ);
       }
-    } else if (toe) {
+    } else {
       for (let i=0;i<commands.motion.length;i+=2) {
         const d=i/(commands.motion.length-2)-.5;
-        if (kick) commands.vertical[i/2]=toe.vertical[i/2]+commands.leadY+d*commands.rateY;
+        commands.vertical[i/2]=toe.vertical[i/2]+commands.leadY+d*commands.rateY;
         commands.motion[i]=toe.velocity[i]+commands.leadX+d*commands.rateX;
         commands.motion[i+1]=toe.velocity[i+1]+commands.leadZ+d*commands.rateZ;
       }
@@ -392,23 +382,9 @@ export function spinFlight(trick,seed,evaluate) {
       return;
     }
     r.length=0;
-    if (moments) {
-      for (let i=0;i<moments.length;i++) {
-        const capacity=motorBounds[i%5][2];
-        r.push(moments[i]/capacity);
-        if (i>=5) r.push((moments[i]-moments[i-5])/capacity);
-      }
-      // Integrate over actual contact. The number of residuals stays
-      // fixed when a perturbation gains or loses a half-step.
-      const {leg,popWidth}=m;
-      r.push(Math.sqrt(leg[6]/Math.max(1,2*popWidth))/100,
-        leg[1]/180,leg[2]/180,leg[3]/90,Math.max(0,leg[4]-settings.kneeSpeed+2),
-        Math.max(0,leg[5]-settings.ankleSpeed+2));
-    }
-    if (kick) {
-      // Integrate squared load and pressure slew, including both edges.
-      // Reference scales: 100 N and 10 N/ms over the seed stroke.
-      const {onset,width}=m.pulses[first];
+    if (!shove) {
+      // Squared measured load and pressure slew. Include both edges.
+      const {onset=m.strike,width}=m.pulses[first];
       let load=0,rate=0,previous=0;
       for (let t=Math.floor(onset);t<=Math.ceil(onset+width);t++) {
         at(t,f);
@@ -442,8 +418,6 @@ export function spinFlight(trick,seed,evaluate) {
     at(catchTime,f);
     // Catch under the rider with little whole-body rotation left to
     // absorb. The approach to that catch is free, including at release.
-    if (moments) r.push(f.riderLx/.12,f.riderLy/.12,f.riderLz/.20,
-      (f.x-f.riderX)/.025,(f.z-f.riderZ)/.015);
     r.push(f.vy/.32);
     if (!freeTilt) {
       // No separate descent stroke: favor catching over the trucks so
@@ -477,10 +451,10 @@ export function spinFlight(trick,seed,evaluate) {
         dz=p.point[2]-p.grip.z-(ref.point[2]-ref.grip.z)+length*(Math.cos(b)-Math.cos(a));
       }
       let flex,bend,bank;
-      const duration=p.onset!==undefined || p.grip && !p.hold ? Math.sqrt(p.width/24) : 1;
+      const duration=p.vertical || p.motor || p.grip && !p.hold ? Math.sqrt(p.width/24) : 1;
       for (const u of phases) {
         const t=m.strike+p.start+u*p.width;
-        const [gap,limit,knee,ankle,q,b,h,plantar,banking,twist]=optimizer.leg(knot++,p.onset!==undefined ? t-.25 : t,u,!trial && !pass,dx,dz);
+        const [gap,limit,knee,ankle,q,b,h,plantar,banking,twist]=optimizer.leg(knot++,p.vertical || p.motor ? t-.25 : t,u,!trial && !pass,dx,dz);
         r.push(gap/.001,limit/.015,knee*effort[index++]*duration);
         // The rolling edge can load the weak axes even with a short
         // resultant lever. Retain the independent raw torque stop.
@@ -500,45 +474,36 @@ export function spinFlight(trick,seed,evaluate) {
     rows=r.length;
   }
   const fitted=optimizer.shoot(controls,residual,16);
-  if (kick) {
-    // The toe-off and catch knots can move well outside the seed stroke.
-    // Refresh the articulated stencil, not the free motor or its clock.
-    collocate(evaluate(commands,true));
-    for (let i=0;i<controls.length;i++) controls[i].value=fitted[i];
-    const fittedToe=optimizer.shoot(controls,residual,8);
-    if (settings.conditions.sliding) {
-      const reference=evaluate(commands,true);
-      collocate(reference);
-      free=slideDrive(reference,strokes[0],shoes);
-      commands.motor=free.path.slice();
-      commands.stance={...settings.feet[0]};
-      for (let i=controls.length-1;i>=0;i--) {
-        const c=controls[i];
-        if (['width','onset','rampIn','rampOut'].includes(c.key)) controls.splice(i,1);
-        else c.value=/^(lead|rate)/.test(c.key) ? 0 : fittedToe[i];
-      }
-      controls.push({key:'sweepX',value:.89,scale:.035,lo:-1,hi:1.25},
-        {key:'sweepZ',value:-.32,scale:.02,lo:-1,hi:1},
-        {key:'press',value:.045,scale:.005,lo:.045,hi:.5});
-      if (moments) {
-        // Seat the new moving patch with the same catch and landing
-        // objective before varying the rear motors again.
-        active=controls.filter(c=>c.station!==moments);
-      } else {
-        // Only the prescribed snap uses its old launch to seed sliding.
-        const time=free.end-1;
-        active=controls.filter(c=>!c.station && !['rear','front','rearSide','frontSide'].includes(c.key));
-        launch={time,goal:reference.at(time)};
-      }
-      const warm=optimizer.shoot(active,residual,14);
-      for (let i=0;i<active.length;i++) active[i].value=warm[i];
-      active=controls;
-      launch=null;
-      const fittedSlide=optimizer.shoot(controls,residual,16);
+  if (settings.conditions.sliding) {
+    // Changing to continuous contact needs a new articulated stencil
+    // at the fitted toe-off and catch, not a second prescribed drive.
+    function refresh(solution) {
       collocate(evaluate(commands,true));
-      for (let i=0;i<controls.length;i++) controls[i].value=fittedSlide[i];
-      optimizer.shoot(controls,residual,8);
+      for (let i=0;i<controls.length;i++) controls[i].value=solution[i];
+      return optimizer.shoot(controls,residual,8);
     }
+    const fittedToe=refresh(fitted);
+    const reference=evaluate(commands,true);
+    collocate(reference);
+    free=slideDrive(reference,strokes[0],shoes);
+    commands.motor=free.path.slice();
+    commands.stance={...settings.feet[0]};
+    for (let i=controls.length-1;i>=0;i--) {
+      const c=controls[i];
+      if (['width','onset','rampIn','rampOut'].includes(c.key)) controls.splice(i,1);
+      else c.value=/^(lead|rate)/.test(c.key) ? 0 : fittedToe[i];
+    }
+    controls.push({key:'sweepX',value:.89,scale:.035,lo:-1,hi:1.25},
+      {key:'sweepZ',value:-.32,scale:.02,lo:-1,hi:1},
+      {key:'press',value:.045,scale:.005,lo:.045,hi:.5});
+    const time=free.end-1;
+    active=controls.filter(c=>!c.station && !['rear','front','rearSide','frontSide'].includes(c.key));
+    launch={time,goal:reference.at(time)};
+    const warm=optimizer.shoot(active,residual,14);
+    for (let i=0;i<active.length;i++) active[i].value=warm[i];
+    active=controls;
+    launch=null;
+    refresh(optimizer.shoot(controls,residual,16));
   }
   return commands;
 }

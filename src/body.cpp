@@ -2,7 +2,6 @@
 // event metadata only; every sample and fit operates on the board timeline.
 #include "body/geometry.h"
 #include "body/motion.h"
-#include "pop.h"
 #include "body/recording.h"
 #include "body/slide.h"
 #include "body/grips.h"
@@ -51,7 +50,7 @@ EXPORT(canPlant) int plant(int t,double hand,double shoe,double x,double z,doubl
 
 // A single sequential packet, shared with body-motion.js. Pulse lists
 // are separate because landing integration replaces the launch commands.
-static double input[86+2*maxStrokes*22];
+static double input[85+2*maxStrokes*22];
 EXPORT(bodyInputs) double* bodyInputs() { return input; }
 EXPORT(outline) void outline(int count) {
     initRig();
@@ -93,7 +92,6 @@ EXPORT(planBody) void planBody() {
     s.hand=*p++; s.shoe=*p++; s.spinScale=*p++; s.kneeSpeed=*p++; s.ankleSpeed=*p++; s.kneeTorque=*p++; s.ankleTorque=*p++;
     s.activation=*p++; s.reach=*p++;
     s.sliding=*p++;
-    s.legPop=*p++;
     s.loaded={int(*p++),*p++,0};
     s.flickTime=*p++;
     if (s.flickTime>=0) {

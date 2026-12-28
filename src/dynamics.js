@@ -101,7 +101,7 @@ export async function dynamics(bytes) {
   const curves=[0,1].map(i=>view(wasm.curve(i),3200));
   const toe=view(wasm.toeMotion(),8+3*3201);
   const shoe=view(wasm.slideDrive(),4+7*401), tail=view(wasm.tailResponse(),28);
-  const legDrive=view(wasm.legDrive(),28), leg=view(wasm.legResult(),7+321*27);
+  const motors=view(wasm.motors(),22), legs=view(wasm.legs(),30);
   function response() {
     const [onset,off,loaded,firstX,lastX]=tail;
     const effect=i=>({pitch:tail[i],lift:tail[i+1]});
@@ -120,7 +120,7 @@ export async function dynamics(bytes) {
   contactHull(view(wasm.probes(),18*4));
   const {at,gripDirection}=boardSamples(raw);
   function pack(pulses) {
-    pulses.forEach(({start,width,point,force,foot=0,strike=false,flat=false,curve,scoop,motion,driveGain,leg,
+    pulses.forEach(({start,width,point,force,foot=0,strike=false,flat=false,curve,scoop,motion,driveGain,actuator,
       onset,vertical,verticalGain,rampIn,rampOut,motor,friction=.8,transfer,passive,slide=0,rise=0,across=0,brakeRadius=0},i) => {
       if (curve) {
         if (curve.length!==2*width) throw new RangeError('Expected two force samples per millisecond');
@@ -128,8 +128,8 @@ export async function dynamics(bytes) {
       }
       if (vertical || motor) {
         const offset=5+3*3201;
-        toe[offset]=transfer;
-        toe[offset+1]=motor ? (motor.length-4)/7-1 : Math.ceil(2*(onset+width-transfer));
+        toe[offset]=transfer??0;
+        toe[offset+1]=motor ? (motor.length-4)/7-1 : onset===undefined ? 0 : Math.ceil(2*(onset+width-transfer));
         toe[offset+2]=friction;
         toe[4+2*3201]=verticalGain;
       }
@@ -139,26 +139,17 @@ export async function dynamics(bytes) {
         shoe.set(motor);
       } else if (motion) {
         const count=motion.length/2, offset=1+2*3201;
-        if (count<2 || count>3201 || count!==(scoop ? Math.ceil(width)+1 : vertical.length))
+        if (count<2 || count>3201 || count!==vertical.length)
           throw new RangeError('Expected toe velocities through release');
         toe[0]=driveGain;
         toe.set(motion,1);
         toe[offset]=count-1;
-        if (vertical) {
-          toe[offset+1]=rampIn;
-          toe[offset+2]=rampOut;
-          toe.set(vertical,offset+4);
-        }
+        toe[offset+1]=rampIn??0;
+        toe[offset+2]=rampOut??0;
+        toe.set(vertical,offset+4);
       }
-      if (leg) {
-        if (leg.effort.length!==15) throw new RangeError('Expected three sets of joint excitations');
-        legDrive[0]=leg.scale; legDrive[1]=leg.travel; legDrive[2]=leg.shoe;
-        legDrive[3]=leg.yaw; legDrive[4]=initial[20];
-        legDrive[5]=leg.kneeLimit; legDrive[6]=leg.ankleLimit;
-        legDrive.set(leg.effort,7);
-        legDrive.set(leg.stance,22);
-      }
-      const shape=leg ? 8 : motor ? 7 : motion ? (scoop ? 5 : 6) : passive ? 4 : scoop ? 3 : curve ? 2 : +flat;
+      if (actuator) motors.set(actuator,11*foot);
+      const shape=actuator ? 8 : motor ? 7 : motion ? (scoop ? 5 : 6) : passive ? 4 : scoop ? 3 : curve ? 2 : +flat;
       commands.set([onset??start,width,...point,...force,foot,+(strike && onset===undefined),shape,slide,rise,across,brakeRadius],i*stride);
     });
     return pulses.length;
@@ -166,7 +157,6 @@ export async function dynamics(bytes) {
   function integrate(pulses,duration,resume=0,from=-1,through=0) {
     const strike = wasm.simulate(pack(pulses),duration,resume,from,through);
     if (strike === -2) throw new RangeError(`Expected at most ${wasm.capacity()} pulses and 3200 ms`);
-    if (strike===-3) throw new RangeError('Rear shoe did not unload within the leg workspace');
     return strike;
   }
   return function run({position=[0,.064,0], velocity=[3.6,0,0], momentum=[0,0,0], orientation=[0,0,0,1],
@@ -179,7 +169,7 @@ export async function dynamics(bytes) {
       return integrate(commands,duration,0,search ? time : -1,through);
     }
     const strike=replay(pulses,0);
-    return {strike,at,raw,duration,integrate,gripDirection,optimizer,rider,response,tail,leg,
+    return {strike,at,raw,duration,integrate,gripDirection,optimizer,rider,response,tail,legs,
       relaunch(commands,from=Math.floor(strike)) { this.strike=replay(commands,from); },
       catchAt:replay,
       snapshot:finish=>raw.slice(0,(finish+1)*frameStride),

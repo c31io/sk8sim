@@ -198,10 +198,14 @@ h3 { font-size:14px; font-weight:700; margin:19px 0 9px; letter-spacing:-.025em;
 .analysis { border-top:1px solid var(--line); }
 small { margin-left:auto; font-size:11px; font-weight:600; letter-spacing:0; color:#454747; padding:4px 9px; background:var(--wash); }
 .analysis p { margin-top:5px; }
-#work-table { width:100%; border-collapse:collapse; font-size:12px; text-align:right; margin-top:10px; font-variant-numeric:tabular-nums; }
-#work-table th, #work-table td { padding:3px 0; white-space:nowrap; font-weight:550; }
-#work-table th:first-child { text-align:left; }
-#work-table thead { color:var(--muted); border-bottom:1px solid var(--line); }
+.analysis table { width:100%; border-collapse:collapse; font-size:12px; text-align:right; margin-top:10px; font-variant-numeric:tabular-nums; }
+.analysis :is(th,td) { padding:3px 0; white-space:nowrap; font-weight:550; }
+.analysis th:first-child { text-align:left; }
+.analysis thead { color:var(--muted); border-bottom:1px solid var(--line); }
+#drives h3:first-child { margin-top:0; }
+#motor-gains { margin:6px 0 12px; padding-bottom:6px; border-bottom:1px solid var(--line); }
+#motor-gains summary { cursor:pointer; font-size:13px; font-weight:600; padding:6px 0; }
+#motor-gains summary:hover { text-decoration:underline; text-underline-offset:3px; }
 #work-table .part { color:var(--muted); font-size:11px; }
 #work-table .part th { padding-left:12px; }
 #work-table .part:has(+ tr:not(.part)) { border-bottom:1px solid var(--line); }
@@ -369,5 +373,5 @@ dialog p { font-size:14px; margin-top:12px; }
 @media (max-width:390px) {
   #notes .lucide,.drag .lucide { display:none; }
   #tricks button { font-size:11px; }
-  .estimate, #work-table { font-size:11px; }
+  .estimate, .analysis table { font-size:11px; }
 }

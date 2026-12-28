@@ -273,11 +273,7 @@ bool advance(double tension,double damping) {
         double gradient=k*d;
         // On the final millisecond mesh charge only the overspeed,
         // reserving some of the joint range for contact projection.
-        // Don't brake a physically integrated hinge below its actual
-        // limit just to reserve room for the free-leg IK.
-        const bool driven=model.settings.legPop && &p==&pose.links[1].flex &&
-            i/n>=model.snap && i/n<=model.snap+model.popWidth;
-        const double limit=driven ? .001*model.settings.kneeSpeed : .84*p.rate;
+        const double limit=.84*p.rate;
         if (dt==1 && p.rate && abs(d)>limit) {
             const double stiffness=1000*rateScale;
             gradient+=stiffness*(d-sign(d)*limit);
@@ -293,9 +289,7 @@ bool advance(double tension,double damping) {
         if ((p.spatial || p.acceleration) && i>=2*n) {
             // During the snap the deck frame itself accelerates sharply.
             // Let joint rates dominate until the stencil clears the impact.
-            const bool released=p.spatial && dt==1 && model.settings.legPop && i/n>model.grips[1].free &&
-                p.index>=pose.links[1].station[0]->index;
-            const double w=(p.spatial ? (released ? 80 : i<slideStart ? .02 : 10) : p.acceleration)*sq(rateScale);
+            const double w=(p.spatial ? (i<slideStart ? .02 : 10) : p.acceleration)*sq(rateScale);
             const double a=w*(d-path[i-n]+path[i-2*n]);
             rhs[i]-=a;
             rhs[i-n]+=2*a;
