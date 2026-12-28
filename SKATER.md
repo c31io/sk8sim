@@ -20,6 +20,8 @@ The Skater view uses [Warfarin Studio’s Si viewer](https://studio.warfarin.wik
 
 For the arm swing reference, open **Animations → Featured → Movement → Jump** in the viewer. The simulator uses its own balance and contact timing. The rider returns to a neutral standing position after landing.
 
+For facial expressions, place your Warfarin Studio Si face data in `.skater/409d25bbc9d7dbe7.json` alongside the PMX before starting Skater or packing the rig. The eyes, brows and mouth hold **Serious A** through touchdown and blend to **Confidence A** during landing compression. Without the optional file the face stays neutral. Keep the source local.
+
 The author's `.skater/ReadMe.txt` governs use. Keep the model for personal, noncommercial display. Do not redistribute it, extract parts for other models or expose the local server publicly. The assets are ignored by Git and excluded from `dist/`.
 
 ## Skater on Vercel
@@ -28,12 +30,12 @@ Visitors select **Skater** without signing in. The server reads one fixed runtim
 
 If the runtime already exists, connect its existing private Blob store to the Vercel project for Production and redeploy. The function uses the connected store’s server credentials. No viewer password or client-side token is needed. Feet and Legs work without storage.
 
-Browsers can cache a successful `/api/skater?v=1` response for one year, subject to eviction. The unversioned endpoint and errors remain uncached. For a replacement rig, increment `rigVersion` in `src/rig-version.js` before packing. Upload and verify the new file before deploying the change. This updates the browser URL and private Blob path together. Keep the previous file for rollbacks. The version inside the binary manifest describes the file format and can stay the same.
+Browsers can cache a successful `/api/skater?v=2` response for one year, subject to eviction. The unversioned endpoint and errors remain uncached. For a replacement rig, increment `rigVersion` in `src/rig-version.js` before packing. Upload and verify the new file before deploying the change. This updates the browser URL and private Blob path together. Keep the previous file for rollbacks. The version inside the binary manifest describes the file format and can stay the same.
 
 For a new store:
 
-1. Install the model locally as above. Run `npm run skater:pack` to create `.skater/si-v1.sk8rig`. The packer checks the binary geometry against the render buffers. It includes joint pivots, hair limits, material settings, shader maps and the author's credit. It omits the PMX file, morphs, unrelated dynamics and unused maps.
+1. Install the model locally as above. Run `npm run skater:pack` to create `.skater/si-v2.sk8rig`. The packer checks the binary geometry against the render buffers. It includes joint pivots, the two facial poses when installed, hair limits, material settings, shader maps and the author's credit. It omits the source JSON, PMX file, morphs, unrelated dynamics and unused maps.
 2. In the project's Storage tab, create a **Private** Blob store. For local upload, select **Add a read-write token env var to this connection** and put `BLOB_READ_WRITE_TOKEN=...` in the ignored `.env.local` beside `package.json`. Never prefix a secret with `VITE_`.
-3. Run `npm run skater:upload` locally. It rebuilds the package, uploads only `skater/si-v1.sk8rig` and verifies a private read byte for byte. It will not overwrite an existing object. No model files are needed at build time.
+3. Run `npm run skater:upload` locally. It rebuilds the package, uploads only `skater/si-v2.sk8rig` and verifies a private read byte for byte. It will not overwrite an existing object. No model files are needed at build time.
 
 To check anonymous loading, run `npm run build`, `npm run skater:pack` and `node scripts/runtime-skater.js`. This uses loopback Chromium and substitutes a local file for the private Blob response. To check the real store instead, run `node --env-file=.env.local scripts/runtime-skater.js --live`. Normal localhost development and preview still use the original PMX.

@@ -45,7 +45,37 @@ function handPose(bones,bind,side) {
   };
 }
 
-export function animateSkater({mesh,bind,bones,locks}) {
+function facialMotion(bones,bind,{span,serious,confidence}) {
+  const scale=bind.get('browLf05Joint').distanceTo(bind.get('browRt05Joint'))/span;
+  const joints=[];
+  for (const name of new Set([...Object.keys(serious),...Object.keys(confidence)])) {
+    const bone=bones.get(name);
+    function endpoint(values) {
+      const p=bone.position.clone(), q=new Quaternion();
+      if (values) {
+        p.addScaledVector(new Vector3().fromArray(values),scale);
+        q.fromArray(values,3);
+      }
+      return {p,q};
+    }
+    joints.push({bone,a:endpoint(serious[name]),b:endpoint(confidence[name]),saved:new Vector3()});
+  }
+  return {
+    capture() {
+      for (const {bone,saved} of joints) saved.copy(bone.position);
+    },
+    apply(t,blend) {
+      for (const {bone,a,b,saved} of joints) {
+        bone.position.lerpVectors(a.p,b.p,t);
+        if (blend<1) bone.position.lerp(saved,1-blend);
+        bone.quaternion.slerpQuaternions(a.q,b.q,t);
+      }
+    }
+  };
+}
+
+export function animateSkater({mesh,bind,bones,locks,expressions}) {
+  const face=expressions && facialMotion(bones,bind,expressions);
   const center=bones.get('センター'), origin=center.position.clone();
   const chest=bones.get('上半身'), hips=bones.get('下半身');
   const neck=bones.get('首'), head=bones.get('頭');
@@ -67,8 +97,10 @@ export function animateSkater({mesh,bind,bones,locks}) {
   });
   const dress=dressMotion(mesh,bones,hipCenter);
   const fabrics=new WeakMap();
-  let fabric;
+  let fabric,land,compression;
   function setup(model,through=model.finish) {
+    land=model.land;
+    compression=model.landing ? model.landing.rolling-land : 0;
     fabric=fabrics.get(model);
     if (!fabric) {
       fabric=clothMotion(bones,locks,model,poseBody);
@@ -82,12 +114,13 @@ export function animateSkater({mesh,bind,bones,locks}) {
   let rotations;
   function capture() {
     start.copy(center.position);
+    face?.capture();
     rotations??=Array.from(bones.values(),bone=>[bone.quaternion,new Quaternion()]);
     for (const [live,saved] of rotations) saved.copy(live);
   }
 
-  // The center is the only translated bone. All other transforms use
-  // the PMX bind offsets and the relative rotations of adjacent links.
+  // Body articulation translates only the center. Facial controls run
+  // separately so baking cloth never changes the displayed expression.
   function poseBody(body) {
     const pose=body.articulation;
     hips.quaternion.copy(pose.pelvis);
@@ -126,6 +159,10 @@ export function animateSkater({mesh,bind,bones,locks}) {
   function pose(body,soles,time,blend=1) {
     poseBody(body);
     fabric.apply(time);
+    if (face) {
+      const t=compression>0 ? Math.max(0,Math.min(1,(time-land)/compression)) : 0;
+      face.apply(t*t*(3-2*t),blend);
+    }
     if (blend<1) {
       center.position.lerp(start,1-blend);
       for (const [live,saved] of rotations) live.slerp(saved,1-blend);

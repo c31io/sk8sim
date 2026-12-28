@@ -6,6 +6,7 @@ import {strToU8,zipSync} from 'fflate';
 import {bindSkeleton,dressMesh,hairJoint,skin} from '../src/pmx.js';
 import {layout,unpackRig} from '../src/runtime-rig.js';
 import {rigFile} from '../src/rig-version.js';
+import {expressions} from './expressions.js';
 
 // Like the rig regression suite, resolve the parser's extensionless imports with Vite.
 const server=await createServer({configFile:false,server:{middlewareMode:true,hmr:false,watch:null},
@@ -22,6 +23,7 @@ try {
 // Keep joint order for the skin indices and procedural hand/cloth controls.
 // Only hair uses rigid-body positions and constraint limits.
 const rig={
+  expressions:await expressions(),
   bones:model.bones.map(({name,parentIndex,position})=>({name,parentIndex,position})),
   rigidBodies:model.rigidBodies.filter(b=>hairJoint(b.name))
     .map(({name,boneIndex,position})=>({name,boneIndex,position})),

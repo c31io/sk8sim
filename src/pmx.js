@@ -246,8 +246,12 @@ export async function loadSkin(safetyPants,key) {
   const data=await response.arrayBuffer();
   let pmx,geometry,readImage;
   if (local) {
-    const {MMDParser}=await import('@noname0310/mmd-parser');
+    const [{MMDParser},face]=await Promise.all([
+      import('@noname0310/mmd-parser'),fetch(root+'expressions.json',{cache:'no-store'})
+    ]);
+    if (!face.ok) throw new Error(`Skater expressions unavailable (${face.status})`);
     pmx=MMDParser.parsePmx(data,true);
+    pmx.expressions=await face.json();
     geometry=skin(pmx);
     const loader=new T.ImageBitmapLoader().setPath(root);
     readImage=path=>loader.loadAsync(path);
@@ -257,6 +261,7 @@ export async function loadSkin(safetyPants,key) {
   }
   const mesh=new T.SkinnedMesh(geometry,[]);
   const rig=bindSkeleton(pmx,mesh);
+  rig.expressions=pmx.expressions;
   await dressMesh(pmx,rig,safetyPants,key,readImage);
   mesh.castShadow=true;
   return rig;
