@@ -68,6 +68,8 @@ export function clothMotion(bones,locks,model,poseBody) {
     link.frequency=42-20*i/(tail.links.length-1);
     link.swing=new Quaternion();
   }
+  const identity=new Quaternion();
+  let previousAxis;
   const hair=locks.map(({root,links,long})=>({
     root,long,anchor:point(),previous:point(),
     links:links.map(({bone,end,min,max},i)=>{
@@ -78,11 +80,15 @@ export function clothMotion(bones,locks,model,poseBody) {
       const back=long ? 0 : Math.min(max[0],fringe ? .06 : bone.name.includes('hair') ? .1 : Infinity);
       const bank=fringe ? .07 : Infinity;
       const axis=end.clone().divideScalar(length);
-      // The PMX spreads the long locks for the bind pose. In Si's run
-      // and jump they leave the nape together, then fan out at the tips.
+      const material=taper(i,links.length-1);
+      // Keep the nape's shape, but measure the free end's bend from the
+      // preceding tangent, not from the hook sculpted into the bind pose.
+      const align=long && i ? new Quaternion().setFromUnitVectors(axis,previousAxis)
+        .slerp(identity,1-material.s**3) : null;
+      previousAxis=axis;
       const gather=long ? new Quaternion().setFromUnitVectors(axis,
-        new Vector3(axis.x*(.2+.2*i/(links.length-1)),axis.y,axis.z-.4).normalize()) : null;
-      return {bone,min,max,back,bank,frequency,length,axis,gather,...taper(i,links.length-1),
+        new Vector3(axis.x*(.2+.2*material.s),axis.y,axis.z-.4).normalize()) : null;
+      return {bone,min,max,back,bank,frequency,length,axis,gather,align,...material,
         swing:long ? new Quaternion() : null,
         p:point(),prev:point(),rotations:new Float32Array(4*(last+1))};
     })
@@ -139,10 +145,12 @@ export function clothMotion(bones,locks,model,poseBody) {
     // Predict the entire lock before distributing tension, then enforce
     // the scalp attachment and PMX angular limits from root to tip.
     if (!floating && sample>-100) {
-      for (const {p,prev,frequency,retention} of links) {
+      for (const {p,prev,frequency,retention,s} of links) {
         move.subVectors(p,prev);
         delta.copy(move);
-        move.lerp(carry,1.5*frequency*dt).multiplyScalar(retention);
+        // A free tip can outrun its parent: transmit tension without
+        // dragging its velocity back to the slower upstream segment.
+        move.lerp(carry,1.5*frequency*dt*(long ? 1-s*s : 1)).multiplyScalar(retention);
         carry.copy(delta);
         prev.copy(p);
         flow.subVectors(wind,move);
@@ -152,9 +160,10 @@ export function clothMotion(bones,locks,model,poseBody) {
       tension(links);
     }
     parent.copy(base);
-    for (const {axis,length,frequency,p,prev,min,max,back,bank,gather,swing,rotations,bend:stiffness,s} of links) {
+    for (const {axis,length,frequency,p,prev,min,max,back,bank,gather,align,swing,rotations,bend:stiffness,s} of links) {
       // The scalp sets the root direction. Farther down a lock, follow
       // the preceding bend instead of turning directly with the head.
+      if (align) parent.multiply(align);
       if (long) target.copy(base).multiply(gather).slerp(parent,.56+.44*s);
       else if (floating) target.copy(parent).slerp(base,.55);
       else target.copy(parent);
@@ -192,7 +201,7 @@ export function clothMotion(bones,locks,model,poseBody) {
         // propagating it down the chain. The socket itself stays rigid.
         if (sample===-100) swing.copy(parent);
         const rate=swing.angleTo(parent)/dt;
-        swing.slerp(parent,1/Math.hypot(long ? 1+.28*s : 1,rate/11));
+        swing.slerp(parent,1/Math.hypot(long ? 1+.28*s*(1-s) : 1,rate/11));
         parent.copy(swing);
       } else {
         direction.applyQuaternion(local.copy(parent).invert());
