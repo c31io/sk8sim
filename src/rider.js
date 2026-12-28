@@ -108,8 +108,9 @@ function jointReadout() {
 
 function axisIndicator(svg) {
   const group=svg.querySelector('.world-axes');
-  const axes=Array.from(group.querySelectorAll('g'),(g,i)=>({
-    path:g.querySelector('path'),label:g.querySelector('text'),column:4*i
+  const lines=group.querySelectorAll('path');
+  const axes=Array.from(group.querySelectorAll('g'),(node,i)=>({
+    node,line:lines[i],column:4*(i%3),sign:i<3 ? 1 : -1,depth:0
   }));
   const orientation=new Quaternion();
   let w,h;
@@ -120,20 +121,20 @@ function axisIndicator(svg) {
     orientation.copy(camera.quaternion);
     group.setAttribute('transform',`translate(${width-56},${height-56})`);
     const view=camera.matrixWorldInverse.elements;
-    for (const {path,label,column:i} of axes) {
-      const x=view[i], y=-view[i+1], depth=view[i+2];
-      const length=Math.hypot(x,y);
-      if (length<.24) {
-        path.removeAttribute('transform');
-        path.setAttribute('d','M-6 0a6 6 0 1 0 12 0a6 6 0 1 0 -12 0'+
-          (depth>0 ? 'M0 -1v2' : 'M-2 -2l4 4m0 -4l-4 4'));
-        label.setAttribute('transform','translate(-11,11)');
-      } else {
-        const r=26*length, k=(r+8)/length;
-        path.setAttribute('transform',`rotate(${Math.atan2(y,x)*180/Math.PI})`);
-        path.setAttribute('d',`M0 0H${r}m-4 -3l4 3-4 3`);
-        label.setAttribute('transform',`translate(${x*k},${y*k})`);
-      }
+    for (const axis of axes) {
+      const {node,line,column:i,sign}=axis;
+      const x=sign*32*view[i], y=-sign*32*view[i+1];
+      axis.depth=sign*view[i+2];
+      node.setAttribute('transform',`translate(${x},${y})`);
+      if (line) line.setAttribute('d',`M0 0L${x} ${y}`);
+      else node.style.display=x*x+y*y<81 ? 'none' : '';
+    }
+    // Paint the near ends over the far ends as the camera orbits.
+    axes.sort((a,b)=>a.depth-b.depth);
+    for (let i=0;i<axes.length;i++) {
+      const node=axes[i].node;
+      const current=group.children[lines.length+i];
+      if (current!==node) group.insertBefore(node,current);
     }
   };
 }

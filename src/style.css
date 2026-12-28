@@ -53,9 +53,14 @@ canvas:active { cursor:grabbing; }
 .trajectory { stroke-dasharray:1 6; opacity:.64; }
 .plumb { stroke-width:1.4; stroke-dasharray:4 5; }
 .hide-com > :not(.skeleton), .hide-com .upper { display:none; }
-.world-axes > circle { fill:#ffffffe0; stroke:var(--line); stroke-width:1; }
-.world-axes path { stroke:currentColor; stroke-width:2; }
-.world-axes text { fill:currentColor; font-size:12px; font-weight:750; text-anchor:middle; dominant-baseline:central; paint-order:stroke; stroke:white; stroke-width:3; }
+.world-axes { filter:drop-shadow(0 1px 1px #0003); }
+.axis-x { color:#ff3653; }
+.axis-y { color:#8bdc00; }
+.axis-z { color:#2c8fff; }
+.world-axes :is(g,path) { stroke:currentColor; stroke-width:2; }
+.world-axes circle { fill:currentColor; }
+.world-axes circle:only-child { fill-opacity:.18; }
+.world-axes text { fill:#17191c; stroke:none; font-size:12px; font-weight:750; text-anchor:middle; dominant-baseline:central; }
 #rider-overlay:not([hidden],.hide-com) ~ .view-controls .drag { display:none; }
 .left-leg { --leg:var(--left); }
 .right-leg { --leg:var(--right); }
@@ -120,9 +125,9 @@ canvas:active { cursor:grabbing; }
 .plots svg { display:block; width:100%; max-height:142px; margin-top:5px; fill:var(--muted); font-size:11px; }
 #board-plot strong { color:var(--board); }
 .traces { stroke-width:1.6; fill:none; stroke-linejoin:round; }
-.world-axes g:first-of-type, .traces path:first-child, .axes b:first-child, #momentum thead th:nth-child(2) { color:#6042e7; }
-.world-axes g:nth-of-type(2), .traces path:nth-child(2), .axes b:nth-child(2), #momentum thead th:nth-child(3) { color:#b75500; }
-.world-axes g:last-of-type, .traces path:last-child, .axes b:last-child, #momentum thead th:last-child { color:#15718d; }
+.traces path:first-child, .axes b:first-child, #momentum thead th:nth-child(2) { color:#6042e7; }
+.traces path:nth-child(2), .axes b:nth-child(2), #momentum thead th:nth-child(3) { color:#b75500; }
+.traces path:last-child, .axes b:last-child, #momentum thead th:last-child { color:#15718d; }
 .traces path { stroke:currentColor; }
 #pushes>g { color:var(--left); fill:currentColor; stroke:white; stroke-width:2; stroke-linejoin:round; filter:drop-shadow(0 1px 2px #19191940); }
 #pushes>g+g { color:var(--right); }

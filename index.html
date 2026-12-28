@@ -31,10 +31,13 @@
             <circle class="board-dot" r="5"/><circle class="rider-dot" r="7"/>
             <path class="rider-l"/><path class="board-l"/>
             <g class="world-axes" aria-label="World axes: X travel, Y height, Z across the deck">
-              <circle r="43"/>
-              <g><path/><text>X</text></g>
-              <g><path/><text>Y</text></g>
-              <g><path/><text>Z</text></g>
+              <path class="axis-x"/><path class="axis-y"/><path class="axis-z"/>
+              <g class="axis-x"><circle r="10"/><text>X</text></g>
+              <g class="axis-y"><circle r="10"/><text>Y</text></g>
+              <g class="axis-z"><circle r="10"/><text>Z</text></g>
+              <g class="axis-x"><circle r="7"/></g>
+              <g class="axis-y"><circle r="7"/></g>
+              <g class="axis-z"><circle r="7"/></g>
             </g>
           </svg>
           <svg id="condition-overlay" role="img" aria-label="Recorded distance and draggable condition target" hidden>
@@ -219,7 +222,7 @@
     <p>Follow-through is measured one fifth of the way from toe-off to the guide catch, or toward the end of flight if it misses. Toe depth is vertical distance below the rider’s center of mass. Leave Knee lead on Auto to see whether the toe passes the knee without a separate follow-through goal. A fixed miss by more than 1 mm stops playback before that sample. Inspect requested motion to see the rejected fit.</p>
     <p>Preferred catch distances change the reference fit. Fixed uses the same longitudinal override as Foot setup → Landing, without changing the reference effort. Neither a fixed position nor a preferred one guarantees the board will be caught. The measured distances are shown at touchdown.</p>
     <h3>Rider views</h3>
-    <p>Drag to orbit. Scroll or pinch to zoom. Right-drag, slide two fingers on the canvas or hold Shift while scrolling to pan up and down. Select 3D, Side or Top to reset the framing. With centers of mass on, the corner indicator shows X along travel, Y up and Z across the board. A dot points toward you; a cross points away.</p>
+    <p>Drag to orbit. Scroll or pinch to zoom. Right-drag, slide two fingers on the canvas or hold Shift while scrolling to pan up and down. Select 3D, Side or Top to reset the framing. With centers of mass on, the corner indicator shows X along travel, Y up and Z across the board. Labeled circles show positive directions and rings show negative directions.</p>
     <p>Skater uses the model’s original skeleton. The hips, spine and limbs move together to keep the estimated center of mass on the path set by the forces. The mass distribution is an estimate, not a measurement of the mesh. In the Ollie crouch, the rider keeps the hips nearly level and bends both knees toward the nose. The fit releases those preferences before the pop and favors opening each arm for balance. Reach is relative to the moving shoulder and arm length, not a prescribed hand path. The arms can move independently through the catch and relax as the rider stands.</p>
     <p>The tail follows the waist. Hair, sleeves and ribbons fall at 35% of normal gravity. Their low mass lets them lift and trail in the airflow. They become lighter and more flexible toward the tips, so the free ends can keep swinging after the attachment changes direction. The leading arm’s sleeve and ribbons start draped behind the dress, then swing freely. Their motion is visual only and adds no forces to the rider. Legs shows the simulated joints as colored links. Feet shows just the shoes and board. Use the footprints button to hide the shoes for a board-only view.</p>
     <p>With the optional Warfarin Studio expressions installed, the skater holds Serious A through touchdown and eases into Confidence A as the knees absorb the landing. The smile is complete at roll-away.</p>
