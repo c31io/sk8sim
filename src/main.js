@@ -560,8 +560,7 @@ async function init() {
     conditions.setup(settings,model);
     if (!step || switching) {
       const phases=setupPhases[trick];
-      const select=buttons('#phases',phases.map(p=>p.name),i=>showPhase(phases[i],true),
-        i=>`<span aria-hidden="true">${i+1}</span>`);
+      const select=buttons('#phases',phases.map(p=>p.name),i=>showPhase(phases[i],true));
       const index=Math.max(0,phases.findIndex(p=>p.id===step?.id));
       select(index);
       showPhase(phases[index]);

@@ -210,11 +210,9 @@ h3 { font-size:14px; font-weight:700; margin:19px 0 9px; letter-spacing:-.025em;
 #stance { justify-self:end; width:min(100%,174px); }
 #stance button { font-size:12px; height:28px; padding:0 5px; }
 #phases { grid-column:1/-1; display:grid; grid-template-columns:repeat(6,1fr); gap:3px; }
-#phases button { grid-column:span 2; gap:6px; font-size:12px; height:38px; white-space:nowrap; }
+#phases button { grid-column:span 2; font-size:12px; height:38px; white-space:nowrap; }
 #phases:has(:last-child:nth-child(4)) button,
 #phases:has(:last-child:nth-child(5)) button:nth-child(n+4) { grid-column:span 3; }
-#phases span { font-size:10px; color:var(--muted); font-variant-numeric:tabular-nums; }
-#phases [aria-pressed=true] span { color:var(--signal); }
 .editor :is(input,button,select,summary) { scroll-margin-top:64px; }
 #phase-cue { margin:0 0 12px; color:var(--ink); }
 #conditions { margin-top:16px; border-top:1px solid var(--line); padding-top:15px; }
@@ -353,7 +351,7 @@ dialog p { font-size:14px; margin-top:12px; }
 }
 @media (680px < width <= 960px) {
   #phases { display:flex; flex-direction:column; align-items:stretch; }
-  #phases button { flex:none; justify-content:start; padding-left:16px; gap:12px; }
+  #phases button { flex:none; justify-content:start; padding-left:16px; }
 }
 @media (max-width:680px) {
   .wrap { width:93%; }
