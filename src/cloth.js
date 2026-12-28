@@ -176,12 +176,13 @@ export function clothMotion(bones,locks,model,poseBody) {
     // Damped Verlet. Effective projected area per kg is lower for the
     // lined sleeve than the narrow, light streamers. Drag uses relative air.
     const drag=.5*model.density*(wide ? .65 : 1.2);
+    const fall=(wide ? .5 : 1)*9.81*dt*dt;
     if (sample===-100) {
       // Start the free sleeve in static tension under the same drag and
       // weight as the moving strip. Dropping it straight down through the
       // rider and floor lets the first contact choose which way it trails.
       direction.copy(down);
-      if (wide) direction.multiplyScalar(9.81*dt*dt).addScaledVector(wind,drag*wind.length()).normalize();
+      if (wide) direction.multiplyScalar(fall).addScaledVector(wind,drag*wind.length()).normalize();
       let a=anchor;
       for (const {p,prev,length} of links) {
         p.copy(a).addScaledVector(direction,length);
@@ -209,7 +210,7 @@ export function clothMotion(bones,locks,model,poseBody) {
       prev.copy(p);
       flow.subVectors(wind,move);
       p.add(move).addScaledVector(flow,drag*flow.length());
-      p.y-=9.81*dt*dt;
+      p.y-=fall;
     }
     // Distribute tension through the strip, then project from the pinned
     // end. A light bend resistance smooths folds between adjacent links.
