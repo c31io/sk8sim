@@ -8,8 +8,8 @@ const strips=[
 ];
 const step=8, dt=step/1000;
 const fall=.35*9.81*dt*dt; // Shared visual gravity for hair, sleeves and ribbons.
-const sleeveMassScale=.75; // Uniform scaling changes drag per kg, not the link mass ratios.
-const cuffFloor=.15, cuffRate=26, sleeveTwistRate=16;
+const fabricMassScale=.75; // Uniform scaling changes drag per kg, not the link mass ratios.
+const cuffFloor=.15, cuffRate=26, stripTwistRate=16;
 // Allow a quarter turn to fold a descending cuff against the ground.
 const floorDecay=Math.exp(-dt*cuffRate/(Math.PI/2));
 const down=new Vector3(0,-1,0), up=new Vector3(0,1,0);
@@ -138,7 +138,7 @@ export function clothMotion(bones,locks,model,poseBody) {
     const {links,anchor,previous,long}=chain;
     const floating=chain===tail;
     const base=floating ? tailFrame : scalp;
-    const drag=model.density*(floating ? .12 : long ? .55 : .25);
+    const drag=model.density*(floating ? .12 : (long ? .55 : .25)/fabricMassScale);
     let a=anchor;
     if (sample===-100) previous.copy(a);
     carry.subVectors(a,previous);
@@ -236,7 +236,7 @@ export function clothMotion(bones,locks,model,poseBody) {
     // Preroll would blow them around the front before the first frame.
     const initial=front ? 0 : -100;
     if (sample<initial) return;
-    const drag=.5*model.density*(wide ? .65/sleeveMassScale : 1.2);
+    const drag=.5*model.density*(wide ? .65 : 1.2)/fabricMassScale;
     if (sample===initial) {
       direction.copy(down).multiplyScalar(fall).addScaledVector(wind,drag*wind.length()).normalize();
       // Lay the leading arm's loose fabric around the outside of the hip
@@ -332,13 +332,13 @@ export function clothMotion(bones,locks,model,poseBody) {
       // either direction without a 180° twist when the stance reverses.
       delta.subVectors(p,a).normalize();
       turn.setFromUnitVectors(down,delta).multiply(orientation).multiply(hang);
-      if (wide && sample>0) {
-        // Carry the sleeve around the bend first. Only the twist about
-        // its new tangent is rate-limited, even when the cuff flips up.
+      if (sample>0) {
+        // Carry the strip around the bend first. Only the twist about
+        // its new tangent is rate-limited, even when the tip flips up.
         parent.fromArray(rotations,4*(sample-1)).normalize();
         direction.copy(axis).applyQuaternion(parent);
         parent.premultiply(target.setFromUnitVectors(direction,delta));
-        turn.copy(parent.rotateTowards(turn,sleeveTwistRate*dt));
+        turn.copy(parent.rotateTowards(turn,stripTwistRate*dt));
       }
       turn.toArray(rotations,4*sample);
       a=p;
