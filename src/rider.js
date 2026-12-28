@@ -1,4 +1,4 @@
-import { Vector3 } from 'three/webgpu';
+import { Quaternion, Vector3 } from 'three/webgpu';
 import { supportMargin } from './model.js';
 import { channels } from './actuation.js';
 
@@ -106,6 +106,38 @@ function jointReadout() {
   };
 }
 
+function axisIndicator(svg) {
+  const group=svg.querySelector('.world-axes');
+  const axes=Array.from(group.querySelectorAll('g'),(g,i)=>({
+    path:g.querySelector('path'),label:g.querySelector('text'),column:4*i
+  }));
+  const orientation=new Quaternion();
+  let w,h;
+  return (camera,width,height)=>{
+    if (w===width && h===height && orientation.equals(camera.quaternion)) return;
+    w=width;
+    h=height;
+    orientation.copy(camera.quaternion);
+    group.setAttribute('transform',`translate(${width-56},${height-56})`);
+    const view=camera.matrixWorldInverse.elements;
+    for (const {path,label,column:i} of axes) {
+      const x=view[i], y=-view[i+1], depth=view[i+2];
+      const length=Math.hypot(x,y);
+      if (length<.24) {
+        path.removeAttribute('transform');
+        path.setAttribute('d','M-6 0a6 6 0 1 0 12 0a6 6 0 1 0 -12 0'+
+          (depth>0 ? 'M0 -1v2' : 'M-2 -2l4 4m0 -4l-4 4'));
+        label.setAttribute('transform','translate(-11,11)');
+      } else {
+        const r=26*length, k=(r+8)/length;
+        path.setAttribute('transform',`rotate(${Math.atan2(y,x)*180/Math.PI})`);
+        path.setAttribute('d',`M0 0H${r}m-4 -3l4 3-4 3`);
+        label.setAttribute('transform',`translate(${x*k},${y*k})`);
+      }
+    }
+  };
+}
+
 // The scene follows the deck center in X/Z, but the path and both angular
 // momenta are in world axes. Project them with the same camera as the deck.
 export function riderOverlay(svg) {
@@ -148,7 +180,7 @@ export function riderOverlay(svg) {
   const trail=[];
   const position=document.querySelector('#com-position'), velocity=document.querySelector('#com-velocity');
   const warning=document.querySelector('#support');
-  const pose=skeleton(svg), readout=jointReadout();
+  const pose=skeleton(svg), readout=jointReadout(), axes=axisIndicator(svg);
   return (camera,width,height,m,f,ms,body)=>{
     function tracked(x,y,z) {
       screen.set(x,y,z).project(camera);
@@ -179,6 +211,7 @@ export function riderOverlay(svg) {
     position.textContent=`${f.riderY.toFixed(2)} m high · ${Math.round(offset*1000)} mm offset`;
     velocity.textContent=`${Math.hypot(f.riderVx,f.riderVz).toFixed(2)} m/s horizontal · ${f.riderVy.toFixed(2)} vertical`;
     if (svg.classList.contains('hide-com')) return;
+    axes(camera,width,height);
     if (pathModel!==m) {
       pathModel=m;
       const sample={};

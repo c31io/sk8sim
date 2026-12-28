@@ -142,6 +142,15 @@ export async function createView(canvas, selectCamera) {
   let drawConditions;
   let azimuth, elevation, width, height, current, time, onPresented;
   let skater,angle,showFeet=true;
+  const opacity=document.querySelector('#obstacle-opacity');
+  const opacityValue=document.querySelector('output[for="obstacle-opacity"]');
+  let obstacleOpacity=opacity.valueAsNumber/100;
+  opacity.oninput=()=>{
+    obstacleOpacity=opacity.valueAsNumber/100;
+    opacityValue.value=opacity.value+'%';
+    opacity.style.setProperty('--progress',opacityValue.value);
+    draw();
+  };
   const pants=document.querySelector('#safety-pants');
   safetyPants.value=pants.checked;
   pants.onchange=()=>{
@@ -180,7 +189,7 @@ export async function createView(canvas, selectCamera) {
     const {x,y,z,pitch} = frame;
     board.position.y = y;
     const airborne = Math.max(0,y-.082);
-    drawObstacle(current,frame);
+    drawObstacle(current,frame,obstacleOpacity);
     const showRider=!rider.hasAttribute('hidden');
     const full=skater?.mesh.visible;
     let lift=0,body;
@@ -206,7 +215,8 @@ export async function createView(canvas, selectCamera) {
       : Math.max(1.005/width,verticalSpan/height)*zoom;
     const scale=(full ? framing : Math.max(framing,crossing*Math.max(1.64/width,(1.28+side*Math.max(.56,top-.14))/height)))/2;
     camera.left = -width*scale; camera.right = -camera.left;
-    camera.top = height*scale; camera.bottom = -camera.top;
+    camera.top = height*scale*(1+2*pan);
+    camera.bottom = height*scale*(-1+2*pan);
     camera.updateProjectionMatrix();
     const center=showRider ? top/2 : T.MathUtils.lerp(y-airborne*.19+lift*.38,Math.max(.82,top)/2,crossing*side);
     // Keep the original travel line fixed through the carve and jump.
@@ -233,26 +243,61 @@ export async function createView(canvas, selectCamera) {
       onPresented=null;
     }
   }
+  let pan=0;
   function setView(name) {
     azimuth = (current?.settings.hand === -1 ? 0 : Math.PI) + (name === '3D' ? .55 : 0);
     angle=name;
     elevation = name === '3D' ? (skater?.mesh.visible ? .28 : .64) : name === 'Side' ? .08 : Math.PI/2-.001;
+    camera.zoom=1;
+    pan=0;
     selectCamera(name);
     draw();
   }
-  let drag;
-  canvas.onpointerdown = e => {
+  // Pan is a fraction of the unzoomed frame height. Keep the point under
+  // the wheel or pinch center at the same screen height while zooming.
+  function reframe(factor,y,dy) {
+    const anchor=.5-(y-canvas.getBoundingClientRect().top)/height;
+    const before=camera.zoom;
+    camera.zoom=T.MathUtils.clamp(before*factor,.5,12);
+    pan=T.MathUtils.clamp(pan+anchor/before-(anchor-dy/height)/camera.zoom,-.5,.5);
+    draw();
+  }
+  canvas.addEventListener('wheel',e=>{
+    e.preventDefault();
+    const pixels=(e.deltaY || e.deltaX)*(e.deltaMode===1 ? 16 : e.deltaMode===2 ? height : 1);
+    if (e.shiftKey) reframe(1,e.clientY,-pixels);
+    else reframe(Math.exp(-pixels*(e.ctrlKey ? .01 : .002)),e.clientY,0);
+  },{passive:false});
+  canvas.oncontextmenu=e=>e.preventDefault();
+  const pointers=new Map();
+  canvas.onpointerdown=e=>{
+    if ((e.button!==0 && e.button!==2) || pointers.size===2) return;
     canvas.setPointerCapture(e.pointerId);
-    drag = { x:e.clientX, y:e.clientY, azimuth, elevation };
+    pointers.set(e.pointerId,{x:e.clientX,y:e.clientY,pan:e.button===2});
   };
-  canvas.onpointermove = e => {
-    if (!drag) return;
-    azimuth = drag.azimuth - (e.clientX-drag.x)*.008;
-    elevation = T.MathUtils.clamp(drag.elevation + (e.clientY-drag.y)*.008,.025,Math.PI/2-.001);
-    angle=null;
-    selectCamera(null); draw();
+  canvas.onpointermove=e=>{
+    const p=pointers.get(e.pointerId);
+    if (!p) return;
+    const dx=e.clientX-p.x,dy=e.clientY-p.y;
+    if (pointers.size===2) {
+      for (const other of pointers.values()) {
+        if (other===p) continue;
+        const before=Math.max(1,Math.hypot(p.x-other.x,p.y-other.y));
+        const after=Math.max(1,Math.hypot(e.clientX-other.x,e.clientY-other.y));
+        reframe(after/before,(p.y+other.y)/2,dy/2);
+      }
+    } else if (p.pan) reframe(1,p.y,dy);
+    else {
+      azimuth-=dx*.008;
+      elevation=T.MathUtils.clamp(elevation+dy*.008,.025,Math.PI/2-.001);
+      angle=null;
+      selectCamera(null);
+      draw();
+    }
+    p.x=e.clientX;
+    p.y=e.clientY;
   };
-  canvas.onlostpointercapture = () => { drag = null; };
+  canvas.onpointerup=canvas.onpointercancel=canvas.onlostpointercapture=e=>pointers.delete(e.pointerId);
   new ResizeObserver(([entry]) => {
     ({width,height} = entry.contentRect);
     stage.setSize(width,height);
@@ -290,8 +335,8 @@ export async function createView(canvas, selectCamera) {
       rider.toggleAttribute('hidden',name==='Feet');
       rider.querySelector('.skeleton').style.display=full ? 'none' : '';
       for (const sole of soles) sole.visible=!full && showFeet;
-      if (angle==='3D') setView(angle);
-      else draw();
+      if (angle==='3D') elevation=full ? .28 : .64;
+      draw();
     },
     showFeet(value) {
       showFeet=value;

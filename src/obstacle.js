@@ -58,10 +58,21 @@ export function makeObstacle(scene) {
     gate.add(post);
     return post;
   });
-  return ({obstacle},frame)=>{
-    stack.visible=!!obstacle && !obstacle.rod;
-    gate.visible=!!obstacle && obstacle.rod;
-    if (!obstacle) return;
+  const materials=[...faces,edge,metal,paint];
+  return ({obstacle},frame,opacity=1)=>{
+    stack.visible=!!obstacle && !obstacle.rod && opacity>0;
+    gate.visible=!!obstacle && obstacle.rod && opacity>0;
+    if (!obstacle || !opacity) return;
+    if (edge.opacity!==opacity) {
+      for (const material of materials) {
+        material.opacity=opacity;
+        if (material.transparent!==(opacity<1)) {
+          material.transparent=opacity<1;
+          material.depthWrite=!material.transparent;
+          material.needsUpdate=true;
+        }
+      }
+    }
     const {x,z,rod,count,span}=obstacle;
     (rod ? gate : stack).position.set(x-frame.x,0,z-frame.z);
     if (rod) {

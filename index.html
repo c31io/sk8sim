@@ -19,7 +19,7 @@
     <div class="workspace">
       <section class="player panel" aria-label="Board simulation">
         <div class="stage">
-          <canvas aria-label="3D skateboard. Drag to orbit."></canvas>
+          <canvas aria-label="3D skateboard. Drag to orbit, scroll or pinch to zoom, right-drag or slide two fingers to pan vertically. Choose a camera angle to reset."></canvas>
           <svg id="pushes" role="img" aria-label="Board reactions on the feet and vertical force in newtons"></svg>
           <svg id="rider-overlay" role="img" aria-label="Skater and board centers of mass, velocity and angular momentum vectors" hidden>
             <clipPath id="trail-area"><rect y="75" width="100%" height="100%"/></clipPath>
@@ -30,6 +30,12 @@
             <path class="horizontal"/><path class="vertical"/>
             <circle class="board-dot" r="5"/><circle class="rider-dot" r="7"/>
             <path class="rider-l"/><path class="board-l"/>
+            <g class="world-axes" aria-label="World axes: X travel, Y height, Z across the deck">
+              <circle r="43"/>
+              <g><path/><text>X</text></g>
+              <g><path/><text>Y</text></g>
+              <g><path/><text>Z</text></g>
+            </g>
           </svg>
           <svg id="condition-overlay" role="img" aria-label="Recorded distance and draggable condition target" hidden>
             <path class="measured"/><path class="aim"/>
@@ -46,7 +52,7 @@
           </div>
           <div class="view-controls">
             <div id="camera" class="group" role="group" aria-label="Camera angle"></div>
-            <span class="drag"><i data-lucide="orbit"></i>Drag to orbit</span>
+            <span class="drag"><i data-lucide="orbit"></i>Drag to orbit · Scroll or pinch to zoom</span>
           </div>
           <div id="loading" role="status">Initializing WebGPU…</div>
         </div>
@@ -98,6 +104,11 @@
           <h2><i data-lucide="sliders-horizontal"></i>Setup</h2>
           <div class="group" id="stance" role="group" aria-label="Stance"></div>
           <button id="passage"></button>
+          <div class="opacity-control">
+            <label for="obstacle-opacity">Obstacle opacity</label>
+            <input id="obstacle-opacity" type="range" min="0" max="100" value="100">
+            <output for="obstacle-opacity">100%</output>
+          </div>
         </section>
         <section class="analysis">
           <div class="group" id="panes" role="group" aria-label="Analysis panel"></div>
@@ -208,6 +219,7 @@
     <p>Follow-through is measured one fifth of the way from toe-off to the guide catch, or toward the end of flight if it misses. Toe depth is vertical distance below the rider’s center of mass. Leave Knee lead on Auto to see whether the toe passes the knee without a separate follow-through goal. A fixed miss by more than 1 mm stops playback before that sample. Inspect requested motion to see the rejected fit.</p>
     <p>Preferred catch distances change the reference fit. Fixed uses the same longitudinal override as Foot setup → Landing, without changing the reference effort. Neither a fixed position nor a preferred one guarantees the board will be caught. The measured distances are shown at touchdown.</p>
     <h3>Rider views</h3>
+    <p>Drag to orbit. Scroll or pinch to zoom. Right-drag, slide two fingers on the canvas or hold Shift while scrolling to pan up and down. Select 3D, Side or Top to reset the framing. With centers of mass on, the corner indicator shows X along travel, Y up and Z across the board. A dot points toward you; a cross points away.</p>
     <p>Skater uses the model’s original skeleton. The hips, spine and limbs move together to keep the estimated center of mass on the path set by the forces. The mass distribution is an estimate, not a measurement of the mesh. In the Ollie crouch, the rider keeps the hips nearly level and bends both knees toward the nose. The fit releases those preferences before the pop and favors opening each arm for balance. Reach is relative to the moving shoulder and arm length, not a prescribed hand path. The arms can move independently through the catch and relax as the rider stands.</p>
     <p>The tail follows the waist. Hair, sleeves and ribbons fall at 35% of normal gravity. Their low mass lets them lift and trail in the airflow. They become lighter and more flexible toward the tips, so the free ends can keep swinging after the attachment changes direction. The leading arm’s sleeve and ribbons start draped behind the dress, then swing freely. Their motion is visual only and adds no forces to the rider. Legs shows the simulated joints as colored links. Feet shows just the shoes and board. Use the footprints button to hide the shoes for a board-only view.</p>
     <p>With the optional Warfarin Studio expressions installed, the skater holds Serious A through touchdown and eases into Confidence A as the knees absorb the landing. The smile is complete at roll-away.</p>
@@ -247,6 +259,7 @@
     <p>The estimate combines joint moments and relative motion with maintenance and movement heat, adapted from <a href="https://pmc.ncbi.nlm.nih.gov/articles/PMC6750598/">Kim and Roberts (equations 6–8)</a>. For a consistent comparison across tricks it uses fixed <a href="https://pmc.ncbi.nlm.nih.gov/articles/PMC5260637/">sport speed scales (Tables 2–3)</a> instead of fitting each trial’s peaks. It uses the simulated limbs, not the optional costume. It excludes resting metabolism, separate spinal and head effort, co-contraction and tendon energy storage. It is not calibrated against skateboarding measurements.</p>
     <p>The badge counts energy spent up to the cursor. Rows cover the whole run or the portion reached before a stop. Indented phases split takeoff without counting it twice. Flight includes the tuck and approach to the catch. Landing covers compression; roll-away includes standing back up.</p>
     <h3>Obstacle clearance</h3>
+    <p>Obstacle opacity in Setup changes only the visibility of the decks or rod. Clearance is measured even at 0%.</p>
     <p>The deck is 8″ wide and 31.69″ long, with a 14″ wheelbase between the inner mounting holes. The trucks put the axles 17″ apart. Each deck on edge adds 20.32 cm. Ollies cross four, flips and shove-its three. For a hippie jump the board rolls under a bar 81.28 cm high. Select the clearance to inspect the closest pass.</p>
     <p>For each run the simulator compares possible fixed obstacle positions near the apex and shows the best crossing. It sweeps samples of both deck faces, wheels and shoes through the obstacle. A negative gap means the attempt clips. This is a clearance measurement, not an impact simulation; the obstacle does not apply a force.</p>
     <p>Pose references: <a href="https://commons.wikimedia.org/wiki/File:Ollie_1.ogv">ollie video</a>, <a href="https://commons.wikimedia.org/wiki/File:Hippy_Flip_on_arms.webm">hippy flip video</a> (leg tuck only), <a href="https://github.com/michaelnation26/skateboard_trick_classification/blob/master/readme_content/kickflip.gif">kickflip clip</a>, and the skatedeluxe sequences for <a href="https://www.skatedeluxe.com/en/g/skateboard-trick-tips/flat/how-to-heelflip">heelflip</a>, <a href="https://www.skatedeluxe.com/en/g/skateboard-trick-tips/flat/how-to-fs-pop-shove-it">frontside</a> and <a href="https://www.skatedeluxe.com/en/g/skateboard-trick-tips/flat/how-to-pop-shove-it">backside shove-its</a>. The poses are estimates, not motion capture.</p>
