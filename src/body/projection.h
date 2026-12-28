@@ -777,13 +777,19 @@ void planRows(int start,int rows,double free,double ground) {
             rows++;
         }
     }
-    // In the Ollie crouch, track each knee along its shoe rather than
-    // banking both ankles to counterbalance the open chest. Release
-    // this preference before loading the tail.
+    // In the Ollie crouch, let both knees lead the hips and ankles
+    // toward the nose (+X). The thigh folds farther than the planted
+    // shin can lean. Release both preferences before the pop.
     if (ollie && ready) for (Link& l:links) {
         clearRow(rows);
-        l.tilt.jac[rows]=.4*ready;
-        r[rows++]=.4*ready*l.tilt.value;
+        clearRow(rows+1);
+        for (Param* p:l.chain) {
+            p->jac[rows]=ready*along.crossVectors(p->axis,l.thigh).x;
+            if (p!=&l.twist && p!=&l.flex)
+                p->jac[rows+1]=ready*along.crossVectors(p->axis,l.shin).x;
+        }
+        r[rows++]=ready*(l.thigh.x-.5*l.rig.upper);
+        r[rows++]=ready*(l.shin.x+.25*l.rig.lower);
     }
     if (flip) rows=ankleReserve(rows,links[0]);
     if (followKnot && links[0].freedom) rows=followGoal(rows,links[0]);
