@@ -613,11 +613,26 @@ function enforceLimits(plan) {
   return Object.assign(bounded,takeoffPeaks(bounded));
 }
 
-export async function loadModel(bytes,ollieSearch) {
+export async function loadModel(bytes,{solutions=[],...ollieSearch}={}) {
   const solve = await dynamics(bytes);
-  // Fit a reference effort, then perturb it open-loop just like the other
-  // experiments. Don't silently rescue a disabled pop, guide or catch.
-  let reference,stance;
+  const recent=[];
+  const customGrid=Object.keys(ollieSearch).length>0;
+  // Only boundary conditions used by the reference search belong here.
+  // A weaker pop, flick or catch must perturb the same open-loop plan.
+  function reference(trick,settings) {
+    if (!trick) return null; // The hippie jump has no airborne board stroke.
+    const {conditions,shoe,landing}=settings;
+    const {activation,reach,sliding,loaded}=conditions;
+    const key=JSON.stringify(trick===1 ? [shoe,activation,...landing.flatMap(p=>[p.x,p.z,p.angle])] :
+      [activation,reach,sliding,loaded?.mode==='preferred' ? loaded.target : null,conditions.catch]);
+    const saved=solutions[trick]?.reference;
+    if (saved?.key===key && !(trick===1 && customGrid)) return saved;
+    if (recent[trick]?.key!==key) {
+      const plan=trick===1 ? planOllie(settings) : spinning(trick,conditions,inputs(trick));
+      recent[trick]={key,plan};
+    }
+    return recent[trick];
+  }
   // Label recovery only after the solve: the rear stroke that takes
   // the most forward momentum out of the deck begins the return.
   function applyContacts(config,contacts,{guideScale,catchScale}) {
@@ -632,63 +647,46 @@ export async function loadModel(bytes,ollieSearch) {
       (recovery ? config.returns : config.pulses).push(contact);
     }
   }
-  function planOllie(config,settings) {
-    const {shoe,landing}=settings;
-    const key=[shoe,settings.conditions.activation,...landing.flatMap(p=>[p.x,p.z,p.angle])].join('/');
-    if (key!==stance) {
-      const commands=inputs(1);
-      const baseline={...preset(1,shoe),conditions:settings.conditions,landing,share:commands.share,drive:commands.seedDrive};
-      const launch=solve({...experiment(solve,1,baseline,commands),duration:snap+110});
-      reference=ollieFlight(launch,baseline,contacts=>{
-        const trial=experiment(solve,1,baseline,commands);
-        applyContacts(trial,contacts,baseline);
-        return assemble(trial,baseline);
-      },ollieSearch);
-      stance=key;
-    }
-    applyContacts(config,reference,settings);
+  function planOllie({shoe,landing,conditions}) {
+    const commands=inputs(1);
+    const baseline={...preset(1,shoe),conditions,landing,share:commands.share,drive:commands.seedDrive};
+    const launch=solve({...experiment(solve,1,baseline,commands),duration:snap+110});
+    return ollieFlight(launch,baseline,contacts=>{
+      const trial=experiment(solve,1,baseline,commands);
+      applyContacts(trial,contacts,baseline);
+      return assemble(trial,baseline);
+    },ollieSearch);
   }
-  // Perturb the same reference effort on edited attempts. During
-  // shooting, sweep the board without solving an entire rig per column.
-  const spinPlans=new Map();
+  // During shooting, sweep the board without solving an entire rig per column.
   function spinning(trick,conditions,plan) {
-    const aims=conditions?.catch;
-    const loaded=conditions.loaded?.mode==='preferred' ? conditions.loaded.target : null;
-    const previous=spinPlans.get(trick);
-    const {activation,sliding,reach}=conditions;
-    if (!previous || previous.loaded!==loaded || previous.activation!==activation ||
-        previous.reach!==reach || previous.sliding!==sliding || aims?.some((x,i)=>x!==previous.aims[i])) {
-      const baseline=preset(trick);
-      baseline.conditions={...conditions,reach};
-      baseline.share=plan.share;
-      baseline.drive=plan.seedDrive;
-      // Start near the mounts. Only the first, unarticulated pass uses
-      // the drift estimate. All subsequent trials supply both stations.
-      baseline.landing=baseline.feet.map(({side})=>({side,x:.205,z:trick>=4 ? 0 : .025,angle:9}));
-      let drive,search,burst,sustain,shear;
-      const fit=spinFlight(trick,plan,(commands,articulate=false)=>{
-        if (commands.landing) baseline.landing=commands.landing;
-        // The fitted pop can change wheel release and strike. Only reuse
-        // the launch checkpoint while its whole drive is unchanged.
-        if (!drive || burst!==commands.burst || sustain!==commands.sustain || shear!==commands.shear) {
-          ({burst,sustain,shear}=commands);
-          drive=driveSetup(solve,trick,baseline,commands);
-          search=undefined;
-        }
-        const config=experiment(solve,trick,baseline,commands,drive);
-        if (!commands.landing) for (const stroke of config.returns) stroke.estimate=true;
-        // Roll-away replaces the live board inputs.
-        if (articulate) search=undefined;
-        else if (search) search.relaunch(config.pulses,commands.transfer);
-        else search=solve(config,true);
-        const model=assemble(config,baseline,{articulate,run:search});
-        model.obstacle=obstacleClearance(model);
-        if (!commands.landing) model.margin=supportMargin(model.at(model.land));
-        return model;
-      });
-      spinPlans.set(trick,{aims:aims?.slice(),loaded,activation,reach,sliding,fit});
-    }
-    return spinPlans.get(trick).fit;
+    const baseline=preset(trick);
+    baseline.conditions=conditions;
+    baseline.share=plan.share;
+    baseline.drive=plan.seedDrive;
+    // Start near the mounts. Only the first, unarticulated pass uses
+    // the drift estimate. All subsequent trials supply both stations.
+    baseline.landing=baseline.feet.map(({side})=>({side,x:.205,z:trick>=4 ? 0 : .025,angle:9}));
+    let drive,search,burst,sustain,shear;
+    return spinFlight(trick,plan,(commands,articulate=false)=>{
+      if (commands.landing) baseline.landing=commands.landing;
+      // The fitted pop can change wheel release and strike. Only reuse
+      // the launch checkpoint while its whole drive is unchanged.
+      if (!drive || burst!==commands.burst || sustain!==commands.sustain || shear!==commands.shear) {
+        ({burst,sustain,shear}=commands);
+        drive=driveSetup(solve,trick,baseline,commands);
+        search=undefined;
+      }
+      const config=experiment(solve,trick,baseline,commands,drive);
+      if (!commands.landing) for (const stroke of config.returns) stroke.estimate=true;
+      // Roll-away replaces the live board inputs.
+      if (articulate) search=undefined;
+      else if (search) search.relaunch(config.pulses,commands.transfer);
+      else search=solve(config,true);
+      const model=assemble(config,baseline,{articulate,run:search});
+      model.obstacle=obstacleClearance(model);
+      if (!commands.landing) model.margin=supportMargin(model.at(model.land));
+      return model;
+    });
   }
   function assemble(config,settings,{articulate=true,record,refine=false,run=solve(config)}={}) {
     const {trick}=config;
@@ -740,18 +738,20 @@ export async function loadModel(bytes,ollieSearch) {
     }
     return model;
   }
-  return (trick,settings=preset(trick),record) => {
+  function simulate(trick,settings=preset(trick),record) {
     const plan=inputs(trick);
     if (settings.share===null) settings={...settings,share:plan.share};
-    const commands=trick>=2 ? spinning(trick,settings.conditions,plan) : plan;
+    const fit=reference(trick,settings);
+    const commands=trick>=2 ? fit.plan : plan;
     if (commands.landing) {
       const landing=commands.landing.map((grip,i)=>({...grip,...settings.landing[i]}));
       settings={...settings,landing};
     }
     const config=experiment(solve,trick,settings,commands);
-    if (trick===1) planOllie(config,settings);
+    if (trick===1) applyContacts(config,fit.plan,settings);
     const model=assemble(config,settings,{record,refine:true});
     model.obstacle??=obstacleClearance(model);
     return enforceLimits(model);
-  };
+  }
+  return Object.assign(simulate,{reference});
 }

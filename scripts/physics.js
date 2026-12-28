@@ -6,6 +6,7 @@ import { dynamics } from '../src/dynamics.js';
 import { playback, recordRun } from '../src/playback.js';
 import { optimize } from '../src/optimize.js';
 import { checkMotionQuality, checkOutcome } from './motion.js';
+import { readSolutions } from './solutions.js';
 import { channels } from '../src/actuation.js';
 import { axleX, boltOffset, halfWidth, innerBolt, mount, outerBolt, profile, railWidth } from '../src/geometry.js';
 import { Quaternion, Vector3 } from 'three/webgpu';
@@ -15,7 +16,8 @@ import { stockStiffness, wheelGap } from '../src/trucks.js';
 
 const bytes = await readFile('public/physics.wasm');
 const solve = await dynamics(bytes);
-const attempt = await loadModel(bytes);
+const solutions=readSolutions({required:false});
+const attempt = await loadModel(bytes,{solutions});
 const weight=40*9.81;
 const joints=[0,1].map(()=>({position:new Vector3(),quaternion:new Quaternion()}));
 // A failed edit can still answer a question about the requested board
@@ -515,7 +517,7 @@ for (const rise of [600,1200]) {
     const m=attempt(...args);
     if (++calls===1) initial={impulse:m.jumpImpulse,margin:m.landing.margin,clearance:m.obstacle.clearance};
     return m;
-  },0,s,'launch');
+  },0,s,'launch',solutions[0]);
   assert.deepEqual(s,original);
   assert.ok(calls<=8 && best.energy<best.initialEnergy);
   assert.deepEqual({...best.settings,drive:s.drive},s,'launch must leave unrelated controls alone');
@@ -527,7 +529,7 @@ for (const rise of [600,1200]) {
   assert.ok(winner.jumpImpulse<initial.impulse && winner.jumpImpulse===winner.goofy.jumpImpulse);
   assert.ok(winner.landing.margin>=.9*initial.margin && winner.obstacle.clearance>=Math.min(.006,initial.clearance));
   s.motors[0]={hip:0,knee:0,ankle:0};
-  assert.equal(optimize(attempt,0,s,'launch'),null,'an unsupported launch cannot win on energy');
+  assert.equal(optimize(attempt,0,s,'launch',solutions[0]),null,'an unsupported launch cannot win on energy');
 }
 // Choose a capacity between measured demands, not one calibrated to
 // the timing or amplitude of a particular landing pulse.
@@ -1302,7 +1304,7 @@ assert.ok(change*.001>.01,'stance edit must affect the fitted contact impulses')
 const strokes=m=>[...m.pulses,...m.returns].filter(p=>p.strike && p.force[1]<0);
 const lightest=Math.min(...strokes(standard).map(p=>-p.force[1]));
 for (const options of [{gridMs:60},{minimumLoad:15},{minimumLoad:Math.ceil(lightest)+1}]) {
-  const refit=(await loadModel(bytes,options))(1);
+  const refit=(await loadModel(bytes,{solutions,...options}))(1);
   checkOutcome(refit,`Ollie ${JSON.stringify(options)}`);
   checkMotionQuality(refit,`Ollie ${JSON.stringify(options)}`);
   if (options.minimumLoad) for (const p of strokes(refit))

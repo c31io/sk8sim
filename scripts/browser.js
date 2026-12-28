@@ -65,7 +65,7 @@ try {
   } finally {
     gate.resolve();
   }
-  // Initialization includes the first cold reference and full body fit.
+  // The saved commands still need a board integration and full body fit.
   await page.waitForFunction(() => document.querySelector('#engine').textContent !== 'Initializing',null,{timeout:45000});
   assert.equal(await page.locator('canvas').getAttribute('data-backend'), 'webgpu', errors.join('\n'));
   await page.evaluate(() => document.fonts.ready);
@@ -404,6 +404,16 @@ try {
   await click('Solve');
   assert.ok(await activity.isHidden() && await goals.isHidden() && await energy.locator('#pop-angles').isHidden());
   assert.equal(await page.getByRole('slider',{name:'Pop scale'}).count(),0,'no tail stroke on a hippie jump');
+  // On unchanged presets the saved winners still produce a full recording.
+  for (const [phase,action] of [['Roll-in','stance'],['Jump','launch']]) {
+    await editPhase(phase);
+    await click(`Optimize ${action}`);
+    assert.match(await page.locator(`#${action}-status`).innerText(),/ J$/);
+    assert.ok(await solve.isDisabled() && await card('Roll away').isVisible());
+    assert.equal(await capacity.innerText(),'Within joint limits');
+    await click('Reset inputs');
+    await click('Solve');
+  }
   await activation.check();
   assert.ok(await solve.isEnabled() && await activity.isHidden());
   await click('Solve');

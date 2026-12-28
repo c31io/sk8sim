@@ -93,7 +93,10 @@ export function boardSamples(raw,goofy=false) {
 }
 // Views expire on the next run. Units: m, s, kg, N; timeline in milliseconds.
 export async function dynamics(bytes) {
-  const { instance } = await WebAssembly.instantiate(bytes,{math:Math});
+  // Offline workers share the compiled module, never a solver's memory.
+  const imports={math:Math};
+  const instance=bytes instanceof WebAssembly.Module ? new WebAssembly.Instance(bytes,imports) :
+    (await WebAssembly.instantiate(bytes,imports)).instance;
   const wasm = instance.exports;
   wasm.__wasm_call_ctors();
   const view = (address,length) => new Float64Array(wasm.memory.buffer,address,length);

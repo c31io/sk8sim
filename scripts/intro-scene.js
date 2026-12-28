@@ -3,6 +3,7 @@ import { PerspectiveCamera, Quaternion, RenderPipeline, Vector3 } from 'three/we
 import { pass, screenUV, uniform, vec2 } from 'three/tsl';
 import { createStage } from '../src/view.js';
 import { loadModel, preset, tricks } from '../src/model.js';
+import solutions from 'virtual:solutions';
 import { boardTrack } from '../src/impacts.js';
 import { effortProfile } from '../src/effort.js';
 
@@ -110,7 +111,7 @@ export async function studio(width,height) {
   const source=document.createElement('canvas');
   const [stage,simulate]=await Promise.all([
     createStage(source,{toeSide:true}),
-    fetch('/physics.wasm').then(r=>r.arrayBuffer()).then(loadModel)
+    fetch('/physics.wasm').then(r=>r.arrayBuffer()).then(bytes=>loadModel(bytes,{solutions}))
   ]);
   const actor=await stage.loadSkater();
   stage.setSize(width,height);

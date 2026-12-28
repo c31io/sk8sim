@@ -1,5 +1,6 @@
 import sirv from 'sirv';
 import {expressions} from './scripts/expressions.js';
+import {readSolutions} from './scripts/solutions.js';
 
 function mountFace(server) {
   server.middlewares.use('/.skater/expressions.json',async (_,res,next)=>{
@@ -13,15 +14,28 @@ function mountFace(server) {
   });
 }
 
-// Dev serves the installed directory directly. Mount the same URL in
-// preview without copying the author's assets into the distributable build.
-export default {
-  plugins:[{
-    name:'local-skater',
-    configureServer:mountFace,
-    configurePreviewServer(server) {
-      mountFace(server);
-      server.middlewares.use('/.skater',sirv('.skater',{dev:true}));
-    },
-  }],
+export default ({command})=>{
+  // Bundle only checked commands, not the local optimization tools. In dev,
+  // invalidate the module when the physics or a saved plan changes on disk.
+  const solutions=()=>({
+    name:'preset-solutions',
+    resolveId(id) { if (id==='virtual:solutions') return '\0'+id; },
+    load(id) {
+      if (id!=='\0virtual:solutions') return;
+      const plans=readSolutions({required:command==='build',watch:path=>this.addWatchFile(path)});
+      return `export default ${JSON.stringify(plans)};`;
+    }
+  });
+  return {
+    worker:{plugins:()=>[solutions()]},
+    plugins:[solutions(),{
+      name:'local-skater',
+      configureServer:mountFace,
+      // Preview the installed rig without copying it into the build.
+      configurePreviewServer(server) {
+        mountFace(server);
+        server.middlewares.use('/.skater',sirv('.skater',{dev:true}));
+      },
+    }],
+  };
 };

@@ -64,54 +64,49 @@ function supported(m) {
   return true;
 }
 
-// Compare whole attempts from the same open-loop air plan. The board
-// can trade a cheaper takeoff for a more expensive catch or recovery.
-export function optimize(simulate,trick,settings,action) {
-  let best=null, minimum=0, clearance=.006, share;
-  function trial(inputs) {
-    // Keep one pass per candidate. Inspect live closure before the next
-    // solve; retain only the winner's transferable tables, never a WASM view.
-    let m;
-    const recording=recordRun((...args)=>m=simulate(...args),trick,inputs);
-    share??=m.share;
-    const margin=rolloutMargin(m);
-    if (margin===null || margin<minimum || inputs.feet.some(p=>Math.abs(p.z)>=halfWidth(p.x))) return;
-    if (action==='launch' && inputs!==settings && m.obstacle.clearance<clearance) return;
-    const energy=m.joints.energy(m.finish,0)+m.joints.energy(m.finish,1);
-    if (!(energy<(best?.energy??Infinity)) || !supported(m)) return;
-    // Don't buy a cheaper effort by using up the reference's roll-away
-    // reserve. Keep at least 90% of its worst wheel-support margin.
-    if (inputs===settings) {
-      minimum=.9*margin;
-      clearance=Math.min(clearance,m.obstacle.clearance);
-    }
-    best={recording,settings:inputs,energy};
-  }
-  trial(settings);
-  const initialEnergy=best?.energy??null;
+// Inspect the live articulated fit before the next solve overwrites it.
+// Offline workers only return the score, never pose or frame buffers.
+export function score(m,ceiling=Infinity) {
+  const {share}=m, margin=rolloutMargin(m);
+  if (margin===null || m.settings.feet.some(p=>Math.abs(p.z)>=halfWidth(p.x))) return {share};
+  const energy=m.joints.energy(m.finish,0)+m.joints.energy(m.finish,1);
+  if (!(energy<ceiling) || !supported(m)) return {share};
+  return {share,energy,margin,clearance:m.obstacle.clearance};
+}
 
-  if (action==='launch') {
-    // Four newtons over the shared push are about 1 N·s before losses.
+// Each batch is independent. Commit its scores in proposal order, not
+// completion order, so ties and subsequent polls match a serial search.
+export function search(trick,settings,action) {
+  let best=null, minimum=0, clearance=.006, share, initialEnergy=null;
+  function consider(inputs,trial) {
+    const {energy,margin}=trial;
+    if (inputs===settings) share=trial.share;
+    if (!(energy<(best?.energy??Infinity)) || margin<minimum) return false;
+    if (inputs===settings) {
+      initialEnergy=energy;
+      minimum=.9*margin;
+      clearance=Math.min(clearance,trial.clearance);
+    } else if (action==='launch' && trial.clearance<clearance) return false;
+    best={settings:inputs,energy,initialEnergy};
+    return true;
+  }
+  function* launch() {
     // Test both directions: timing a wood strike is not monotonic.
     const {drive}=settings;
-    function poll(value) {
-      if (value>=driveRange.min && value<=driveRange.max) trial({...settings,drive:value});
-    }
-    poll(drive-4);
-    poll(drive+4);
+    const poll=(...values)=>values.filter(d=>d>=driveRange.min && d<=driveRange.max)
+      .map(d=>({...settings,drive:d}));
+    yield poll(drive-4,drive+4);
     const step=4*Math.sign((best?.settings.drive??drive)-drive);
     if (step) for (let i=2;i<=4;i++) {
       const next=drive+i*step;
-      poll(next);
+      yield poll(next);
       if (best.settings.drive!==next) break;
     }
     const center=best?.settings.drive??drive;
-    poll(center-2);
-    poll(center+2);
-    return best && {...best,initialEnergy};
+    yield poll(center-2,center+2);
   }
 
-  const reference=preset(trick,settings.shoe).feet;
+  const reference=action==='stance' && preset(trick,settings.shoe).feet;
   // Only move untouched components. Round changes to Roll-in increments
   // without snapping an unedited coordinate (e.g. a size-dependent guide X).
   function poll(base,key,front,rear) {
@@ -128,21 +123,41 @@ export function optimize(simulate,trick,settings,action) {
       changed=true;
       return {...foot,[key]:value};
     });
-    if (changed) trial({...base,feet});
+    if (changed) return {...base,feet};
   }
+  function* stance() {
+    // Turn one shoe at a time before narrowing the stance.
+    yield [-8,8].map(angle=>poll(settings,'angle',angle,0)).filter(Boolean);
+    const guide=best?.settings??settings;
+    yield [-8,8].map(angle=>poll(guide,'angle',0,angle)).filter(Boolean);
+    const base=best?.settings??settings;
+    const across=.005*(Math.sign(base.feet[0].z-base.feet[1].z)||1);
+    yield [
+      share>0 && settings.feet[1].x===reference[1].x ?
+        poll(base,'x',-.005*(1-share)/share,.005) : poll(base,'x',.003,0),
+      poll(base,'x',-.003,0),
+      poll(base,'z',-across,across)
+    ].filter(Boolean);
+  }
+  return {batches:action==='launch' ? launch() : stance(),consider,get best() { return best; }};
+}
 
-  // Turn one shoe at a time without moving the pressure stations. Keep
-  // the cheaper guide orientation while trying the rear shoe in turn.
-  for (const angle of [-8,8]) poll(settings,'angle',angle,0);
-  const guide=best?.settings??settings;
-  for (const angle of [-8,8]) poll(guide,'angle',0,angle);
-  const base=best?.settings??settings;
-  // Narrow by one rear slider step, countering its pitch impulse with the
-  // guide. Also try a smaller guide-only shift and an opposed lateral step.
-  if (share>0 && settings.feet[1].x===reference[1].x) poll(base,'x',-.005*(1-share)/share,.005);
-  else poll(base,'x',.003,0);
-  poll(base,'x',-.003,0);
-  const across=.005*(Math.sign(base.feet[0].z-base.feet[1].z)||1);
-  poll(base,'z',-across,across);
-  return best && {...best,initialEnergy};
+export function optimize(simulate,trick,settings,action,solution) {
+  if (solution && JSON.stringify(settings)===JSON.stringify(preset(trick))) {
+    const winner=solution[action];
+    if (!winner) return null;
+    const inputs={...settings,...winner.changes};
+    const recording=recordRun(simulate,trick,inputs);
+    return {recording,settings:inputs,energy:winner.energy,initialEnergy:winner.initialEnergy};
+  }
+  const trials=search(trick,settings,action);
+  let recording;
+  function test(inputs) {
+    let model;
+    const run=recordRun((...args)=>model=simulate(...args),trick,inputs);
+    if (trials.consider(inputs,score(model,trials.best?.energy))) recording=run;
+  }
+  test(settings);
+  for (const batch of trials.batches) for (const inputs of batch) test(inputs);
+  return recording ? {...trials.best,recording} : null;
 }

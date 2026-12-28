@@ -10,6 +10,8 @@
     "skater:upload": "node --env-file-if-exists=.env.local scripts/pack-skater.js --upload",
     "intro": "npm run wasm && node scripts/intro.js",
     "wasm": "node scripts/compile.js",
+    "optimize": "node scripts/optimize.js",
+    "solutions:verify": "node scripts/optimize.js --verify",
     "dev": "npm run wasm && vite",
     "build": "npm run wasm && vite build",
     "verify": "npm run build && node scripts/physics.js && node scripts/browser.js"
