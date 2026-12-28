@@ -14,7 +14,6 @@ namespace projection {
 // the inverse-dynamics stencil, including when the trucks are leaned.
 constexpr int dt=5;
 static int last,n;
-static const Stroke* scoop;
 static double toeOff,focus,meet,toeRelease;
 static double driveImpulse[maxTime+1];
 static bool catchSupport;
@@ -71,11 +70,8 @@ static void initSchedule() {
     flip=(model.trick==2 || model.trick==3) && model.strike>0;
     kick=flip && model.trick==2;
     flipWidth=abs(model.feet[0].x-model.feet[1].x)+.04;
-    shove=model.trick>=4;
-    scoop=nullptr;
-    if (shove) for (const Stroke& p:model.pulses) if (p.scoop) { scoop=&p; break; }
-    toeOff=scoop ? model.strike+scoop->width : -1;
-    if (model.end && !scoop) {
+    toeOff=model.scoop ? model.strike+model.scoop->width : -1;
+    if (model.end && !model.scoop) {
         // Use the snap impulse to weight the free toe's follow-through.
         // A continuing sweep still has its own pressure and shear.
         double impulse=0;
@@ -149,7 +145,13 @@ static void poseAt(double t,Body& body,Sole* soles,const Frame& frame,const doub
         p.low=-room;
         p.high=room;
     }
-    if (ollie || flip) {
+    if (model.end) {
+        // A straight pop needs room to extend before the snap. A scoop
+        // keeps the rear knee loaded until the tail strikes the ground.
+        const double release=model.scoop && model.strike>0 ? model.strike : model.snap-60;
+        ready=1-ease((t-release+120)/120);
+    }
+    if (model.end && !model.scoop && model.strike>0) {
         const double distance=abs(t-model.strike);
         // Fade hinge alignment around the transfer.
         const double curvature=flip ? 180 : t<model.strike ? 175 : 290;
@@ -160,13 +162,12 @@ static void poseAt(double t,Body& body,Sole* soles,const Frame& frame,const doub
     }
     const double target=model.settings.flickTime;
     followKnot=kick && target>=0 && t==(refining ? target : round(target/dt)*dt);
-    if (ollie || flip) ready=1-ease((t-model.snap+180)/120);
     const double watch=(model.trick ? .81 : .94)*ease((t-model.snap)/max(1,focus-model.snap))*(1-rise);
     // Use the shear itself, not a unit vector that persists at toe-off.
-    if (planning && scoop) acrossPush.set(frame.rightForceZ,0,-frame.rightForceX)
+    if (planning && model.scoop) acrossPush.set(frame.rightForceZ,0,-frame.rightForceX)
         .multiplyScalar(t>=model.strike && t<toeOff ? (refining ? 1 : .35)/50 : 0);
     popLoad=brace=0;
-    if (planning && model.end && t>=model.snap && !scoop && model.popWidth>0) {
+    if (planning && model.end && t>=model.snap && !model.scoop && model.popWidth>0) {
         const double off=model.snap+model.popWidth;
         const double recovery=ease((t-off)/(3*model.popWidth));
         const double load=driveImpulse[round(min(t,off-1))]/model.popWidth;

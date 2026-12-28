@@ -25,7 +25,7 @@ Param* const trunk[]={&hinge,&bank};
 constexpr double armRange=65*rad, armMobility=.3;
 
 Q travel;
-bool planning,overhead,refining,ollie,flip,kick,shove;
+bool planning,overhead,refining,ollie,flip,kick;
 int pass;
 double popPhase,popAlignment,flipWidth,ready;
 bool followKnot;
@@ -45,7 +45,7 @@ void angle(Param& p,double low,double high,double weight) {
     variable(p,low*rad,high*rad,weight);
 }
 void init() {
-    planning=overhead=refining=ollie=flip=kick=shove=false;
+    planning=overhead=refining=ollie=flip=kick=false;
     pass=0;
     popPhase=popAlignment=flipWidth=ready=0;
     armRise=openingWeight=popLoad=brace=0;
@@ -643,7 +643,7 @@ void prepareLeg(Link& l,const Leg& leg,const Sole& sole,double ground,double ris
     // Release each rolling pivot into that shoe's own swing. During
     // a flip the moving rail may still need the full ankle excursion.
     const double roll=l.rollRoom;
-    const double swingRoom=flip ? roll+l.freedom*(1-roll) : max(roll,ollie || shove ? l.freedom : free);
+    const double swingRoom=flip ? roll+l.freedom*(1-roll) : max(roll,ollie || model.scoop ? l.freedom : free);
     l.toe.high=swingRoom*35*rad; l.toe.low=-l.toe.high;
     l.roll.high=swingRoom*30*rad; l.roll.low=-l.roll.high;
     l.pitch.high=swingRoom*38*rad; l.pitch.low=-l.pitch.high;
@@ -770,7 +770,7 @@ void planRows(int start,int rows,double free,double ground) {
     // Resist pushing sideways across the shoe. Project the toe axis
     // onto the horizontal perpendicular to the measured scoop shear.
     // The same residual works for a toe drive and a heel drag.
-    if (shove && acrossPush.lengthSq()) {
+    if (model.scoop && acrossPush.lengthSq()) {
         clearRow(rows);
         delta.copy(Z).applyQuaternion(rear.foot);
         r[rows]=delta.dot(acrossPush);
@@ -810,19 +810,12 @@ void planRows(int start,int rows,double free,double ground) {
             rows++;
         }
     }
-    // In the staggered Heelflip setup, track each knee over its ankle
-    // along travel while leaving the sideways bend free. The Ollie
-    // instead leads with both knees. Release the preference before pop.
+    // Track the knees along travel without blocking lateral flexion.
+    // The Ollie leads with both knees; a continuing scoop needs more
+    // support over the ankles as the rider transfers onto the tail.
     if (ready && !kick) for (Link& l:links) {
-        if (ollie) {
-            clearRow(rows);
-            for (Param* p:l.chain) p->jac[rows]=ready*along.crossVectors(p->axis,l.thigh).x;
-            r[rows++]=ready*(l.thigh.x-.5*l.rig.upper);
-        }
-        clearRow(rows);
-        for (Param* p:l.chain) if (p!=&l.twist && p!=&l.flex)
-            p->jac[rows]=ready*along.crossVectors(p->axis,l.shin).x;
-        r[rows++]=ready*(l.shin.x+(ollie ? .25*l.rig.lower : 0));
+        if (ollie) rows=direction(rows,l,l.thigh,X,.5*l.rig.upper,ready);
+        rows=direction(rows,l,l.shin,X,ollie ? -.25*l.rig.lower : 0,model.scoop ? 1.75*ready : ready);
     }
     if (flip && !kick) {
         // Lead toward the nose with the knee while the heel bears,
@@ -852,7 +845,7 @@ void solve(Body& body,Sole* soles,const Upper& upper,double free,double ground,d
     double yaw=atan2(-delta.z,delta.x);
     // Start the loaded crouch with nearly level hips. Allow the guide
     // hip to drop as the rider transfers pressure onto the tail.
-    if (ollie || flip) {
+    if (model.end) {
         hike.high=(34-26*ready)*rad;
         hike.low=-hike.high;
     }

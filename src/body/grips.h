@@ -312,7 +312,7 @@ struct Plan {
         return true;
     }
 
-    void init(int index,const Stroke* guideStroke,const Stroke* rearStroke) {
+    void init(int index,const Stroke* guideStroke) {
         i=index;
         auto& g=stages();
         const double strike=model.strike,snap=model.snap,spinScale=model.settings.spinScale;
@@ -322,7 +322,7 @@ struct Plan {
         side=i==0 ? 1 : -1;
         foot=&model.feet[i];
         guide=guideStroke;
-        rear=rearStroke;
+        rear=model.scoop;
         flip=trick==2 || trick==3;
         bone=model.drag!=nullptr;
         plantedLift=-1;
@@ -607,17 +607,18 @@ static Plan plans[2];
 } // namespace gripPlan
 
 void initGrips() {
-    const Stroke *guide=nullptr,*rear=nullptr;
+    // A scoop continues the tail drive. Identify it once for grip,
+    // articulation and balance, independently of the guide technique.
+    const Stroke* guide=nullptr;
     for (const auto& p:model.pulses) if (p.strike) {
-        if (!model.feet[p.foot].pop) {
-            if (!guide) guide=&p;
-        } else if (model.trick>=4 && !rear) rear=&p;
+        if (p.scoop) model.scoop=&p;
+        else if (!guide && !model.feet[p.foot].pop) guide=&p;
     }
     for (int i=0;i<2;++i) {
         model.grips[i]={};
         auto& plan=gripPlan::plans[i];
         plan={};
-        plan.init(i,guide,rear);
+        plan.init(i,guide);
     }
 }
 

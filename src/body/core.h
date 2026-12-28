@@ -42,6 +42,7 @@ struct Model {
     bool refine,airborne;
     Landing *landing,*drag;
     List<Stroke,maxStrokes> pulses,returns;
+    const Stroke* scoop;
     Grip grips[2];
     const Frame& at(double ms) const;
 };

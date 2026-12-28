@@ -38,7 +38,7 @@ void init() {
     deck=inverse=Q();
     frameY=0;
     flip=model.trick==3 || model.trick==2;
-    shove=model.trick>=4;
+    shove=model.scoop!=nullptr;
     List<const Stroke*,2*maxStrokes> strokes{};
     if (model.drag) {
         // Stable start order, with pulses before returns for equal times.

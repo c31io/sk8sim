@@ -789,6 +789,12 @@ function checkPreset(m,id) {
       assert.ok(sample.left<=landing.feet[0].peak && sample.right<=landing.feet[1].peak,`${id}: missed landing peak`);
     const body=m.poseAt(joints,sample,t,true), rig=body.articulation;
     checkBody(m,t,sample,body,scratch);
+    if (trick>=4 && t<=m.snap/2) {
+      const [front,rear]=body.legs;
+      assert.ok(Math.abs(front.hip.y-rear.hip.y)<.04,`${id}: uneven hips in scoop setup at ${t} ms`);
+      for (const leg of body.legs) assert.ok(Math.abs(leg.knee.x-leg.ankle.x)<.07,
+        `${id}: knee folded away from the planted ankle at ${t} ms`);
+    }
     if (trick===3 && t>=m.strike && t<m.catchTime) {
       const toe=vertical.set(0,0,1).applyQuaternion(joints[0].quaternion);
       assert.ok(toe.x>=0,`${id}: guide toe turned past +Z toward the tail at ${t} ms`);
