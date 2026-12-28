@@ -1,7 +1,7 @@
 {
   "hippie-jump": {
-    "source": "23e456da2760db83636483984be16a235968f572a1795ca14bbc8cea3110c1ea",
-    "checksum": "e2faab6f253a86701be8e8f76835a0e2629145fbad64ecb83887a01ae2ded67d",
+    "source": "7e42648991e0bddf5f07ff2b354010e40586665633e93f38a8592e2328ae67f3",
+    "checksum": "8a7edad4ddd197a6af5f66097ef2eb69d7fda7ec7b7c8d17b9e4aec7397c218b",
     "solution": {
       "reference": null,
       "stance": {
@@ -10,32 +10,32 @@
             {
               "side": "left",
               "pop": false,
-              "x": 0.2,
+              "x": 0.202,
               "z": 0.035,
               "angle": 1
             },
             {
               "side": "right",
               "pop": false,
-              "x": -0.2,
+              "x": -0.20478749999999998,
               "z": 0.035,
               "angle": 1
             }
           ]
         },
-        "initialEnergy": 1121.7930875436646,
-        "energy": 1116.5835430854972
+        "initialEnergy": 1125.2319780958205,
+        "energy": 1119.9433187776558
       },
       "launch": {
         "changes": {},
-        "initialEnergy": 1121.7930875436646,
-        "energy": 1121.7930875436646
+        "initialEnergy": 1125.2319780958205,
+        "energy": 1125.2319780958205
       }
     }
   },
   "ollie": {
-    "source": "23e456da2760db83636483984be16a235968f572a1795ca14bbc8cea3110c1ea",
-    "checksum": "640ce51a23a7c3fd027a9cd22534d70c88cf2bf67d39e6e8fb11c55cb3c556cc",
+    "source": "7e42648991e0bddf5f07ff2b354010e40586665633e93f38a8592e2328ae67f3",
+    "checksum": "0ff3e77821d91a75e615d1c3c521699fb245b1d7ccd172f07fc671b17adeff3d",
     "solution": {
       "reference": {
         "key": "[0.27,false,0.205,0.025,9,0.205,0.025,9]",
@@ -177,19 +177,19 @@
             }
           ]
         },
-        "initialEnergy": 2206.467740594284,
-        "energy": 2049.392115480935
+        "initialEnergy": 2241.6481613047063,
+        "energy": 2075.4665691683285
       },
       "launch": {
         "changes": {},
-        "initialEnergy": 2206.467740594284,
-        "energy": 2206.467740594284
+        "initialEnergy": 2241.6481613047063,
+        "energy": 2241.6481613047063
       }
     }
   },
   "kickflip": {
-    "source": "23e456da2760db83636483984be16a235968f572a1795ca14bbc8cea3110c1ea",
-    "checksum": "1e2592c8c45e1044917f9695a5182f0ded0fb2dd88c3d5ff0f9bfea020fb0ba8",
+    "source": "7e42648991e0bddf5f07ff2b354010e40586665633e93f38a8592e2328ae67f3",
+    "checksum": "aba7cb941365473da4763c2649d294ff7ff0e61e73dc16bddb339796cbecf954",
     "solution": {
       "reference": {
         "key": "[false,true,false,null,[0.20478749999999998,0.20478749999999998]]",
@@ -338,23 +338,23 @@
               "pop": true,
               "x": -0.34,
               "z": 0,
-              "angle": 5
+              "angle": -3
             }
           ]
         },
-        "initialEnergy": 1567.8426107636374,
-        "energy": 1465.9463989022559
+        "initialEnergy": 1571.3504080740202,
+        "energy": 1468.5567074953333
       },
       "launch": {
         "changes": {},
-        "initialEnergy": 1567.8426107636374,
-        "energy": 1567.8426107636374
+        "initialEnergy": 1571.3504080740202,
+        "energy": 1571.3504080740202
       }
     }
   },
   "heelflip": {
-    "source": "23e456da2760db83636483984be16a235968f572a1795ca14bbc8cea3110c1ea",
-    "checksum": "6292155afb18ec7d1444e54f404988a35c6284dfa2ef7eea0be97d6f6b844c86",
+    "source": "7e42648991e0bddf5f07ff2b354010e40586665633e93f38a8592e2328ae67f3",
+    "checksum": "70b1836b55ec7b8f51d550bebf360bbe169023828fd04132af96c9da7f09f523",
     "solution": {
       "reference": {
         "key": "[false,null,null,null,null]",
@@ -507,25 +507,25 @@
               "pop": true,
               "x": -0.34,
               "z": -0.04,
-              "angle": -3
+              "angle": 5
             }
           ]
         },
-        "initialEnergy": 1812.3480674083485,
-        "energy": 1772.6898313284987
+        "initialEnergy": 1797.0824991580457,
+        "energy": 1768.468571816455
       },
       "launch": {
         "changes": {
           "drive": 724
         },
-        "initialEnergy": 1812.3480674083485,
-        "energy": 1769.8010877433085
+        "initialEnergy": 1797.0824991580457,
+        "energy": 1760.121378676071
       }
     }
   },
   "fs-pop-shove-it": {
-    "source": "23e456da2760db83636483984be16a235968f572a1795ca14bbc8cea3110c1ea",
-    "checksum": "caa2b7e36b2087618bae05ad3cde8a5cd8b9f8193ca97cdc111ece0e25bd4ee0",
+    "source": "7e42648991e0bddf5f07ff2b354010e40586665633e93f38a8592e2328ae67f3",
+    "checksum": "1f7e4bdd689e82a3b800bf57591d6a8d29a13bc008c1d67c19da66f4625f0fb5",
     "solution": {
       "reference": {
         "key": "[false,null,null,null,null]",
@@ -958,7 +958,7 @@
               "pop": false,
               "x": 0.06755349557998827,
               "z": 0.033,
-              "angle": 20
+              "angle": 4
             },
             {
               "side": "right",
@@ -969,21 +969,21 @@
             }
           ]
         },
-        "initialEnergy": 1697.8732821913954,
-        "energy": 1610.7691605809723
+        "initialEnergy": 1691.1556570339458,
+        "energy": 1604.2238092121365
       },
       "launch": {
         "changes": {
           "drive": 659
         },
-        "initialEnergy": 1697.8732821913954,
-        "energy": 1676.214131156741
+        "initialEnergy": 1691.1556570339458,
+        "energy": 1669.6553640173252
       }
     }
   },
   "bs-pop-shove-it": {
-    "source": "23e456da2760db83636483984be16a235968f572a1795ca14bbc8cea3110c1ea",
-    "checksum": "a91c7fc9a5a9a60f73b2bee6377cddfbdea275dddd38d397742caee763adeeda",
+    "source": "7e42648991e0bddf5f07ff2b354010e40586665633e93f38a8592e2328ae67f3",
+    "checksum": "5e0bec77191944270a7a3e8af542150d7cafac4532f6478a35805c4ecad0e772",
     "solution": {
       "reference": {
         "key": "[false,null,null,null,null]",
@@ -1427,15 +1427,15 @@
             }
           ]
         },
-        "initialEnergy": 2052.7535439357966,
-        "energy": 1924.6343912286115
+        "initialEnergy": 2041.8902845768212,
+        "energy": 1915.1413144302096
       },
       "launch": {
         "changes": {
           "drive": 661
         },
-        "initialEnergy": 2052.7535439357966,
-        "energy": 2015.9506135954953
+        "initialEnergy": 2041.8902845768212,
+        "energy": 1990.4525861822794
       }
     }
   }
