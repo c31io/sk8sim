@@ -822,6 +822,15 @@ void planRows(int start,int rows,double free,double ground) {
             p->jac[rows]=ready*along.crossVectors(p->axis,l.shin).x;
         r[rows++]=ready*(l.shin.x+(ollie ? .25*l.rig.lower : 0));
     }
+    if (flip && !kick) {
+        // Carry the heel beyond the knee toward the nose and toe side.
+        // The swing opens as the heel unloads; its overlap with the
+        // departing pivot fades before the catch. Leave the boot free.
+        Link& guide=links[0];
+        const V outward(.6,0,.8);
+        const double reach=8*sq(guide.freedom)*guide.freedom*guide.rollRoom;
+        rows=direction(rows,guide,guide.shin,outward,.85*guide.rig.lower,reach);
+    }
     if (flip) rows=ankleReserve(rows,links[0]);
     if (followKnot && links[0].freedom) rows=followGoal(rows,links[0]);
     rows=recoverStance(rows);

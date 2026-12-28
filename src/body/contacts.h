@@ -184,7 +184,9 @@ void limits(double t,Body& body,Sole* soles,double deckY,const double* seed,bool
             // A free station moves with the rider. Reach opens extra
             // lateral room; it never prescribes a direction or a path.
             const double room=ease(slack/55);
-            const double span=trick ? .35*shoe : .015;
+            // A heel-led kick can carry the ankle a shin length away
+            // from the release-to-catch chord before the knee folds back.
+            const double span=trick==3 && !l.i && t>g.free ? 1.5*shoe : trick ? .35*shoe : .015;
             const double along=trick ? span*room : span*ease(min(t-g.free,g.meet-t-40)/55);
             const double width=along+(g.kick && model.settings.reach ? .5*shoe*room : 0);
             const double lift=.075*room;
