@@ -52,14 +52,22 @@ export async function checkSkater(attempt) {
     const joint=i=>rig.bones.get(`${side}_sleeveD_01_jnt_${i}`);
     return {pin:joint(1),middle:joint(16),end:joint(30),start:new Vector3()};
   });
-  function checkSleeveFlow(model,label) {
+  function checkSleeveFlow(model,label,initial=true) {
     const flow=axis.fromArray(model.wind).sub(p.fromArray(model.velocity)).normalize();
-    for (const {pin,middle,end,start} of sleeveLinks) {
+    for (const [i,{pin,middle,end,start}] of sleeveLinks.entries()) {
       const origin=pin.getWorldPosition(offset);
       const fold=middle.getWorldPosition(p).sub(origin);
       const trail=relative.subVectors(end.getWorldPosition(start),origin);
       assert.ok(fold.dot(flow)>.1 && trail.dot(flow)>.4 && trail.y<-.2,
         `${label}: ${end.name} should trail downwind from its attachment`);
+      if (initial && i===model.lead) {
+        const hips=position('左足D').lerp(position('右足D'),.5);
+        assert.ok((hips.z-start.z)*model.settings.hand>.2,`${label}: leading cuff must start behind the skirt`);
+        for (const name of i ? ['ribbonC_01_jnt_25'] : ['ribbonB_01_jnt_20','ribbonF_01_jnt_25'])
+          assert.ok((hips.z-position(name).z)*model.settings.hand>0,`${label}: ${name} starts in front of the waist`);
+        // Only the free half points downwind while the upper half wraps behind the dress.
+        trail.sub(fold);
+      }
       assert.ok(trail.setY(0).normalize().dot(flow)>.85,
         `${label}: ${end.name} points across the relative wind`);
     }
@@ -389,12 +397,12 @@ export async function checkSkater(attempt) {
     assert.ok(locks[0].motion>locks[4].motion && locks[1].motion>locks[4].motion,
       `${tricks[k]}: long hair should swing more freely than the fringe`);
     if (k===0) {
-      // Cancel the forward airflow. Both cuffs must now stream sideways,
-      // despite the opposing reaches and the unchanged direction of travel.
+      // Give the crosswind the approach to pull the arranged cuff out
+      // from behind the dress. Both cuffs should then stream sideways.
       const cross=attempt(k,{...model.settings,wind:model.velocity[0],crosswind:4});
       actor.setup(cross);
-      actor.pose(cross.poseAt(soles,cross.at(0),0),soles,0);
-      checkSleeveFlow(cross,'crosswind');
+      actor.pose(cross.poseAt(soles,cross.at(cross.snap),cross.snap),soles,cross.snap);
+      checkSleeveFlow(cross,'crosswind',false);
     }
   }
   console.log(`Native hip matrix: ${tricks.length} cases, peak coupled load ${highestLoad.toFixed(2)}, pelvis ${fastestPelvis.toFixed(1)} rad/s, hip ${fastestHip.toFixed(1)} rad/s.`);

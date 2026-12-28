@@ -13,13 +13,23 @@ const floorDecay=Math.exp(-dt*cuffRate/(Math.PI/2));
 const down=new Vector3(0,-1,0), up=new Vector3(0,1,0);
 const point=()=>new Vector3();
 
+// A lighter tip takes more of each tension correction. Keep the same
+// amount of taper on long locks and on shorter chains with fewer bends.
+const mass=t=>1-.85*t+.10*t*t;
+function taper(i,last,lastBend=last) {
+  const s=last ? i/last : 0;
+  const previous=mass(i ? (i-1)/last : 0);
+  return {share:previous/(previous+mass(s)),retention:.987+.008*s,
+    bend:lastBend ? .065-.05*Math.min(1,i/lastBend) : .065};
+}
+
 function panel(bones,[name,count,stride],samples) {
   const tail=name==='tail', wide=name.includes('sleeve');
   const prefix=tail ? `${name}_jnt` : `${name}_01_jnt_`;
   const joints=Array.from({length:count},(_,i)=>bones.get(prefix+(i+1)));
   const links=[];
   const lastLink=Math.floor((count-2)/stride);
-  let socket, previousMass=1;
+  let socket;
   for (let i=0;i<count-1;i+=stride) {
     const rest=point();
     for (let j=i+1;j<=Math.min(i+stride,count-1);j++) rest.add(joints[j].position);
@@ -28,16 +38,9 @@ function panel(bones,[name,count,stride],samples) {
       continue;
     }
     const length=rest.length();
-    // Taper the sleeves toward the cuff. A lighter tip takes more of
-    // each tension correction without adding energy to its velocity.
-    const s=wide ? links.length/lastLink : 0;
-    // The last bend is one link before the free end.
-    const bend=wide ? .065-.05*Math.min(1,links.length/(lastLink-1)) : .065;
-    const mass=1-.85*s+.10*s*s;
-    const share=previousMass/(previousMass+mass);
-    previousMass=mass;
     links.push({bone:joints[i],length,p:point(),prev:point(),last:wide ? point() : null,
-      share,retention:.987+.008*s,bend,
+      // The final strip segment has no further bend beyond it.
+      ...taper(links.length,lastLink,lastLink-1),
       axis:tail ? rest.normalize() : null,
       hang:tail ? null : new Quaternion().setFromUnitVectors(rest.normalize(),down),
       rotations:new Float32Array(4*samples)});
@@ -51,6 +54,11 @@ function panel(bones,[name,count,stride],samples) {
 export function clothMotion(bones,locks,model,poseBody) {
   const last=Math.ceil(model.finish/step);
   const panels=strips.map(spec=>panel(bones,spec,last+1));
+  // The first two panels are the sleeves. The arm ribbons share their
+  // attachment parent, but the two arms have different ribbon counts.
+  const frontArm=panels[model.lead].root.parent;
+  const rearward=new Vector3(0,0,-model.settings.hand);
+  const hipCenter=point();
   // Alternate tail joints carry the skin weights. Preserve the curved
   // bind offsets and let the last weighted joint carry its ornament.
   const tail=panel(bones,['tail',17,2],last+1);
@@ -73,7 +81,8 @@ export function clothMotion(bones,locks,model,poseBody) {
       // and jump they leave the nape together, then fan out at the tips.
       const gather=long ? new Quaternion().setFromUnitVectors(axis,
         new Vector3(axis.x*(.2+.2*i/(links.length-1)),axis.y,axis.z-.4).normalize()) : null;
-      return {bone,min,max,back,bank,frequency,length,axis,gather,swing:long ? new Quaternion() : null,
+      return {bone,min,max,back,bank,frequency,length,axis,gather,...taper(i,links.length-1),
+        swing:long ? new Quaternion() : null,
         p:point(),prev:point(),rotations:new Float32Array(4*(last+1))};
     })
   }));
@@ -105,6 +114,15 @@ export function clothMotion(bones,locks,model,poseBody) {
     const r2=delta.lengthSq();
     if (r2<radius*radius && r2>0) p.addScaledVector(delta,radius/Math.sqrt(r2)-1);
   }
+  function tension(links) {
+    for (let i=links.length-1;i>0;i--) {
+      const {p,length,share}=links[i], a=links[i-1].p;
+      delta.subVectors(p,a);
+      delta.multiplyScalar(1-length/delta.length());
+      p.addScaledVector(delta,-share);
+      a.addScaledVector(delta,1-share);
+    }
+  }
   // Damped Verlet in the moving parent frame. The tail floats without
   // gravity, long locks fall away from the scalp, and the fringe follows
   // the tighter joint limits in the PMX. No time-driven wag or flutter.
@@ -117,8 +135,23 @@ export function clothMotion(bones,locks,model,poseBody) {
     if (sample===-100) previous.copy(a);
     carry.subVectors(a,previous);
     previous.copy(a);
+    // Predict the entire lock before distributing tension, then enforce
+    // the scalp attachment and PMX angular limits from root to tip.
+    if (!floating && sample>-100) {
+      for (const {p,prev,frequency,retention} of links) {
+        move.subVectors(p,prev);
+        delta.copy(move);
+        move.lerp(carry,1.5*frequency*dt).multiplyScalar(retention);
+        carry.copy(delta);
+        prev.copy(p);
+        flow.subVectors(wind,move);
+        p.add(move).addScaledVector(flow,drag*flow.length());
+        p.y-=9.81*dt*dt;
+      }
+      tension(links);
+    }
     parent.copy(base);
-    for (const {axis,length,frequency,p,prev,min,max,back,bank,gather,swing,rotations} of links) {
+    for (const {axis,length,frequency,p,prev,min,max,back,bank,gather,swing,rotations,bend:stiffness} of links) {
       if (long) target.copy(base).multiply(gather).slerp(parent,.56);
       else if (floating) target.copy(parent).slerp(base,.55);
       else target.copy(parent);
@@ -127,13 +160,13 @@ export function clothMotion(bones,locks,model,poseBody) {
         p.copy(a).addScaledVector(rest,length);
         prev.copy(p);
       }
-      // Dampen motion relative to the preceding joint, not the jump.
-      move.subVectors(p,prev).lerp(carry,1.5*frequency*dt);
-      prev.copy(p);
-      flow.subVectors(wind,move);
-      p.add(move).addScaledVector(flow,drag*flow.length());
-      if (!floating) p.y-=9.81*dt*dt;
-      p.lerp(delta.copy(a).addScaledVector(rest,length),(frequency*dt)**2);
+      if (floating) {
+        move.subVectors(p,prev).lerp(carry,1.5*frequency*dt);
+        prev.copy(p);
+        flow.subVectors(wind,move);
+        p.add(move).addScaledVector(flow,drag*flow.length());
+      }
+      p.lerp(delta.copy(a).addScaledVector(rest,length),(frequency*dt)**2*(floating ? 1 : stiffness/.065));
       if (long) {
         p.sub(offset);
         exclude(p,neck,head,.115);
@@ -165,7 +198,7 @@ export function clothMotion(bones,locks,model,poseBody) {
         parent.multiply(turn.setFromEuler(bend));
       }
       p.copy(a).addScaledVector(direction.copy(axis).applyQuaternion(parent),length);
-      carry.subVectors(p,prev);
+      if (floating) carry.subVectors(p,prev);
       if (sample>=0) parent.toArray(rotations,4*sample);
       a=p;
     }
@@ -182,23 +215,33 @@ export function clothMotion(bones,locks,model,poseBody) {
     p.add(offset);
     p.y=Math.max(wide ? cuffFloor : .055,p.y);
   }
-  function advance({links,anchor,wide},sample) {
+  function advance({links,anchor,wide,root},sample) {
     // Damped Verlet. Effective projected area per kg is lower for the
     // lined sleeve than the narrow, light streamers. Drag uses relative air.
+    const front=root.parent===frontArm;
+    // Release the arranged strips from rest at the start of the ride.
+    // Preroll would blow them around the front before the first frame.
+    const initial=front ? 0 : -100;
+    if (sample<initial) return;
     const drag=.5*model.density*(wide ? .65 : 1.2);
     const fall=(wide ? .5 : 1)*9.81*dt*dt;
-    if (sample===-100) {
-      // Start the free sleeve in static tension under the same drag and
-      // weight as the moving strip. Dropping it straight down through the
-      // rider and floor lets the first contact choose which way it trails.
+    if (sample===initial) {
       direction.copy(down);
-      if (wide) direction.multiplyScalar(fall).addScaledVector(wind,drag*wind.length()).normalize();
+      if (wide || front) direction.multiplyScalar(fall).addScaledVector(wind,drag*wind.length()).normalize();
+      // Lay the leading arm's loose fabric around the outside of the hip
+      // and across the back hem. Only the initial drape uses this route.
+      if (front) hipCenter.lerpVectors(legs[0].hip,legs[1].hip,.5).add(offset);
       let a=anchor;
       for (const {p,prev,length} of links) {
-        p.copy(a).addScaledVector(direction,length);
-        if (wide) {
+        if (front) {
+          const depth=delta.subVectors(a,hipCenter).dot(rearward);
+          const wrap=Math.max(0,Math.min(.78,(.24-depth)/.26));
+          delta.copy(direction).lerp(rearward,wrap).normalize();
+          p.copy(a).addScaledVector(delta,length);
+        } else p.copy(a).addScaledVector(direction,length);
+        if (wide || front) {
           projectStrip(p,wide);
-          if (p.y===cuffFloor && a.y-cuffFloor<length) {
+          if (wide && p.y===cuffFloor && a.y-cuffFloor<length) {
             // Lay the slack along the ground instead of normalizing a
             // near-vertical step back through it. Without airflow use
             // the drape so far, or outward if hanging straight down.
@@ -225,13 +268,7 @@ export function clothMotion(bones,locks,model,poseBody) {
     // Distribute tension through the strip, then project from the pinned
     // end. A light bend resistance smooths folds between adjacent links.
     for (let pass=0;pass<5;pass++) {
-      for (let i=links.length-1;i>0;i--) {
-        const {p,length,share}=links[i], a=links[i-1].p;
-        delta.subVectors(p,a);
-        delta.multiplyScalar(1-length/delta.length());
-        p.addScaledVector(delta,-share);
-        a.addScaledVector(delta,1-share);
-      }
+      tension(links);
       let a=anchor;
       for (let i=0;i<links.length;i++) {
         const {p,length,bend}=links[i];
@@ -247,7 +284,7 @@ export function clothMotion(bones,locks,model,poseBody) {
           // Damp rapid bends as tension reaches the free cuff. Feed the
           // corrected direction back into Verlet, preserving link length.
           const {last}=links[i];
-          if (sample>-100) {
+          if (sample>initial) {
             const rate=last.angleTo(delta)/dt;
             delta.lerp(last,1-1/Math.hypot(1,rate/cuffRate)).setLength(length);
           }
@@ -267,7 +304,8 @@ export function clothMotion(bones,locks,model,poseBody) {
     }
     if (sample<0) return;
     let a=anchor;
-    for (const {p,hang,rotations} of links) {
+    for (const {p,prev,hang,rotations} of links) {
+      if (sample===initial) prev.copy(p);
       // Swing from vertical so a horizontal bind-pose cuff can trail in
       // either direction without a 180° twist when the stance reverses.
       delta.subVectors(p,a).normalize();
