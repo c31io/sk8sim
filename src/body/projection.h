@@ -30,7 +30,7 @@ int pass;
 double popPhase,popAlignment,flipWidth,ready;
 bool followKnot;
 double equalityError;
-double armRise,openingWeight,popLoad,brace;
+double armRise,openingWeight,absorbed,popLoad,brace;
 V loadAxis,pad,acrossPush,flickForce;
 V flickCouple,flickPad;
 
@@ -38,7 +38,8 @@ V flickCouple,flickPad;
 // 6 pop levers, 4 arm reaches, 3 ankle alignment rows, up to 8 flick
 // rows, knee spacing and 2 rail gaps. The driven rear leg adds 7 joint
 // and boot rows in place of load alignment. Loaded ankle and free
-// follow-through rows don't overlap. Recovery replaces pop levers.
+// follow-through rows don't overlap. Recovery replaces pop levers
+// with knee tracking, shoulder height and two collarbone rests.
 double r[maxRows], A[maxRows][maxRows+1];
 
 void angle(Param& p,double low,double high,double weight) {
@@ -48,7 +49,7 @@ void init() {
     planning=overhead=refining=ollie=flip=kick=false;
     pass=0;
     popPhase=popAlignment=flipWidth=ready=0;
-    armRise=openingWeight=popLoad=brace=0;
+    armRise=openingWeight=absorbed=popLoad=brace=0;
     travel.identity();
     loadAxis=pad=acrossPush=V();
     V mid=bind.hip[0];
@@ -736,6 +737,32 @@ void ankleColumns(const V& torso) {
     }
     for (int i=0;i<2;i++) for (Param& p:steer[i]) column(p,V(),mass.crossVectors(p.axis,armPose[i].moment));
 }
+// Equal collar angles don't mean level shoulders on a banked trunk.
+// Compare the actual sockets against gravity. Root and waist translation
+// cancel; the trunk turns both sockets, each collar turns just its lever.
+int settleShoulders(int row) {
+    const V span=V(armPose[0].socket).sub(armPose[1].socket);
+    const double level=4*absorbed;
+    V along{};
+    along.crossVectors(span,Y).multiplyScalar(level);
+    clearRow(row);
+    for (Param* p:trunk) p->jac[row]=p->axis.dot(along);
+    for (Arm& arm:armPose) {
+        along.crossVectors(arm.lever,Y).multiplyScalar(arm.side*level);
+        arm.raise.jac[row]=arm.raise.axis.dot(along);
+        arm.retract.jac[row]=arm.retract.axis.dot(along);
+    }
+    r[row++]=level*span.y;
+    // A sustained shrug costs no angular velocity. Prefer relaxing
+    // each collarbone over compensating for a lean by hiking one side.
+    const double weight=.10*absorbed;
+    for (Arm& arm:armPose) {
+        clearRow(row);
+        arm.raise.jac[row]=weight;
+        r[row++]=weight*arm.raise.value;
+    }
+    return row;
+}
 void planRows(int start,int rows,double free,double ground) {
     // Continuation: first find a collision-free bend plane in flight,
     // then wind the forefoot constraints up to their full stiffness.
@@ -758,6 +785,7 @@ void planRows(int start,int rows,double free,double ground) {
         armPose[1].retract.jac[rows]=-weight;
         r[rows++]=weight*(armPose[0].retract.value-armPose[1].retract.value);
     }
+    if (refining && absorbed) rows=settleShoulders(rows);
     if (refining && contact::rearLift>0) {
         // Rotate about the bearing rim to close the pressure gap. The
         // response is the same normal projection used for leg closure.

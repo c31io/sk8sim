@@ -238,6 +238,11 @@ export async function checkSkater(attempt) {
         arm.wrist.getWorldPosition(arm.c);
         arm.tip.getWorldPosition(arm.d);
       }
+      if (t>=rolling) {
+        const span=relative.subVectors(armLinks[0].a,armLinks[1].a);
+        const tilt=Math.asin(Math.abs(span.y)/span.length())*deg;
+        assert.ok(tilt<(t>=rolling+rise ? 1 : 3),`${sample}: shoulder line tilted ${tilt.toFixed(2)}° during roll-away`);
+      }
       const knees=position('左ひざD').distanceTo(position('右ひざD'));
       assert.ok(knees>.11,`${sample}: knees overlap (${knees} m between centres)`);
       // Measure on the deforming skeleton, not the unconstrained arm plan.

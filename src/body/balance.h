@@ -126,12 +126,13 @@ static void poseAt(double t,Body& body,Sole* soles,const Frame& frame,const doub
     // the open shoulders. Free that correction as the rider unloads.
     const Landing* landing=model.landing;
     const double rise=landing ? ease((t-landing->rolling)/landing->rise) : 0;
+    absorbed=arms::absorption(t);
     open.high=26*rad*ease((t-model.snap+100)/100);
     open.low=-open.high;
     if (catchSupport) {
         // As the Heelflip settles onto both trucks, resist the knees
         // buckling across the planted shoes. Keep forward flexion free.
-        const double tracking=flip && !kick ? .5+3*arms::absorption(t) : .5;
+        const double tracking=flip && !kick ? .5+3*absorbed : .5;
         for (Link& l:links) {
             const Grip& g=model.grips[l.i];
             const double recovery=ease((t-toeRelease)/max(1,g.meet-toeRelease));
@@ -174,7 +175,7 @@ static void poseAt(double t,Body& body,Sole* soles,const Frame& frame,const doub
         brace=.6*(1-recovery)*load/model.settings.ankleTorque;
     }
     armRise=arms::opening(t);
-    openingWeight=model.end ? .1*(1-arms::absorption(t)) : 0;
+    openingWeight=model.end ? .1*(1-absorbed) : 0;
     if (planning && model.end && t<model.snap+model.popWidth && t<model.strike && frame.right>0) {
         pad.set(frame.rightPointX,frame.y+frame.rightPointY,frame.rightPointZ);
         loadAxis.set(-frame.rightForceX/frame.right,1,-frame.rightForceZ/frame.right);
