@@ -1,4 +1,5 @@
 import { channels } from './actuation.js';
+import { inputs } from './loads.js';
 import { leadingEdge } from './sole.js';
 import { driveRange } from './takeoff.js';
 import { stockStiffness } from './trucks.js';
@@ -48,15 +49,23 @@ export const setupPhases=[
   [scoop('heel-side'),shoveCatch,turnedGrip],
 ].map(strokes=>[rollIn,...strokes,rollAway]);
 
-export function setupControls(settings,model,edited) {
-  const {trick}=model, goofy=model.settings.hand<0;
+export function setupControls(settings,trick,goofy,edited) {
   const phases=setupPhases[trick];
-  function slider(group,name,object,key,unit,scale,min,max,step=1,solved=object) {
+  function slider(group,name,object,key,unit,scale,min,max,step=1,solved) {
     const label=document.createElement('label');
     label.className='setting';
-    const value=object[key]??solved[key];
-    label.innerHTML=`<span>${name}</span><input type="range" aria-label="${name}" min="${min}" max="${max}" step="${step}" value="${value*scale}"><output></output>`;
+    const value=object[key]??solved?.[key];
+    label.innerHTML=`<span>${name}</span><input type="range" aria-label="${name}" min="${min}" max="${max}" step="${step}"><output></output>`;
     const input=label.querySelector('input'), output=label.querySelector('output');
+    $(group).append(label);
+    // An automatic landing coordinate doesn't exist until the first fit.
+    if (value==null) {
+      input.disabled=true;
+      input.setAttribute('aria-valuetext','Auto');
+      output.value='Auto';
+      return input;
+    }
+    input.value=value*scale;
     function show() {
       output.value=`${input.value}${unit}`;
       input.style.setProperty('--progress',`${(input.value-min)*100/(max-min)}%`);
@@ -75,7 +84,6 @@ export function setupControls(settings,model,edited) {
       edited(group);
     };
     show();
-    $(group).append(label);
     return input;
   }
   function positions(landing,run) {
@@ -85,10 +93,10 @@ export function setupControls(settings,model,edited) {
     const end=landing && phases.find(p=>p.id==='landing').reversed ? -1 : 1;
     for (const [i,foot] of contacts.entries()) {
       const side=goofy ? 1-i : i, name=legs[side];
-      const sign=Math.sign(landing ? run.landing?.feet[side].x ?? end*settings.feet[i].x : foot.x);
+      const sign=Math.sign(landing ? run?.landing?.feet[side].x ?? end*settings.feet[i].x : foot.x);
       const acrossLimit=landing ? 55 : foot.pop ? 60 : 85;
       // Missing landing components are solver variables, not overrides.
-      const solved=landing ? run.settings.landing[i] : foot;
+      const solved=landing ? run?.settings.landing[i] : foot;
       slider(group,`${name} · ${sign>0?'nose':'tail'}`,foot,'x',' mm',landing?1000:sign*1000,
         landing?110:foot.pop?220:50,landing?240:foot.pop?(sign>0?380:355):220,landing || foot.pop ? 5 : 1,solved);
       slider(group,`${name} · across`,foot,'z',' mm',landing?1000:settings.hand*1000,-acrossLimit,acrossLimit,5,solved);
@@ -106,7 +114,7 @@ export function setupControls(settings,model,edited) {
   $('#wind').hidden=!settings.air;
   $('#activation').checked=settings.conditions.activation;
   slider('#drive','Drive effort',settings,'drive',' N',1,driveRange.min,driveRange.max);
-  slider('#drive','Front drive share',settings,'share','%',100,10,90,.1,model);
+  slider('#drive','Front drive share',settings,'share','%',100,10,90,.1,inputs(trick));
   slider('#drive','Along-track push',settings,'travelScale','%',100,0,140);
   for (const {id,scales} of phases) if (scales) {
     for (const [name,key,max=140] of scales) slider(`#${id}-scales`,name,settings,key,'%',100,0,max);

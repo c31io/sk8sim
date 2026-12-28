@@ -5,7 +5,6 @@ import { createIcons, UserRound, Github, Info, Footprints, Maximize, Orbit, Play
 import { preset, tricks } from './model.js';
 import { simulations } from './simulations.js';
 import { setupPhases, setupControls, legs, motorJoints, limits } from './setup.js';
-import { createView } from './view.js';
 import { conditionEditor } from './conditions.js';
 import { momentumPlots } from './rider.js';
 import { effortProfile } from './effort.js';
@@ -121,9 +120,7 @@ function buttons(selector, labels, onClick, prefix) {
   return select;
 }
 
-function showPositions(model,landed) {
-  const {feet:contacts}=landed ? model.landing : model;
-  const {hand}=landed ? model.landing : model.settings;
+function showPositions(contacts,hand,landed) {
   $('#position-label').textContent = landed ? 'Landing positions' : 'Takeoff positions';
   $('#estimates').innerHTML = contacts.map((foot,i) => {
     const offset = foot.z === 0 ? 'centered' : `${Math.round(Math.abs(foot.z)*1000)} mm ${foot.z*hand < 0 ? 'heel' : 'toe'} side`;
@@ -198,8 +195,6 @@ function drawEffort(model) {
   const spent=$('#spent');
   $('#handoff').hidden=!transfer;
   if (transfer) $('#handoff').textContent=`${transfer} ms transfer`;
-  const labels=['Left','Right','Total'];
-  $('#curve-key').innerHTML=labels.map((label,i)=>`<span style="color:${colors[i]}">${label}<b></b></span>`).join('');
   const [left,right,total]=$('#curve-key').querySelectorAll('b');
   $('#compressed').hidden=!compressed.length;
   const x=t=>37+285*progress(t);
@@ -409,8 +404,8 @@ function breakdown(m, seek) {
     phases.push([m.balanceLost,'Balance lost','The skater’s COM projects outside the wheels. No further shoe loads.']);
   }
   const angle = r => `${Math.round(r*180/Math.PI)}°`;
-  const metrics = [['First contact',label],['Roll',angle(m.roll)],['Pitch',angle(m.pitch)],['Yaw',angle(m.yaw)],['Peak deck center',`${Math.round(m.height*100)} cm`],['Peak air force',`${m.airPeak.toFixed(2)} N`]];
-  $('#response').innerHTML = metrics.map(([name,value])=>`<div>${name}<strong>${value}</strong></div>`).join('');
+  const metrics=[label,angle(m.roll),angle(m.pitch),angle(m.yaw),`${Math.round(m.height*100)} cm`,`${m.airPeak.toFixed(2)} N`];
+  $('#response').querySelectorAll('strong').forEach((cell,i)=>cell.textContent=metrics[i]);
   $('#sequence').innerHTML = phases.map(([t,label,detail]) => `<button><span>${label}</span><time>${t} ms</time><p>${detail}</p></button>`).join('');
   Array.from($('#sequence').children).forEach((b,i) => {
     const [start,,,peak] = phases[i];
@@ -444,6 +439,7 @@ function breakdown(m, seek) {
 async function init() {
   const views = ['3D','Side','Top'];
   const selectCamera = buttons('#camera', views, i => view.setView(views[i]), i => i ? '' : '<i data-lucide="box"></i>');
+  selectCamera(0);
   const displays = ['Skater','Legs','Feet'];
   const selectDisplay = buttonGroup('#display', displays, i => setDisplay(displays[i]));
   const skater = $('#display button'), displayStatus = $('#display-status');
@@ -451,15 +447,27 @@ async function init() {
   selectDisplay(displays.indexOf('Feet'));
   let trick = 2;
   let settings = preset(trick);
-  let recording, goofy=false;
+  let view, recording, goofy=false;
   buttons('#stance',['Regular','Goofy'],i=>{
     if (goofy===Boolean(i)) return;
     goofy=Boolean(i);
-    present(recording,'#stance');
+    if (recording) present(recording,'#stance');
+    else {
+      controls();
+      showTakeoff();
+    }
   })(0);
   const times=new Float64Array(tricks.length), setups=[], drafts=[];
   const nav=$('#tricks'), loading=$('#loading');
   const selectTrick=buttonGroup('#tricks',tricks,changeTrick,pictogram);
+  selectTrick(trick);
+  $('h1').textContent=tricks[trick];
+  $('#description').textContent=descriptions[trick];
+  $('#curve-key').innerHTML=['Left','Right','Total'].map((label,i)=>`<span style="color:${colors[i]}">${label}<b></b></span>`).join('');
+  const cameraControls=document.querySelectorAll('#camera button, #obstacle-opacity');
+  const playbackControls=document.querySelectorAll('#display button, #feet, #vectors, #play, #reset, #time, #preview, #passage, #clearance');
+  for (const control of cameraControls) control.disabled=true;
+  for (const control of playbackControls) control.disabled=true;
   createIcons({icons});
   $('#notes').onclick = () => $('dialog').showModal();
   $('#proof').textContent=`The default (${stockStiffness} N·m/rad) is the softest 5 N·m/rad step that avoids bite when both feet brake a hippie jump straight down on the same rail, one over each truck. Both rails are tested without pressure shifts or sideways shoe forces. The board can still tip: the rail is outside the wheels.`;
@@ -469,11 +477,6 @@ async function init() {
     loading.textContent=`Solving ${tricks[target]}…`;
     loading.hidden=false;
   }
-  showSolve(trick);
-  const [initial,view]=await Promise.all([
-    simulate(trick,settings),
-    createView($('canvas'), name => selectCamera(views.indexOf(name))),
-  ]);
   const panel=$('#rider-panel'), editor=$('#setup');
   function inspect(flick,time) {
     // On narrow screens the rider readouts expand above the editor.
@@ -486,7 +489,19 @@ async function init() {
     if (top!==null) window.scrollBy(0,editor.getBoundingClientRect().top-top);
   }
   const conditions=conditionEditor(()=>edited('#conditions'),inspect);
-  view.setConditions(conditions.draw);
+  const renderer=import('./view.js').then(async ({createView})=>{
+    view=await createView($('canvas'), name=>selectCamera(views.indexOf(name)));
+    view.setConditions(conditions.draw);
+    for (const [id,show] of [['#feet',view.showFeet],['#vectors',view.showPushes],['#com',view.showCOM]]) {
+      const button=$(id);
+      button.onclick=()=>{
+        const value=button.getAttribute('aria-pressed')!=='true';
+        button.setAttribute('aria-pressed',value);
+        show(value);
+      };
+    }
+    for (const control of cameraControls) control.disabled=false;
+  });
   let model, curve, phase, momenta, frame = 0, ms = 0, previous, landed=false;
   const slider = $('#time');
   const sounds=boardSounds($('#sound'));
@@ -498,7 +513,8 @@ async function init() {
     const onDeck=!!model.landing && ms>=model.land;
     if (refresh || landed!==onDeck) {
       landed=onDeck;
-      showPositions(model,landed);
+      if (landed) showPositions(model.landing.feet,model.landing.hand,true);
+      else showPositions(model.feet,model.settings.hand,false);
     }
     slider.value = Math.round(ms);
     slider.style.setProperty('--progress', `${100*ms/Math.max(1,model.finish)}%`);
@@ -526,10 +542,19 @@ async function init() {
     createIcons({icons:{Play,Pause},root:$('#play')});
   }
   function skip(t,refresh=false) { playing(false); seek(t,refresh); }
+  function showTakeoff() {
+    // Preset offsets are toe-relative in both stances. Only the left/right
+    // order changes; pending edits aren't part of the submitted takeoff.
+    const {feet,hand}=setups[trick];
+    showPositions(goofy ? feet.toReversed() : feet,hand,false);
+  }
   function changeTrick(target) {
     // Preserve local foot and impulse edits. A size change needs a new
     // stance; the shared rider and environment inputs always travel along.
-    if (target===trick) return;
+    if (target===trick) {
+      if (!recording) setup(trick,setups[trick]);
+      return;
+    }
     const saved=setups[target], applied=setups[trick];
     const next=saved?.shoe===applied.shoe ? {...saved} : preset(target,applied.shoe);
     for (const key of [...channels,'stiffness','carve','air','wind','crosswind']) next[key]=applied[key];
@@ -537,7 +562,7 @@ async function init() {
   }
   // Playback can cross a phase boundary while a slider is being dragged.
   // Only explicit setup navigation changes which inputs are on screen.
-  let step, renderLanding, boundSettings, boundHand;
+  let step, renderLanding, boundSettings, boundGoofy;
   function showPhase(next,focus=false) {
     if (step) $(`#${step.id}`).hidden=true;
     step=next;
@@ -545,17 +570,17 @@ async function init() {
     $('#phase-cue').textContent=step.cue;
     conditions.show(step.id);
     if (step.id==='landing') renderLanding(model);
-    if (!focus) return;
+    if (!focus || !model) return;
     const time=step.time(model);
     if (step.id==='roll-in' || step.id==='landing') inspect(false,time);
     else if (step.id==='guide' && conditions.time!=null) inspect(true,conditions.time);
     else if (time!=null && time<=model.finish) skip(time);
   }
   function controls(switching=false) {
-    if (boundSettings!==settings || boundHand!==model.settings.hand) {
-      renderLanding=setupControls(settings,model,edited);
+    if (boundSettings!==settings || boundGoofy!==goofy) {
+      renderLanding=setupControls(settings,trick,goofy,edited);
       boundSettings=settings;
-      boundHand=model.settings.hand;
+      boundGoofy=goofy;
     }
     conditions.setup(settings,model);
     if (!step || switching) {
@@ -574,8 +599,8 @@ async function init() {
   const launch=$('#optimize-launch'), launchStatus=$('#launch-status');
   function updateActions() {
     const busy=nav.hasAttribute('aria-busy');
-    fit.disabled=stance.disabled=launch.disabled=busy;
-    solve.disabled=busy || !drafts[trick];
+    fit.disabled=stance.disabled=launch.disabled=busy || !recording;
+    solve.disabled=busy || !recording || !drafts[trick];
     solveStatus.textContent=busy ? 'Solving…' : drafts[trick] ? 'Pending edits' : '';
   }
   function edited(group) {
@@ -591,7 +616,7 @@ async function init() {
   $('#revert').onclick=()=>{
     settings=preset(trick);
     controls();
-    view.seek(ms);
+    if (model) view.seek(ms);
     edited();
   };
   // Test the same inputs, in ascending order: changing the stiffness can
@@ -641,7 +666,7 @@ async function init() {
     updateActions();
     showSolve(target);
     try {
-      const result=await simulate(target,inputs,action);
+      const [result]=await Promise.all([simulate(target,inputs,action),renderer]);
       if (id!==request || (search && draft!==drafts[target])) return;
       if (search) {
         if (!result) {
@@ -663,15 +688,23 @@ async function init() {
         trick=target;
         settings=drafts[trick]?.settings ?? structuredClone(inputs);
       }
+      const first=!recording;
       present(search ? result.model : result,search ? undefined : draft?.group,switching);
+      if (first) {
+        for (const control of playbackControls) control.disabled=false;
+        $('#engine').textContent='WebGPU · WebAssembly';
+        $('.player').removeAttribute('data-initializing');
+        $('#solution').removeAttribute('aria-busy');
+      }
     } catch (error) {
       if (id===request) {
+        if (!recording) return unavailable(error);
         if (search) status.textContent='';
         displayStatus.textContent=`Could not simulate ${tricks[target]}: ${error.message}`;
       }
     } finally {
       if (id===request) {
-        loading.hidden=true;
+        loading.hidden=!!recording;
         nav.removeAttribute('aria-busy');
         updateActions();
       }
@@ -754,23 +787,18 @@ async function init() {
       momenta(ms);
     }
   }
-  for (const [id,show] of [['#feet',view.showFeet],['#vectors',view.showPushes],['#com',view.showCOM]]) {
-    $(id).onclick = e => {
-      const value = e.currentTarget.getAttribute('aria-pressed') !== 'true';
-      e.currentTarget.setAttribute('aria-pressed',value);
-      show(value);
-    };
-  }
   $('#expand').onclick = () => document.fullscreenElement ? document.exitFullscreen() : $('.player').requestFullscreen();
+  // Keep the initial submission separate from edits made while it runs.
   setups[trick]=structuredClone(settings);
-  present(initial);
-  $('#engine').textContent = 'WebGPU · WebAssembly';
-  loading.hidden=true;
-  $('main').inert = false;
+  showTakeoff();
+  controls();
+  await setup(trick,setups[trick]);
 }
-$('main').inert = true;
-init().catch(error => {
+function unavailable(error) {
+  $('#solution').removeAttribute('aria-busy');
   $('#loading').textContent = error.message;
   $('#engine').textContent = 'Unavailable';
+  $('#sequence').textContent='No recording available.';
   console.error(error);
-});
+}
+init().catch(unavailable);

@@ -65,11 +65,12 @@ export function pushOverlay(svg) {
       const spacing = length+16+28*Math.abs(dx);
       const labelX=x+visible*dx*spacing;
       const labelY=y-33*(1-visible)+visible*dy*spacing;
-      // At the high end of a phone-size deck, put the badge beside the
-      // shaft rather than underneath the trick title.
-      const beside = width<540 ? Math.min(1,Math.max(0,(108-labelY)/24)) : 0;
+      // A short desktop player can put a reaction under the title just
+      // like a phone. Ease the badge beside the shaft in the header area.
+      const header=width<540 ? 96 : 116;
+      const beside=Math.min(1,Math.max(0,(header+12-labelY)/24));
       const lx = Math.min(width-44,Math.max(44,labelX+beside*(x+(x<width/2 ? 51 : -51)-labelX)));
-      const ly = Math.min(height-15,Math.max(15,labelY+beside*(Math.max(96,y-18)-labelY)));
+      const ly = Math.min(height-15,Math.max(15,labelY+beside*(Math.max(header,y-18)-labelY)));
       badge.x=x; badge.y=y;
       badge.lx=lx; badge.ly=ly;
       badge.scale=Math.max(.84,scale);

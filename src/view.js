@@ -6,6 +6,9 @@ import { pushOverlay } from './pushes.js';
 import { makeObstacle } from './obstacle.js';
 import { riderOverlay } from './rider.js';
 
+// The rendered frame tracks the deck plane, not the lower rigid-body COM.
+const rollingHeight=.055+.027; // axle drop + wheel radius
+
 function grid(ctx, w) {
   ctx.strokeStyle = '#8085834f';
   ctx.lineWidth = 1.25;
@@ -114,7 +117,7 @@ export async function createStage(canvas,{pixelRatio=1,toeSide=false}={}) {
       key.target.updateMatrixWorld();
       key.updateMatrixWorld();
     }
-    const airborne=Math.max(0,y-.082);
+    const airborne=Math.max(0,y-rollingHeight);
     ground.position.x = -x % .12;
     ground.position.z = -z % .12;
     shade.rotation.set(-Math.PI/2,yaw,0,'YXZ');
@@ -157,7 +160,11 @@ export async function createView(canvas, selectCamera) {
     safetyPants.value=pants.checked;
     if (skater?.mesh.visible) draw();
   };
-  const frame = {}, from={}, rotation=new T.Quaternion();
+  // The bare deck can be inspected while the worker fits the rider.
+  // Only the recording can place the shoes or supply reactions.
+  for (const sole of soles) sole.visible=false;
+  const frame={x:0,y:rollingHeight,z:0,yaw:0,pitch:0,tailLean:0,noseLean:0};
+  const from={}, rotation=new T.Quaternion();
   const reducedMotion=matchMedia('(prefers-reduced-motion: reduce)');
   let animation=0, start, blend=1;
   function stopBlend() {
@@ -173,9 +180,11 @@ export async function createView(canvas, selectCamera) {
     draw();
   }
   function draw() {
-    if (!current || !width || !height) return;
-    current.at(time,frame);
-    board.quaternion.set(frame.qx,frame.qy,frame.qz,frame.qw);
+    if (!width || !height) return;
+    if (current) {
+      current.at(time,frame);
+      board.quaternion.set(frame.qx,frame.qy,frame.qz,frame.qw);
+    }
     if (blend<1) {
       // Presentation only. Never interpolate a force, joint measurement
       // or simulation time between two unrelated physical trajectories.
@@ -188,12 +197,12 @@ export async function createView(canvas, selectCamera) {
     }
     const {x,y,z,pitch} = frame;
     board.position.y = y;
-    const airborne = Math.max(0,y-.082);
-    drawObstacle(current,frame,obstacleOpacity);
+    const airborne = Math.max(0,y-rollingHeight);
+    if (current) drawObstacle(current,frame,obstacleOpacity);
     const showRider=!rider.hasAttribute('hidden');
     const full=skater?.mesh.visible;
     let lift=0,body;
-    if (soles[0].visible || showRider || !conditions.hidden) {
+    if (current && (soles[0].visible || showRider || !conditions.hidden)) {
       // Cloth sampling also poses the rig; do it before obtaining the
       // destination pose from the recording's reusable sample buffers.
       if (full) skater.prepare(time);
@@ -205,11 +214,11 @@ export async function createView(canvas, selectCamera) {
     // distance apart as the feet slide, with room for the board to turn.
     const side = Math.cos(elevation);
     const zoom = 1 + side*(airborne*.69 + Math.abs(pitch)*.26 + lift*.65);
-    const verticalSpan = .59 + (1-side)*(current.trick>=4 ? .46 : .30);
+    const verticalSpan = .59 + (1-side)*(current?.trick>=4 ? .46 : .30);
     const dx=showRider ? frame.riderX-x : 0, dz=showRider ? frame.riderZ-z : 0;
     const separation=Math.hypot(dx,dz);
     const top=full ? crown : showRider ? Math.max(body.upper.y,frame.riderY) : y+lift;
-    const crossing=current.obstacle ? 1-T.MathUtils.smoothstep(Math.abs(current.obstacle.x-x),.55,1.4) : 0;
+    const crossing=current?.obstacle ? 1-T.MathUtils.smoothstep(Math.abs(current.obstacle.x-x),.55,1.4) : 0;
     const framing=full ? Math.max((1.88+separation)/width,(1.87+side*Math.max(0,top-1.5)+separation)/height)
       : showRider ? Math.max((1.48+separation)/width,(1.45+side*Math.max(.75,top-.38)+separation)/height)
       : Math.max(1.005/width,verticalSpan/height)*zoom;
@@ -221,7 +230,7 @@ export async function createView(canvas, selectCamera) {
     const center=showRider ? top/2 : T.MathUtils.lerp(y-airborne*.19+lift*.38,Math.max(.82,top)/2,crossing*side);
     // Keep the original travel line fixed through the carve and jump.
     // Ease back into board tracking on the roll-away.
-    const follow=current.trick===1 || current.settings.carve ? T.MathUtils.smoothstep(time,current.land,current.land+160) : 1;
+    const follow=current && (current.trick===1 || current.settings.carve) ? T.MathUtils.smoothstep(time,current.land,current.land+160) : 1;
     const lineZ=-z;
     centerline.visible=follow<1;
     centerline.position.z=lineZ;
@@ -232,10 +241,11 @@ export async function createView(canvas, selectCamera) {
     camera.position.set(dx/2+distance*Math.sin(azimuth)*side,center+2*Math.sin(elevation),centerZ+distance*Math.cos(azimuth)*side);
     camera.lookAt(dx/2,center,centerZ);
     stage.render(frame,azimuth,full);
+    canvas.dataset.backend = 'webgpu';
+    if (!current) return;
     if (showRider) drawRider(camera,width,height,current,frame,time,body);
     drawPushes(camera,width,height,frame,current,time);
     drawConditions?.(camera,width,height,time,body,soles,board);
-    canvas.dataset.backend = 'webgpu';
     // A blended frame still shows the previous pose. Commit the selection
     // on the first complete draw, including a seek that ends the blend.
     if (onPresented && blend===1) {
@@ -311,7 +321,7 @@ export async function createView(canvas, selectCamera) {
     setup(result,ready) {
       stopBlend();
       onPresented=ready;
-      if (current && current.settings.hand !== result.settings.hand) azimuth += Math.PI;
+      if ((current?.settings.hand ?? 1) !== result.settings.hand) azimuth += Math.PI;
       if (skater?.mesh.visible) {
         if (current.trick!==result.trick && !reducedMotion.matches) {
           Object.assign(from,frame);
@@ -322,7 +332,10 @@ export async function createView(canvas, selectCamera) {
         skater.setup(result,0);
       }
       current = result;
-      for (const sole of soles) sole.scale.setScalar(current.settings.shoe);
+      for (const sole of soles) {
+        sole.visible=showFeet && !skater?.mesh.visible;
+        sole.scale.setScalar(current.settings.shoe);
+      }
     },
     async loadSkater() {
       skater=await stage.loadSkater();

@@ -17,12 +17,58 @@ try {
   page.on('request',request=>{ if (request.url().endsWith('.pmx')) modelRequests++; });
   page.on('pageerror', error => errors.push(error.message));
   page.on('console', msg => { if (msg.type() === 'error') errors.push(msg.text()); });
-  await page.goto(server.resolvedUrls.local[0]);
+  const stage=page.locator('.stage');
+  const phases=page.getByRole('group',{name:'Setup phase'});
+  const editPhase=name=>phases.getByRole('button',{name,exact:true}).click();
+  const selectedTrick=page.locator('#tricks [aria-pressed=true]'), loading=page.locator('#loading');
+  // Hold the real worker response so even a fast machine has a usable
+  // board and editable setup before any motion or readings are available.
+  const gate=Promise.withResolvers();
+  await page.route('**/physics.wasm',async route=>{
+    await gate.promise;
+    await route.continue();
+  },{times:1});
+  try {
+    await page.goto(server.resolvedUrls.local[0]);
+    assert.equal(await selectedTrick.innerText(),'Kickflip');
+    assert.equal(await page.locator('h1').innerText(),'Kickflip');
+    assert.match(await page.locator('#description').innerText(),/Toe flick/);
+    assert.match(await loading.innerText(),/Solving Kickflip/);
+    assert.deepEqual(await phases.locator('button').allInnerTexts(),['Roll-in','Pop','Flicking','Catching','Landing','Roll-away']);
+    assert.ok(await page.getByLabel('Shoe length').isEnabled());
+    await page.getByRole('button',{name:'Goofy',exact:true}).click();
+    assert.match(await page.locator('.estimate').last().innerText(),/^R.*nose/s);
+    await page.getByRole('button',{name:'Regular',exact:true}).click();
+    assert.ok(await page.locator('#play').isDisabled() && await page.locator('#time').isDisabled());
+    assert.equal(await page.locator('#response strong:not(:empty), #chart svg, #sequence button').count(),0);
+    await page.locator('canvas[data-backend=webgpu]').waitFor({timeout:45000});
+    await page.screenshot({path:'.playwright/loading-desktop.png',fullPage:true});
+    await page.setViewportSize({width:390,height:844});
+    await page.screenshot({path:'.playwright/loading-mobile.png',fullPage:true});
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+    const badge=await loading.boundingBox(), camera=await page.locator('#camera').boundingBox();
+    assert.ok(badge.y+badge.height<camera.y,'loading leaves the camera controls clear');
+    await page.setViewportSize({width:1440,height:960});
+    await page.getByRole('button',{name:'Top',exact:true}).click();
+    assert.ok((await pixels()).grip>10000,'the board is visible before the first fitted pose');
+    await page.getByRole('button',{name:'3D',exact:true}).click();
+    await editPhase('Flicking');
+    assert.ok(await page.getByLabel('Toe below COM target').isEnabled());
+    assert.ok(await page.locator('#inspect-goal').isDisabled() && await page.locator('#condition-overlay').isHidden());
+    await editPhase('Landing');
+    const auto=page.locator('#landing-positions').getByLabel('Right · tail');
+    assert.ok(await auto.isDisabled() && await auto.getAttribute('aria-valuetext')==='Auto');
+    assert.ok(await page.getByLabel('Bushing stiffness').isEnabled());
+    await editPhase('Roll-in');
+    await page.uncheck('#air');
+    assert.ok(await page.locator('#solve').isDisabled());
+  } finally {
+    gate.resolve();
+  }
   // Initialization includes the first cold reference and full body fit.
   await page.waitForFunction(() => document.querySelector('#engine').textContent !== 'Initializing',null,{timeout:45000});
   assert.equal(await page.locator('canvas').getAttribute('data-backend'), 'webgpu', errors.join('\n'));
   await page.evaluate(() => document.fonts.ready);
-  const stage = page.locator('.stage');
   const settled=(timeout=45000)=>page.locator('#tricks[aria-busy]').waitFor({state:'detached',timeout});
   const click=async name=>{
     await page.getByRole('button',{name,exact:true}).click();
@@ -34,15 +80,18 @@ try {
     await click('Solve');
   };
   const display = page.locator('#display [aria-pressed=true]');
-  const selectedTrick=page.locator('#tricks [aria-pressed=true]'), loading=page.locator('#loading');
   assert.equal(await display.innerText(),'Feet');
   assert.equal(await selectedTrick.innerText(),'Kickflip');
   assert.ok(await loading.isHidden());
+  assert.ok(await page.locator('#play').isEnabled());
+  assert.ok(!await page.isChecked('#air') && await solve.isEnabled(),'edits during startup stay pending');
+  assert.ok(parseFloat(await page.locator('#response strong').last().innerText())>0,'initial run still has air');
+  await click('Reset inputs');
+  await click('Solve');
+  await page.getByRole('banner').scrollIntoViewIfNeeded();
   await page.screenshot({ path:'.playwright/desktop.png',fullPage:true });
   const capacity=page.locator('#capacity');
   const energy=page.getByRole('region',{name:'Solution'});
-  const phases=page.getByRole('group',{name:'Setup phase'});
-  const editPhase=name=>phases.getByRole('button',{name,exact:true}).click();
   const pass=page.locator('#passage'), description=page.locator('#description');
   const forceLabels=page.locator('#pushes text:visible');
   const time=async()=>Number(await page.inputValue('#time'));

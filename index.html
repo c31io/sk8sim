@@ -17,7 +17,7 @@
   <main class="wrap">
     <nav id="tricks" aria-label="Trick"></nav>
     <div class="workspace">
-      <section class="player panel" aria-label="Board simulation">
+      <section class="player panel" aria-label="Board simulation" data-initializing>
         <div class="stage">
           <canvas aria-label="3D skateboard. Drag to orbit, scroll or pinch to zoom, right-drag or slide two fingers to pan vertically. Choose a camera angle to reset."></canvas>
           <svg id="pushes" role="img" aria-label="Board reactions on the feet and vertical force in newtons"></svg>
@@ -64,15 +64,15 @@
           <button aria-label="Restart" title="Restart" id="reset"><i data-lucide="rotate-ccw"></i></button>
           <button id="sound" aria-label="Board sounds" aria-pressed="false" title="Unmute board sounds"><i data-lucide="volume-x"></i></button>
           <div class="scrub"><input aria-label="Simulation time" id="time" type="range" min="0" value="0" step="1"><div id="marks"></div></div>
-          <span class="time"><strong id="elapsed">0.00</strong> / <span id="duration"></span> s</span>
+          <span class="time"><strong id="elapsed">0.00</strong> / <span id="duration">—</span> s</span>
           <label class="speed"><select id="speed" aria-label="Playback speed"><option value="0.1">0.1×</option><option value="0.25" selected>0.25×</option><option value="0.5">0.5×</option><option value="1">1×</option></select><i data-lucide="chevron-down"></i></label>
         </div>
         <section id="joint-status" aria-label="Joint capacity">
-          <button id="capacity"></button>
+          <button id="capacity" disabled>Joint limits · —</button>
           <label class="check"><input type="checkbox" id="preview"> Inspect requested motion</label>
         </section>
         <section class="obstacle" aria-label="Obstacle">
-          <button id="passage"></button>
+          <button id="passage">Obstacle clearance · —</button>
           <div class="opacity-control">
             <label for="obstacle-opacity">Obstacle opacity</label>
             <input id="obstacle-opacity" type="range" min="0" max="100" value="100">
@@ -90,7 +90,7 @@
           <div class="truck-summary">
             <div>Side travel <b id="side-travel"></b></div>
             <div>Wheel gap <b id="wheel-gap"></b></div>
-            <button id="clearance" title="Seek to the smallest wheel-to-deck gap"><span></span><b></b></button>
+            <button id="clearance" title="Seek to the smallest wheel-to-deck gap"><span>Min run gap</span><b></b></button>
             <button id="bite" hidden></button>
           </div>
         </section>
@@ -154,7 +154,7 @@
           <div id="guide" hidden><div class="sliders" id="guide-scales"></div></div>
           <div id="catching" hidden><div class="sliders" id="catching-scales"></div></div>
           <div id="conditions" hidden>
-            <div class="goal-key"><b>Kickflip</b><span>Mode</span><span id="goal-results">Recorded</span></div>
+            <div class="goal-key"><b>Kickflip</b><span>Mode</span><span id="goal-results">Result</span></div>
             <div id="flick-conditions">
               <h3>Flick contact</h3>
               <p>Prefer the knee ahead of the outer toe under pressure. Recorded at peak load.</p>
@@ -190,8 +190,15 @@
         </section>
       </aside>
     </div>
-    <section class="panel result" aria-label="Board response" id="response"></section>
-    <section class="panel analysis" id="solution" aria-labelledby="solution-title">
+    <section class="panel result" aria-label="Board response" id="response">
+      <div>First contact<strong></strong></div>
+      <div>Roll<strong></strong></div>
+      <div>Pitch<strong></strong></div>
+      <div>Yaw<strong></strong></div>
+      <div>Peak deck center<strong></strong></div>
+      <div>Peak air force<strong></strong></div>
+    </section>
+    <section class="panel analysis" id="solution" aria-labelledby="solution-title" aria-busy="true">
       <h2 id="solution-title"><i data-lucide="activity"></i>Solution</h2>
       <div class="measurements">
         <div>
@@ -199,8 +206,8 @@
           <div id="chart"></div>
           <div class="legend">Downward push (N) <span>Elapsed time (ms)</span></div>
           <div id="curve-key"></div>
-          <div class="scale-key"><span id="handoff"></span><span id="compressed">Compressed time</span></div>
-          <h3 id="position-label"></h3>
+          <div class="scale-key"><span id="handoff" hidden></span><span id="compressed" hidden>Compressed time</span></div>
+          <h3 id="position-label">Takeoff positions</h3>
           <div id="estimates"></div>
         </div>
         <div>
@@ -209,7 +216,7 @@
           <table id="work-table" aria-label="Estimated skater energy by phase in joules">
             <thead><tr><th>Phase</th><th>Left</th><th>Right</th><th>Total</th></tr></thead>
             <tbody></tbody>
-            <tfoot></tfoot>
+            <tfoot><tr><th scope="row">Run total</th><td>—</td><td>—</td><td>—</td></tr></tfoot>
           </table>
         </div>
         <div>
@@ -228,7 +235,7 @@
         </div>
       </div>
     </section>
-    <section class="timeline panel"><h2><i data-lucide="list-ordered"></i>Trick breakdown</h2><div id="sequence"></div></section>
+    <section class="timeline panel"><h2><i data-lucide="list-ordered"></i>Trick breakdown</h2><div id="sequence"><p>Waiting for recorded events…</p></div></section>
     <footer><span class="status"></span><span id="engine">Initializing</span><span>Physics estimates only, not measured coaching advice.</span></footer>
   </main>
   <dialog aria-labelledby="notes-title">
@@ -236,6 +243,7 @@
     <h2 id="notes-title">Model notes</h2>
     <p>These are approximate inputs for one possible trajectory, not measured technique or coaching advice. The skater is 155 cm and 40 kg. The board travels nose first on smooth ground. Regular leads with the left foot. Goofy leads with the right, mirroring the same motion and loads. Foot edits follow the front and back roles.</p>
     <p>Choose a Setup phase to inspect and edit it. Roll-in sets the stance, approach and wind. Pop, Scoop or Jump sets the launch. The ollie uses Sliding and a rear-foot return under Catching. Flips use Flicking, then Catching. On shove-its the guide foot counters the Scoop at the same time. A hippie jump goes straight from Jump to Landing. Roll-away sets how quickly the skater stands back up.</p>
+    <p>You can edit Setup during the first solve. The board appears as soon as WebGPU is ready. Shoe motion and measurements come from the completed run.</p>
     <p>Edits across phases apply together on Solve. Scrubbing changes playback and the Solution readings, not which inputs you’re editing. Until you solve, they show the last run. Reset inputs leaves changes pending. Switching tricks keeps pending edits with their trick. Find softest landing setup applies all pending edits if it finds a supported landing.</p>
     <p>Optimize stance compares complete attempts, including the current stance. It varies only takeoff coordinates and angles still at their preset values. It keeps the landing, push settings and limits unchanged. Candidates must perform the trick, clear the obstacle and roll away with grip and reach, retaining at least 90% of the starting run’s support margin. The lowest estimated energy among those tested wins; the search is local. A successful search applies pending edits and updates playback.</p>
     <h3>Kickflip conditions</h3>

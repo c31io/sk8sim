@@ -48,8 +48,9 @@ export function conditionEditor(edit,inspect) {
     slider.disabled=mode.value==='auto';
     slider.style.setProperty('--progress',`${100*(slider.value-slider.min)/(slider.max-slider.min)}%`);
     target.value=slider.disabled ? '—' : mm(value);
-    const valueReached=measurement(i);
-    actual.textContent=valueReached==null ? 'Not reached' : mm(valueReached);
+    const valueReached=model && measurement(i);
+    actual.textContent=!model ? '—' : valueReached==null ? 'Not reached' : mm(valueReached);
+    button.disabled=!model;
     button.setAttribute('aria-pressed',i===selected);
   }
   function side(foot=0) { return model.settings.hand<0 ? 1-foot : foot; }
@@ -61,6 +62,11 @@ export function conditionEditor(edit,inspect) {
   }
   function peakTime() { return model.pulses.find(p=>p.onset!==undefined)?.peak; }
   function setEvent() {
+    if (!model) {
+      event.disabled=true;
+      event.textContent='Waiting for measurements…';
+      return;
+    }
     const {key}=goals[selected];
     time=key==='loaded' ? peakTime() : key ? model.flickTime : model.landing && model.land;
     event.disabled=time==null || time>model.finish;
@@ -155,7 +161,7 @@ export function conditionEditor(edit,inspect) {
     draw,
     show(phase) {
       const flick=phase==='guide';
-      panel.hidden=model.trick!==2 || (!flick && phase!=='catching');
+      panel.hidden=!settings.conditions.loaded || (!flick && phase!=='catching');
       svg.setAttribute('hidden','');
       if (panel.hidden) return;
       panel.querySelector('#flick-conditions').hidden=!flick;
@@ -167,9 +173,10 @@ export function conditionEditor(edit,inspect) {
     },
     setup(inputs,run) {
       settings=inputs; model=run;
-      results.hidden=model.trick!==2;
-      if (results.hidden) return;
+      results.hidden=model?.trick!==2;
+      if (!settings.conditions.loaded) return;
       for (const input of switches) input.checked=settings.conditions[input.name];
+      if (!model) return;
       const pop=results.querySelector('#pop-angles'), angles=model.popAngles;
       pop.hidden=!angles || model.finish<model.snap+model.popWidth;
       if (!pop.hidden) pop.textContent=`Rear push · ${angles.hip.toFixed(1)}° from hip to pad · ${angles.shin.toFixed(1)}° from shin · ${angles.vertical.toFixed(1)}° from vertical (load-weighted)`;
