@@ -66,12 +66,15 @@ function bindPatch(node,lining) {
 // plane so a high point doesn't lift the entire panel. Normal distance
 // falls off more slowly than tangential distance across the fold.
 function support(layer,p,n,height) {
+  // Measure normal separation from the current sheet, not the lining
+  // buried below it. Otherwise a raised fold loses support as it rises.
+  const base=height;
   for (let i=0;i<layer.length;i++) {
     const q=layer[i].surface;
     const x=q.x-p.x,y=q.y-p.y,z=q.z-p.z;
     const d=x*n.x+y*n.y+z*n.z;
     if (d+.009<=height) continue;
-    const gap=d+.009-(x*x+y*y+z*z-.37*d*d)/.22;
+    const gap=d+.009-(x*x+y*y+z*z-d*d+.63*(d-base)*(d-base))/.22;
     if (gap>height) height=gap;
   }
   return height;
