@@ -356,17 +356,13 @@ function breakdown(m, seek) {
           }
           phases.push([bone,'Bone',`${guide.side} leg extends along the kick, sole on the grip. ${relativeOffset(m.at(peak))}.`,peak]);
           if (peak+1<m.land) phases.push([peak+1,'Back drag',`${pop.side} foot pulls back on its outside edge. ${newtons(m.at(peak)[pop.side])} down at peak.`,Math.min(Math.round(m.catchTime+rear.width*.75),m.land)]);
-        } else if (m.trick>=4) {
-          const x=m.returns[0].point[0];
-          const rear=m.returns[1]?.grip;
-          const follow=rear ? ` ${pop.side} foot settles ${rear.plant-t} ms later without another shove.` : ` ${pop.side} foot misses the rail.`;
-          const inspect=t+Math.floor(rear ? (rear.plant-t)/2 : m.returns[0].width/2);
-          phases.push([t,'Catch',`Front (${guide.side}) foot catches ${Math.round(Math.abs(x)*1000)} mm toward the ${x>0?'nose':'tail'}.${follow}`,inspect]);
         } else {
-          const follow=m.returns[1];
-          const detail=follow ? `${guide.side} foot follows ${follow.grip.plant-t} ms later.` : `${guide.side} foot misses the rail.`;
-          const inspect=follow ? Math.floor((t+follow.grip.plant)/2) : t+m.returns[0].width/2;
-          phases.push([t,'Catch',`Back (${pop.side}) foot brakes the roll. ${detail}`,inspect]);
+          const [first,second]=m.returns, foot=m.feet[first.foot], other=m.feet[1-first.foot];
+          const lag=second?.grip ? second.grip.plant-t : null;
+          const detail=lag===null ? `${other.side} foot misses the rail.` :
+            `${other.side} foot follows ${lag} ms later for ${second.width.toFixed(1)} ms.`;
+          const inspect=t+Math.floor(Math.min(lag??first.width,first.width)/2);
+          phases.push([t,'Catch',`${foot.pop?'Back':'Front'} (${foot.side}) foot brakes for ${first.width.toFixed(1)} ms. ${detail}`,inspect]);
         }
       }
     } else phases.push([m.snap+m.popWidth,'Release','No wood strike. No guide stroke.']);

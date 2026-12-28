@@ -176,6 +176,35 @@ function slideDrive(m,p,shoes) {
   return {path,basis,end};
 }
 
+// Order is a discrete variable. Try both before linearizing the leg
+// constraints: a missed foot has no differentiable support stencil.
+// Rank actual reachable board shots by impulse effort and the mismatch
+// the rider would have to absorb at wheel contact.
+function brakingSeed(seed,shove,sign,offset,evaluate) {
+  const shot={...seed}, f={};
+  let best,score=Infinity;
+  for (let i=0;i<2;i++) for (let front=16;front<=40;front+=8) for (let rear=16;rear<=40;rear+=8) {
+    shot.first=i;
+    shot.frontWidth=front;
+    shot.rearWidth=rear;
+    const m=evaluate(shot);
+    if (!m.wheels || m.margin<0 || m.catchTime===null || !m.returns[1]?.grip || m.obstacle.clearance===null) continue;
+    m.at(m.land-1,f);
+    // Integral of F² for a half sine, relative to 400 N for 40 ms.
+    let cost=0;
+    for (const {width,force} of m.returns)
+      cost+=width*(force[0]**2+force[1]**2+force[2]**2)/(2*40*400**2);
+    cost+=((m.roll-(shove ? 0 : sign*2*Math.PI))/.09)**2+(m.pitch/.07)**2+
+      ((m.yaw-(shove ? sign*Math.PI : 0))/.06)**2+(f.lx/.04)**2+(f.ly/.08)**2+(f.lz/.3)**2+
+      ((f.x-f.riderX)/.035)**2+((f.z-f.riderZ-offset)/.025)**2+
+      ((f.vx-f.riderVx)/.3)**2+((f.vz-f.riderVz)/.15)**2+Math.max(0,-m.obstacle.clearance/.01)**2;
+    cost+=(m.at(m.catchTime,f).vy/.5)**2;
+    if (cost<score) { best={...shot}; score=cost; }
+  }
+  if (!best) throw new Error('No reachable two-shoe braking stroke over the wheels');
+  return best;
+}
+
 // The airborne impulses initialize a rideable trajectory. Fit a velocity
 // drive for the outer toe on a kickflip or the rear toe on a shove.
 export function spinFlight(trick,seed,evaluate) {
@@ -183,11 +212,14 @@ export function spinFlight(trick,seed,evaluate) {
   // The board lands heel-side on FS, toe-side on BS. Its target is
   // independent of how far off center the rear shoe starts the scoop.
   const landingOffset=shove ? -sign*.025 : 0;
+  seed=brakingSeed(seed,shove,sign,landingOffset,evaluate);
   const commands={...seed}, controls=[];
   function vary(key,scale,lo=-8,hi=8) {
     const value=key==='forward' ? seed.guide*seed.forward : seed[key];
     controls.push({key,value,scale,lo,hi});
   }
+  vary('frontWidth',2,12,60);
+  vary('rearWidth',2,12,60);
   vary('guide',.025,.1);
   if (!kick) {
     vary('forward',.04,0);
@@ -231,11 +263,12 @@ export function spinFlight(trick,seed,evaluate) {
   }
   const freeTilt=trick>=3;
   if (freeTilt) {
-    // Use the interior of the descent, leaving the last fifth free of
-    // commanded pressure before the wheels supply their own reaction.
+    // Start in the interior of descent. Refine the duration subject
+    // to finishing before the wheels supply their own reaction.
     const [a,b]=initial.returns;
     const stop=Math.max(a.grip.plant+a.width,b.grip.plant+b.width);
     commands.holdWidth=.8*(initial.land-stop);
+    controls.push({key:'holdWidth',value:commands.holdWidth,scale:8,lo:12,hi:initial.land-stop});
     for (const key of ['frontToe','frontHeel','rearToe','rearHeel']) {
       controls.push({key,value:0,scale:.02,lo:0,hi:2});
       commands[key]=0;
@@ -252,6 +285,7 @@ export function spinFlight(trick,seed,evaluate) {
     }
   }
   const body=evaluate(commands,true), {settings}=body;
+  if (!body.landing || !body.returns[1]?.grip) throw new Error('Braking stroke did not leave a rideable landing');
   const first=body.pulses.findIndex(p=>p.strike);
   const origin=phases.length*first;
   const f={}, state={}, effort=[];
@@ -265,7 +299,7 @@ export function spinFlight(trick,seed,evaluate) {
     effort.length=0;
     for (const p of strokes) for (const u of phases) {
       reference.joints.read(reference.strike+p.start+p.width*u-.25,p.foot,state);
-      const weight=freeTilt ? Math.sqrt(p.width/24) : 1;
+      const weight=p.hold ? Math.sqrt(p.width/24) : 1;
       effort.push(weight*Math.hypot(1,state.kneeSpeed/settings.kneeSpeed)/settings.kneeTorque);
       if (shove || p!==strokes[0])
         effort.push(weight*Math.hypot(1,state.ankleSpeed/settings.ankleSpeed)/settings.ankleTorque);
@@ -410,7 +444,7 @@ export function spinFlight(trick,seed,evaluate) {
     // absorb. The approach to that catch is free, including at release.
     if (moments) r.push(f.riderLx/.12,f.riderLy/.12,f.riderLz/.20,
       (f.x-f.riderX)/.025,(f.z-f.riderZ)/.015);
-    r.push(f.vy/(shove ? .008 : .32));
+    r.push(f.vy/.32);
     if (!freeTilt) {
       // No separate descent stroke: favor catching over the trucks so
       // neither shoe has to shift for the landing impulse.
@@ -443,7 +477,7 @@ export function spinFlight(trick,seed,evaluate) {
         dz=p.point[2]-p.grip.z-(ref.point[2]-ref.grip.z)+length*(Math.cos(b)-Math.cos(a));
       }
       let flex,bend,bank;
-      const duration=p.onset!==undefined ? Math.sqrt(p.width/24) : 1;
+      const duration=p.onset!==undefined || p.grip && !p.hold ? Math.sqrt(p.width/24) : 1;
       for (const u of phases) {
         const t=m.strike+p.start+u*p.width;
         const [gap,limit,knee,ankle,q,b,h,plantar,banking,twist]=optimizer.leg(knot++,p.onset!==undefined ? t-.25 : t,u,!trial && !pass,dx,dz);
@@ -451,7 +485,7 @@ export function spinFlight(trick,seed,evaluate) {
         // The rolling edge can load the weak axes even with a short
         // resultant lever. Retain the independent raw torque stop.
         if (!shove && i===first) r.push(plantar*duration,banking*duration,twist*duration);
-        else r.push(ankle*effort[index++]);
+        else r.push(ankle*effort[index++]*duration);
         r.push(Math.max(0,Math.abs(knee)-settings.kneeTorque)/10,Math.max(0,ankle-settings.ankleTorque)/5,
           slip(p,u,at(t-.25,f))/2);
         if (flex!==undefined) {

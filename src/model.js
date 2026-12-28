@@ -218,21 +218,22 @@ function experiment(solve,trick,settings,commands,drive) {
         stroke.rampOut=commands.rampOut;
       }
     }
-    if (commands.scoop && catchScale>0) {
-      for (const i of [1-pop,pop]) {
-        const z=-settings.landing[i].z;
-        const front=i!==pop;
+    // Build in order of arrival, but keep the controls attached to the
+    // physical shoe. The turning deck can reach either foot first.
+    if (catchScale>0 && commands.first!=null) for (let j=0;j<2;j++) {
+      const i=j ? 1-commands.first : commands.first;
+      const front=i!==pop, width=front ? commands.frontWidth : commands.rearWidth;
+      if (commands.scoop) {
         const across=front ? commands.frontPressure : commands.backPressure;
-        const stroke=airbornePush(returns,i,null,front ? 37 : 20,0,z+across,(front ? commands.front : commands.back)*catchScale,
-          front ? commands.frontX*catchScale : 0,front ? commands.frontZ*catchScale : 0);
+        const stroke=airbornePush(returns,i,null,width,0,across-settings.landing[i].z,
+          (front ? commands.front : commands.back)*catchScale,front ? commands.frontX*catchScale : 0,
+          front ? commands.frontZ*catchScale : 0);
         stroke.passive=!front;
         stroke.brakeRadius=padRadius;
+      } else {
+        airbornePush(returns,i,null,width,0,front ? commands.frontZ : commands.rearZ,
+          (front ? commands.front : commands.rear)*catchScale,0,(front ? commands.frontSide : commands.rearSide)*catchScale);
       }
-    } else if ((trick===2 || trick===3) && catchScale>0) {
-      airbornePush(returns,pop,null,24,0,commands.rearZ,
-        commands.rear*catchScale,0,commands.rearSide*catchScale);
-      airbornePush(returns,1-pop,null,20,0,commands.frontZ,
-        commands.front*catchScale,0,commands.frontSide*catchScale);
     }
     // Two nonnegative loads per pad give both total pressure and roll
     // authority even at zero preload. Combine them into one resultant
@@ -334,13 +335,13 @@ function meetShoe(push,p,time,strike,settings,shove,rider) {
   return true;
 }
 
-// Estimate braking distance from the current roll rate and the first
-// moment of the two half-sine impulses. For planning only, assume the
-// guide joins at peak rear load. Its actual contact is solved separately.
-function flipEntry(result,rear,guide) {
-  const a=rear.force[1]*rear.width, b=guide.force[1]*guide.width;
-  const lead=(rear.width+guide.width*b/(a+b))/2;
-  const rail=rear.point[2], f={};
+// Predict when the second pad will be within tread reach. Its actual
+// interception uses the board re-integrated under the first shoe.
+const padReach=.006;
+function flipEntry(result,first,second) {
+  const a=first.force[1]*first.width, b=second.force[1]*second.width;
+  const distance=Math.asin(Math.min(1,padReach/Math.abs(second.point[2])));
+  const rail=first.point[2], f={};
   let inverted=false, previous=0;
   for (let t=result.release;t<result.land;t++) {
     result.at(t,f);
@@ -349,15 +350,17 @@ function flipEntry(result,rear,guide) {
     if (upright(f)<0) inverted=true;
     if (!inverted || upright(f)<Math.cos(catchTilt) || Math.abs(f.yaw)>.5) continue;
     if (f.roll*rail<0 || rate*rail>=0 || f.lx*rail>=0) return null;
+    const eta=Math.max(0,Math.abs(f.roll)-distance)/Math.abs(rate);
+    const lead=(a*.5*first.width+b*(.5*second.width+eta))/(a+b);
     if (Math.abs(f.roll)<=Math.abs(rate)*lead) return t;
   }
   return null;
 }
 
-// The guide has already leveled the deck on the rise. Intercept the
-// incoming truck on the forefoot near the apex, leaving room to brake.
-function shoveEntry(result,guide,shoe) {
-  const span=.165*shoe, dt=guide.width/1000;
+// Intercept a moving truck within a forefoot's width, when the vertical
+// velocity can change sign during the braking stroke.
+function shoveEntry(result,first,shoe) {
+  const span=.165*shoe, dt=first.width/1000;
   const f=result.at(result.release);
   for (let t=result.release;t<result.land;t++) {
     result.at(t,f);
@@ -395,9 +398,8 @@ function intercept(run,result,config,settings) {
   if (f.gap<.035 || !meetShoe(first,f,time,strike,settings,shove,run.rider)) return null;
   const pulses=[...config.pulses,first];
   run.catchAt(pulses,time,land);
-  // The rear foot can settle when the truck reaches the narrower pad
-  // under the ball. Do not schedule a second stroke off the front pulse.
-  // On flips the second shoe waits for the low rail to rise.
+  // The next shoe needs the narrower pad under the ball over a truck
+  // or the rising rail. A missed interception leaves just one shoe.
   for (let t=time+1;t<land;t++) {
     run.at(t,f);
     if (f.gap<=0 || upright(f)<Math.cos(catchTilt)) break;
@@ -406,7 +408,7 @@ function intercept(run,result,config,settings) {
       if (Math.abs(Math.sin(f.yaw))*axleX>.095*settings.shoe) continue;
     } else {
       if (f.lx*second.point[2]>=0) break;
-      if (Math.sin(f.roll)*second.point[2]>.006) continue;
+      if (Math.sin(f.roll)*second.point[2]>padReach) continue;
     }
     if (meetShoe(second,f,t,strike,settings,shove,run.rider)) {
       pulses.push(second);
@@ -772,6 +774,7 @@ export async function loadModel(bytes,ollieSearch) {
         else search=solve(config,true);
         const model=assemble(config,baseline,{articulate,run:search});
         model.obstacle=obstacleClearance(model);
+        if (!commands.landing) model.margin=supportMargin(model.at(model.land));
         return model;
       });
       spinPlans.set(trick,{aims:aims?.slice(),loaded,activation,reach,sliding,legPop,fit});
