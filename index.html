@@ -121,6 +121,9 @@
             <div class="group" id="poses" role="group" aria-label="Foot placement phase"></div>
             <p></p>
             <div id="positions"></div>
+            <button id="optimize-stance">Optimize stance</button>
+            <p id="stance-status" role="status"></p>
+            <p>Tests nearby takeoff positions and angles. Keeps your edits and applies the lowest-effort supported run it finds.</p>
           </div>
           <div id="drives" hidden>
             <div id="bushings"></div>
@@ -182,6 +185,7 @@
     <h2 id="notes-title">Model notes</h2>
     <p>These are approximate inputs for one possible trajectory, not measured technique or coaching advice. The skater is 155 cm and 40 kg. The board travels nose first on smooth ground. Regular leads with the left foot. Goofy leads with the right, mirroring the same motion and loads. Foot edits follow the front and back roles.</p>
     <p>Edit Foot setup, Inputs &amp; air or kickflip Conditions, then select Solve to apply the changes together. Until then, playback and measurements show the last solved run. Reset inputs leaves changes pending. Switching tricks keeps pending edits with their trick. Find softest landing setup automatically applies all pending edits and updates playback if it finds a supported landing.</p>
+    <p>Optimize stance compares complete attempts, including the current stance. It varies only takeoff coordinates and angles still at their preset values. It keeps the landing, push settings and limits unchanged. Candidates must perform the trick, clear the obstacle and roll away with grip and reach, retaining at least 90% of the starting run’s support margin. The lowest estimated energy among those tested wins; the search is local. A successful search applies pending edits and updates playback.</p>
     <h3>Kickflip conditions</h3>
     <p>Select a measurement to seek to it. The solid dot is the result; the dashed line and ring show the target. Drag along the measurement axis or use the slider. Auto removes the goal. Preferred trades it against the other objectives. Fixed tests a required value, not a guarantee that the attempt will work.</p>
     <p>Positive lead means the knee is ahead of the outside toe along the original travel direction. Loaded lead is an optional technique preference, not a joint limit. The fit weighs the squared distance from the target in proportion to the guide foot’s downward force during the flick. The preference ends when pressure disappears. Changing it refits the reference stroke and catch. The recorded value is measured at peak downward force, not averaged over the slide.</p>

@@ -487,7 +487,6 @@ async function init() {
     view.setView(flick ? 'Side' : 'Top');
   });
   view.setConditions(conditions.draw);
-  const defaultShares=[];
   let model, curve, phase, momenta, frame = 0, ms = 0, previous, landed=false, canEditLanding=false;
   const slider = $('#time');
   const sounds=boardSounds($('#sound'));
@@ -599,9 +598,7 @@ async function init() {
     }
     const stiffness=slider('#bushings','Bushing stiffness',settings,'stiffness',' N·m/rad',1,5,400,5);
     $('#stock').onclick=()=>{stiffness.value=stockStiffness;stiffness.oninput();};
-    defaultShares[trick]??=(model??initial).share;
-    settings.share??=defaultShares[trick];
-    slider('#push-inputs','Front drive share',settings,'share','%',100,10,90,.1);
+    slider('#push-inputs','Front drive share',settings,'share','%',100,10,90,.1,model??initial);
     slider('#push-inputs','Along-track push',settings,'travelScale','%',100,0,140);
     if (trick) {
       slider('#push-inputs','Pop scale',settings,'popScale','%',100,0,140);
@@ -615,18 +612,20 @@ async function init() {
     $('#wind').hidden=!settings.air;
   }
   const solve=$('#solve'), solveStatus=$('#solve-status');
+  const optimize=$('#optimize-stance'), stanceStatus=$('#stance-status');
   function updateActions() {
     const busy=nav.hasAttribute('aria-busy');
-    fit.disabled=busy;
+    fit.disabled=optimize.disabled=busy;
     solve.disabled=busy || !drafts[trick];
     solveStatus.textContent=busy ? 'Solving…' : drafts[trick] ? 'Pending edits' : '';
   }
   function edited(group) {
     drafts[trick]={settings,group};
-    fitStatus.textContent='';
+    fitStatus.textContent=stanceStatus.textContent='';
     updateActions();
   }
   solve.onclick=()=>setup(trick,structuredClone(settings),drafts[trick]);
+  optimize.onclick=()=>setup(trick,structuredClone(settings),drafts[trick],'stance');
   $('#air').onchange=e=>{ settings.air=e.target.checked; $('#wind').hidden=!settings.air; edited(); };
   $('#activation').onchange=e=>{ settings.conditions.activation=e.target.checked; edited(); };
   $('#revert').onclick=()=>{
@@ -647,12 +646,9 @@ async function init() {
     const candidate={...settings};
     for (let k=5;k<=400;k+=5) {
       candidate.stiffness=k;
-      const run=await simulate(trick,candidate,true);
+      const supported=await simulate(trick,candidate,'spring');
       if (request!==original || draft!==drafts[trick]) return;
-      const roll=trick===2 ? -2 : trick===3 ? 2 : 0;
-      const yaw=trick<4 ? 0 : trick===4 ? 1 : -1;
-      if (run.landing && run.balanceLost===undefined && run.trucks.bite===null && run.trucks.clearance>=.001 &&
-          Math.abs(run.roll-roll*Math.PI)<Math.PI/6 && Math.abs(run.yaw-yaw*Math.PI)<Math.PI/6) {
+      if (supported) {
         const slider=$('#bushings input');
         slider.value=k;
         slider.oninput();
@@ -677,15 +673,28 @@ async function init() {
     setDisplay('Legs');
     skip(t);
   };
-  async function setup(target,inputs,draft) {
-    const id=++request;
+  async function setup(target,inputs,draft,action='solve') {
+    const id=++request, search=action==='stance';
+    stanceStatus.textContent=search ? 'Comparing takeoff stances…' : '';
     fitStatus.textContent='';
     nav.setAttribute('aria-busy','true');
     updateActions();
     showSolve(target);
     try {
-      const bounded=await simulate(target,inputs);
-      if (id!==request) return;
+      const result=await simulate(target,inputs,action);
+      if (id!==request || (search && draft!==drafts[target])) return;
+      if (search) {
+        if (!result) {
+          stanceStatus.textContent='No tested stance cleared and rolled away within grip and joint limits.';
+          return;
+        }
+        const {initialEnergy,energy}=result;
+        inputs=result.settings;
+        settings=structuredClone(inputs);
+        stanceStatus.textContent=initialEnergy===null ? `Supported roll-away · ${joules(energy)}` :
+          initialEnergy===energy ? `Current stance was best · ${joules(energy)}` :
+          `Estimated effort: ${joules(initialEnergy)} → ${joules(energy)}`;
+      }
       const switching=target!==trick;
       setups[target]=inputs;
       // Edits made while the worker was running belong to the next solve.
@@ -694,9 +703,11 @@ async function init() {
         trick=target;
         settings=drafts[trick]?.settings ?? structuredClone(inputs);
       }
-      present(bounded,draft?.group,switching);
+      present(search ? result.model : result,search ? undefined : draft?.group,switching);
+      if (search) controls();
     } catch (error) {
       if (id===request) {
+        if (search) stanceStatus.textContent='';
         displayStatus.textContent=`Could not simulate ${tricks[target]}: ${error.message}`;
       }
     } finally {

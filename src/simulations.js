@@ -18,18 +18,20 @@ export function simulations() {
       queued=null;
     }
     if (error) return reject(error);
-    if (input.test) return resolve(result);
-    const model=playback(result);
-    cache.set(input.trick,{key,model});
-    resolve(model);
+    if (input.action==='spring' || !result) return resolve(result);
+    const {recording,settings,initialEnergy,energy}=result;
+    const model=playback(recording);
+    const solvedKey=settings ? JSON.stringify([input.trick,settings,'solve']) : key;
+    cache.set(input.trick,{key:solvedKey,model});
+    resolve(settings ? {model,settings,initialEnergy,energy} : model);
   };
   worker.onerror=event=>{
     active?.reject(event.error ?? new Error(event.message));
     queued?.reject(event.error ?? new Error(event.message));
     active=queued=null;
   };
-  return (trick,settings,test=false)=>{
-    const key=JSON.stringify([trick,settings,test]);
+  return (trick,settings,action='solve')=>{
+    const key=JSON.stringify([trick,settings,action]);
     if (queued?.key===key) return queued.promise;
     if (queued) {
       queued.resolve(null);
@@ -38,7 +40,7 @@ export function simulations() {
     const cached=cache.get(trick);
     if (cached?.key===key) return Promise.resolve(cached.model);
     if (active?.key===key) return active.promise;
-    const job={input:{trick,settings,test},key,...Promise.withResolvers()};
+    const job={input:{trick,settings,action},key,...Promise.withResolvers()};
     if (active) queued=job;
     else start(job);
     return job.promise;
