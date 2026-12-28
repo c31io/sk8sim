@@ -4,6 +4,7 @@ import { existsSync } from 'node:fs';
 import { loadModel, preset, tricks, supportMargin } from '../src/model.js';
 import { dynamics } from '../src/dynamics.js';
 import { playback, recordRun } from '../src/playback.js';
+import { optimize } from '../src/optimize.js';
 import { checkMotionQuality, checkOutcome } from './motion.js';
 import { channels } from '../src/actuation.js';
 import { axleX, boltOffset, halfWidth, innerBolt, mount, outerBolt, profile, railWidth } from '../src/geometry.js';
@@ -295,6 +296,13 @@ assert.ok(riderWind.riderVz>0 && riderWind.riderVz<8,'drag accelerates the rider
 near(Math.hypot(riderWind.riderLx,riderWind.riderLy,riderWind.riderLz),0);
 const rest=solve({velocity:[0,0,0],duration:200}).at(200);
 near(rest.y,.082,.0002); near(rest.vy,0,.001);
+// A sustained load over the rear bolts is not an impact, even when
+// its unconstrained impulse would exceed the restitution threshold.
+const loadedRear=solve({density:0,velocity:[0,0,0],duration:60,
+  pulses:[{point:[-mount,.024,0],force:[0,-1200,0],start:5,width:55,flat:true}]});
+for (let t=5;t<60;t++) near(loadedRear.at(t).vy,0,.005);
+const dropped=solve({density:0,gravity:0,velocity:[0,-2,0],duration:1});
+near(dropped.at(0).vy,.12*2,.01);
 console.log('Free fall, linear/angular impulse, angular momentum, rest contact and relative wind passed.');
 
 // Inversion exchanges the grip and graphic sides. Test the solid
@@ -382,8 +390,7 @@ function checkMotion(m,id) {
       if (loaded || t<=m.snap || t>=m.land) assert.ok(gap<.008,`${label}: unsupported sole, gap ${gap}`);
       const fx=f[side+'ForceX'],fz=f[side+'ForceZ'];
       if (t>=m.land) assert.ok(Math.hypot(fx,fz)<=.8*f[side]+1e-6,`${label}: landing friction`);
-      if (t>=m.snap && t<m.snap+m.popWidth && (!m.trick || t<=m.strike))
-        assert.ok(Math.abs(fx)<=.8*f[side]+1e-6,`${label}: takeoff friction`);
+      if (t<m.snap) assert.ok(Math.hypot(fx,fz)<=.8*f[side]+1e-6,`${label}: approach friction`);
       if (!f[side] && !fx && !fz) continue;
       // A driven slide is constrained in the local contact plane.
       // On a rotating kick its normal is not the world vertical.
@@ -485,6 +492,31 @@ const presets=tricks.map((id,trick)=>{
   return m;
 });
 const proofJump=presets[0];
+{
+  // Start above the economical push, with a manually turned front shoe.
+  const s=preset(0);
+  s.drive+=8;
+  s.feet[0].angle++;
+  const original=structuredClone(s);
+  let initial, calls=0;
+  const best=optimize((...args)=>{
+    const m=attempt(...args);
+    if (++calls===1) initial={impulse:m.jumpImpulse,margin:m.landing.margin,clearance:m.obstacle.clearance};
+    return m;
+  },0,s,'launch');
+  assert.deepEqual(s,original);
+  assert.ok(calls<=8 && best.energy<best.initialEnergy);
+  assert.deepEqual({...best.settings,drive:s.drive},s,'launch must leave unrelated controls alone');
+  const winner=playback(best.recording);
+  checkOutcome(winner);
+  checkOutcome(winner.goofy);
+  near(winner.joints.energy(winner.finish,0)+winner.joints.energy(winner.finish,1),best.energy);
+  assert.equal(winner.settings.drive,best.settings.drive);
+  assert.ok(winner.jumpImpulse<initial.impulse && winner.jumpImpulse===winner.goofy.jumpImpulse);
+  assert.ok(winner.landing.margin>=.9*initial.margin && winner.obstacle.clearance>=Math.min(.006,initial.clearance));
+  s.motors[0]={hip:0,knee:0,ankle:0};
+  assert.equal(optimize(attempt,0,s,'launch'),null,'an unsupported launch cannot win on energy');
+}
 // Choose a capacity between measured demands, not one calibrated to
 // the timing or amplitude of a particular landing pulse.
 const ankle={}, demandPeak=[0,0];
@@ -502,8 +534,8 @@ for (const z of [-railWidth,railWidth]) {
   assert.ok(gap>0,'same-rail landing must not bite');
 }
 for (let k=5;k<stockStiffness;k+=5) {
-  assert.ok(railLanding(proofJump,k,railWidth)<=0 || railLanding(proofJump,k,-railWidth)<=0,
-    `${k} N·m/rad already clears both rails`);
+  const left=railLanding(proofJump,k,railWidth),right=railLanding(proofJump,k,-railWidth);
+  assert.ok(left<=0 || right<=0,`${k} N·m/rad already clears both rails`);
 }
 const soft=preset(0);
 soft.stiffness=50;
@@ -681,17 +713,36 @@ function checkMomentum(m,id) {
     peak=Math.max(peak,delta.length());
     count++;
   }
-  const rms=Math.sqrt(squared/count), bias=sum.length()/count;
-  console.log(`${id}: flight momentum error ${rms.toFixed(3)} RMS, ${bias.toFixed(3)} net, ${peak.toFixed(3)} peak kg·m²/s`);
+  const rms=Math.sqrt(squared/count), integral=sum.length()*.001;
+  console.log(`${id}: flight momentum error ${rms.toFixed(3)} RMS, ${peak.toFixed(3)} peak kg·m²/s, ${integral.toFixed(4)} kg·m² integrated`);
   // Bound accumulated error (kg·m²) as well as brief local spikes.
   // A high instantaneous residual must not persist through the jump.
-  assert.ok(rms<.50 && sum.length()*.001<.12 && peak<7,`${id}: uncompensated body rotation`);
+  assert.ok(rms<.50 && integral<.12 && peak<7,`${id}: uncompensated body rotation`);
 }
 function pitchMoment(f) {
   let pitch=0;
   for (const side of ['left','right'])
     pitch+=(f.x+f[side+'PointX']-f.riderX)*f[side]+(f.y+f[side+'PointY']-f.riderY)*f[side+'ForceX'];
   return pitch;
+}
+
+// Measure only the part of each 1 ms change that immediately reverses.
+// A rapid but monotonic release is not chatter. Stop before wood impact.
+function checkDrive(m,id) {
+  const off=Math.ceil(Math.max(...m.motors.map(l=>l.off)));
+  let peak=0, a=m.at(0), b=m.at(1), c={};
+  function reversal(x,y,z) {
+    if ((y-x)*(z-y)<0) peak=Math.max(peak,Math.min(Math.abs(y-x),Math.abs(z-y)));
+  }
+  for (let t=2;t<=off;t++) {
+    m.at(t,c);
+    reversal(a.left,b.left,c.left);
+    reversal(a.right,b.right,c.right);
+    reversal(a.left+a.right,b.left+b.right,c.left+c.right);
+    const old=a; a=b; b=c; c=old;
+  }
+  assert.ok(peak<.05*weight,`${id}: ${peak} N takeoff force reversal in 1 ms`);
+  return peak;
 }
 
 function checkPreset(m,id) {
@@ -701,6 +752,7 @@ function checkPreset(m,id) {
   near(setup.left+setup.right,weight,.01);
   near(pitchMoment(setup),0,.01);
   checkReactions(m,id);
+  const reversal=checkDrive(m,id);
   if (trick) checkThrust(m,id);
   checkMomentum(m,id);
   checkMotion(m,id);
@@ -751,7 +803,8 @@ function checkPreset(m,id) {
   }
   near(impact,-m.riderMass*f.riderVy,.05);
   console.log(`${id}: cleared by ${(m.obstacle.clearance*1000).toFixed(1)} mm, rotation error ${error.toFixed(2)}°, `+
-    `minimum support ${(1000*margin).toFixed(1)} mm, wheel gap ${(1000*m.trucks.clearance).toFixed(2)} mm.`);
+    `minimum support ${(1000*margin).toFixed(1)} mm, wheel gap ${(1000*m.trucks.clearance).toFixed(2)} mm, `+
+    `peak takeoff force reversal ${reversal.toFixed(2)} N.`);
 }
 const low=preset(1);
 low.popScale=0;
@@ -817,16 +870,21 @@ console.log(`BS shove-it: largest displayed grip change ${maxStep.toFixed(2)}° 
   near(ratio,.8,1e-6);
 }
 {
-  // A zero-distance preference is not Auto.
+  // Auto can already be close to zero. Compare the two requested goals
+  // against one another, not against an unconstrained stroke.
   const s=preset(2);
-  const control=presets[2];
   s.conditions.loaded={mode:'preferred',target:0};
   const neutral=attempt(2,s);
-  assert.ok(neutral.landing && Math.abs(neutral.loadedLead)<Math.abs(control.loadedLead));
+  checkOutcome(neutral,'Neutral loaded lead');
+  checkFlick(neutral);
+  checkMotionQuality(neutral,'Neutral loaded lead');
+  assert.notEqual(neutral.loadedLead,presets[2].loadedLead,'zero preference is not Auto');
   s.conditions.loaded.target=.03;
   const mild=attempt(2,s);
+  checkOutcome(mild,'Loaded lead');
   const error=m=>Math.abs(m.loadedLead-s.conditions.loaded.target);
-  assert.ok(mild.landing && error(mild)<error(neutral),'loaded lead preference must affect the fit');
+  assert.ok(Math.abs(neutral.loadedLead)<Math.abs(mild.loadedLead) && error(mild)<error(neutral),
+    'each loaded lead preference should move the knee toward its target');
   checkFlick(mild);
   checkMotionQuality(mild,'Loaded lead');
   s.guideScale=0;
@@ -949,6 +1007,8 @@ console.log(`BS shove-it: largest displayed grip change ${maxStep.toFixed(2)}° 
     base.relaunch(m.pulses,m.snap);
     assert.deepEqual(base.at(time),original,'checkpoint lost actuator state');
     for (let i=0;i<2;i++) near(base.legs[15*i+5],m.motors[i].off);
+    const off=Math.max(...m.motors.map(l=>l.off));
+    near(m.jumpImpulse,base.legs[11]+base.legs[26]-.001*weight*off);
     for (const [i,motor] of m.motors.entries()) {
       const {hip,knee,ankle,off}=motor;
       assert.ok(hip>0 && hip<=180 && knee>0 && knee<=180 && ankle>0 && ankle<=90);
@@ -1005,7 +1065,7 @@ console.log(`BS shove-it: largest displayed grip change ${maxStep.toFixed(2)}° 
   for (const target of [.06,.09]) {
     s.conditions.loaded.target=target;
     const high=attempt(2,s);
-    assert.ok(high.landing && !high.joints.first);
+    checkOutcome(high,'Sliding loaded lead');
     checkLaminate(high,'Loaded lead',high.snap);
     checkMotionQuality(high,'Loaded lead');
   }
@@ -1100,20 +1160,18 @@ for (const trick of [4,5]) {
     {...p,motion:p.motion.map((v,i)=>i%2 ? v*.5 : v)} : p)}).at(at);
   assert.ok(Math.abs(slower.rightForceZ)<Math.abs(full.rightForceZ) && Math.abs(slower.ly)<Math.abs(full.ly),
     'slower toe sweep reduces shear and turning momentum');
-  // Without the guide counterpush the deck rolls out from under the
-  // driving toe. Peak drift speed then precedes the end of the stroke.
+  // Keep the guide's downward load but remove its counterpush. Compare
+  // to the paired stroke: tipping the deck also unloads the driving toe.
   const pulses=paired.pulses.map(p=>p.strike && !paired.feet[p.foot].pop ?
     {...p,force:[p.force[0],p.force[1],0]} : p);
   const drifting=solve({...paired,pulses});
   const direction=trick===4 ? 1 : -1;
-  let peakSpeed=0;
   const end=drifting.strike+sweep.start+sweep.width;
-  for (let t=Math.ceil(drifting.strike);t<=end;t++)
-    peakSpeed=Math.max(peakSpeed,direction*drifting.at(t,frame).vz);
   const unopposed=drifting.at(Math.ceil(end));
-  assert.ok(peakSpeed>.1 && direction*(unopposed.z-paired.centerZ)>.02,
-    'removing the guide counterpush must expose sideways drift');
-  assert.ok(unopposed.right===0,'the rear shoe cannot keep driving a deck that has rolled away');
+  assert.ok(direction*(unopposed.z-paired.centerZ)>.02 && direction*unopposed.vz>0 &&
+    direction*(drifting.at(at).vz-full.vz)>.1,'removing the guide counterpush must expose sideways drift');
+  assert.ok(full.right>0 && drifting.at(at).right===0 && unopposed.right===0,
+    'the rear shoe cannot keep driving a deck that has rolled away');
 }
 
 // A different impulse or a different grip may miss. Neither edit should
@@ -1224,6 +1282,7 @@ const lightest=Math.min(...strokes(standard).map(p=>-p.force[1]));
 for (const options of [{gridMs:60},{minimumLoad:15},{minimumLoad:Math.ceil(lightest)+1}]) {
   const refit=(await loadModel(bytes,options))(1);
   checkOutcome(refit,`Ollie ${JSON.stringify(options)}`);
+  checkMotionQuality(refit,`Ollie ${JSON.stringify(options)}`);
   if (options.minimumLoad) for (const p of strokes(refit))
     assert.ok(-p.force[1]>=options.minimumLoad,'retained a sub-threshold contact');
 }

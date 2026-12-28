@@ -2,8 +2,8 @@
 #include "geometry.h"
 
 namespace rider::slide {
-// Samples of a free shoe motor, in the translating rider frame. The
-// board integrator can replay this command without replaying the rig.
+// The planted origin is in deck coordinates. Subsequent free velocities
+// are in the translating rider frame; rotations use world axes.
 constexpr int capacity=401; // 200 ms plus the last orientation
 struct Sample { V velocity; Q rotation; };
 struct Drive {
@@ -27,7 +27,7 @@ extern "C" void slideStep(int step,int ms,const Q* rotation,const V* com,const V
                          const V* omega,double stiffness,double grip,V* point,V* force,V* normal) {
     if (!step) {
         start=ms;
-        center=drive.origin;
+        center.copy(drive.origin).applyQuaternion(*rotation).sub(*com);
     }
     const Sample& sample=drive.path[step];
     const Q& q=sample.rotation;

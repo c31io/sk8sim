@@ -29,6 +29,7 @@ bool planning,overhead,refining,ollie,flip,kick,shove;
 int pass;
 double popPhase,popAlignment,kickWidth,ready;
 bool followKnot;
+double equalityError;
 double armRise,openingWeight,popLoad,brace;
 V loadAxis,pad,acrossPush,flickForce;
 V flickCouple,flickPad;
@@ -475,7 +476,10 @@ int followGoal(int row,Link& l) {
     const V tip(toe.x*s.shoe,0,toe.z*s.shoe);
     const double weight=refining ? 10 : 4;
     auto residual=[&](Goal& goal,double error) {
-        if (refining && goal.mode==2) goal.dual+=.5*error;
+        if (refining && goal.mode==2) {
+            goal.dual+=.5*error;
+            equalityError=max(equalityError,abs(error));
+        }
         r[row]=error+goal.dual;
         scaleRows(row,row+1,weight);
         ++row;

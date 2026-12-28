@@ -11,6 +11,7 @@ import { momentumPlots } from './rider.js';
 import { effortProfile } from './effort.js';
 import { boardTrack } from './impacts.js';
 import { channels } from './actuation.js';
+import { driveRange } from './takeoff.js';
 import { stockStiffness, steering } from './trucks.js';
 
 const $ = selector => document.querySelector(selector);
@@ -134,6 +135,8 @@ function showPositions(model,landed) {
 
 const legs=['Left','Right'], motorJoints=['hip','knee','ankle'];
 function launchPeaks(model) {
+  const released=!model.driveLost && model.motors.every(m=>m.off!==null && m.off<=model.finish);
+  $('#launch-impulse').textContent=released ? `Net launch impulse: ${model.jumpImpulse.toFixed(1)} N·s` : 'Launch incomplete';
   $('#motor-peaks tbody').innerHTML=model.motors.map((motor,side)=>{
     const {off}=motor;
     // A limit stop can truncate the run before the motor peaks are known.
@@ -605,7 +608,8 @@ async function init() {
     if (positionsOnly) return;
     $('#air').checked=settings.air;
     $('#activation').checked=settings.conditions.activation;
-    for (const id of ['#motor-inputs','#bushings','#push-inputs','#wind','#capacity-controls']) $(id).replaceChildren();
+    for (const id of ['#drive','#motor-inputs','#bushings','#push-inputs','#wind','#capacity-controls']) $(id).replaceChildren();
+    slider('#drive','Drive effort',settings,'drive',' N',1,driveRange.min,driveRange.max);
     for (const [side,name] of legs.entries()) {
       const gains=settings.motors[goofy ? 1-side : side];
       for (const key of motorJoints) slider('#motor-inputs',`${name} · ${key}`,gains,key,'%',100,0,100);
@@ -631,20 +635,22 @@ async function init() {
     $('#wind').hidden=!settings.air;
   }
   const solve=$('#solve'), solveStatus=$('#solve-status');
-  const optimize=$('#optimize-stance'), stanceStatus=$('#stance-status');
+  const stance=$('#optimize-stance'), stanceStatus=$('#stance-status');
+  const launch=$('#optimize-launch'), launchStatus=$('#launch-status');
   function updateActions() {
     const busy=nav.hasAttribute('aria-busy');
-    fit.disabled=optimize.disabled=busy;
+    fit.disabled=stance.disabled=launch.disabled=busy;
     solve.disabled=busy || !drafts[trick];
     solveStatus.textContent=busy ? 'Solving…' : drafts[trick] ? 'Pending edits' : '';
   }
   function edited(group) {
     drafts[trick]={settings,group};
-    fitStatus.textContent=stanceStatus.textContent='';
+    fitStatus.textContent=stanceStatus.textContent=launchStatus.textContent='';
     updateActions();
   }
   solve.onclick=()=>setup(trick,structuredClone(settings),drafts[trick]);
-  optimize.onclick=()=>setup(trick,structuredClone(settings),drafts[trick],'stance');
+  stance.onclick=()=>setup(trick,structuredClone(settings),drafts[trick],'stance');
+  launch.onclick=()=>setup(trick,structuredClone(settings),drafts[trick],'launch');
   $('#air').onchange=e=>{ settings.air=e.target.checked; $('#wind').hidden=!settings.air; edited(); };
   $('#activation').onchange=e=>{ settings.conditions.activation=e.target.checked; edited(); };
   $('#revert').onclick=()=>{
@@ -693,9 +699,10 @@ async function init() {
     skip(t);
   };
   async function setup(target,inputs,draft,action='solve') {
-    const id=++request, search=action==='stance';
-    stanceStatus.textContent=search ? 'Comparing takeoff stances…' : '';
-    fitStatus.textContent='';
+    const id=++request, search=action!=='solve';
+    const status=action==='stance' ? stanceStatus : launchStatus;
+    fitStatus.textContent=stanceStatus.textContent=launchStatus.textContent='';
+    if (search) status.textContent=action==='stance' ? 'Comparing takeoff stances…' : 'Comparing launch efforts…';
     nav.setAttribute('aria-busy','true');
     updateActions();
     showSolve(target);
@@ -704,14 +711,14 @@ async function init() {
       if (id!==request || (search && draft!==drafts[target])) return;
       if (search) {
         if (!result) {
-          stanceStatus.textContent='No tested stance cleared and rolled away within grip and joint limits.';
+          status.textContent=`No tested ${action} cleared and rolled away within grip and joint limits.`;
           return;
         }
         const {initialEnergy,energy}=result;
         inputs=result.settings;
         settings=structuredClone(inputs);
-        stanceStatus.textContent=initialEnergy===null ? `Supported roll-away · ${joules(energy)}` :
-          initialEnergy===energy ? `Current stance was best · ${joules(energy)}` :
+        status.textContent=initialEnergy===null ? `Supported roll-away · ${joules(energy)}` :
+          initialEnergy===energy ? `Current ${action} was best · ${joules(energy)}` :
           `Estimated effort: ${joules(initialEnergy)} → ${joules(energy)}`;
       }
       const switching=target!==trick;
@@ -726,7 +733,7 @@ async function init() {
       if (search) controls();
     } catch (error) {
       if (id===request) {
-        if (search) stanceStatus.textContent='';
+        if (search) status.textContent='';
         displayStatus.textContent=`Could not simulate ${tricks[target]}: ${error.message}`;
       }
     } finally {

@@ -1,6 +1,6 @@
 import { loadModel, rolloutMargin } from './model.js';
 import { recordRun } from './playback.js';
-import { optimizeStance } from './stance.js';
+import { optimize } from './optimize.js';
 
 const ready=fetch('/physics.wasm').then(response=>response.arrayBuffer()).then(loadModel);
 self.onmessage=async ({data:{trick,settings,action}})=>{
@@ -11,8 +11,8 @@ self.onmessage=async ({data:{trick,settings,action}})=>{
       self.postMessage({result:m.trucks.clearance>=.001 && rolloutMargin(m)!==null});
       return;
     }
-    const result=action==='stance' ? optimizeStance(simulate,trick,settings) :
-      {recording:recordRun(simulate,trick,settings)};
+    const result=action==='solve' ? {recording:recordRun(simulate,trick,settings)} :
+      optimize(simulate,trick,settings,action);
     if (!result) return self.postMessage({result});
     const {frames,poses,values}=result.recording;
     self.postMessage({result},[frames.buffer,poses.buffer,values.buffer]);

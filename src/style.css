@@ -277,11 +277,11 @@ dialog p { font-size:14px; margin-top:12px; }
 #bushings .setting { grid-template-columns:auto 1fr 81px; }
 .bushing-summary { font-size:12px; font-weight:550; gap:5px; flex-wrap:wrap; }
 #bushing-result.warning { color:#9d4406; }
-:is(#fit,#solve,#optimize-stance) { padding:8px 12px; background:var(--signal); font-size:13px; font-weight:650; }
+:is(#fit,#solve,#optimize-stance,#optimize-launch) { padding:8px 12px; background:var(--signal); font-size:13px; font-weight:650; }
 #fit, #optimize-stance { margin-top:8px; }
-:is(#fit,#solve,#optimize-stance):enabled:hover { background:var(--ink); color:white; }
-:is(#fit,#solve,#optimize-stance):disabled { background:var(--wash); color:var(--muted); cursor:default; }
-#fit-status:empty, #stance-status:empty { display:none; }
+:is(#fit,#solve,#optimize-stance,#optimize-launch):enabled:hover { background:var(--ink); color:white; }
+:is(#fit,#solve,#optimize-stance,#optimize-launch):disabled { background:var(--wash); color:var(--muted); cursor:default; }
+#fit-status:empty, #stance-status:empty, #launch-status:empty { display:none; }
 #positions,#push-inputs,#wind { margin-top:12px; }
 .actions { position:sticky; bottom:0; z-index:2; display:flex; align-items:center; gap:8px; margin-top:14px; padding:12px 0; border-top:1px solid var(--line); background:white; }
 #energy:not([hidden]) ~ .actions:has(#solve-status:empty) { display:none; }

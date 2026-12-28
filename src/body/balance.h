@@ -336,6 +336,7 @@ static void fitMotion() {
     refining=true;
     for (int j=0;j<28;j++) {
         priorFlick=j!=0;
+        equalityError=0;
         RimSpeed front{},back{};
         for (int t=0;t<=model.finish;t++) {
             const Frame& frame=prepare(t);
@@ -348,7 +349,9 @@ static void fitMotion() {
             if (model.settings.activation) activation::capture(t,j,frame);
         }
         if (model.settings.activation) activation::fit(j);
-        if (trajectory::advance(.003,.01)) break;
+        // A small whole-path step need not satisfy an isolated fixed
+        // goal. Leave half its millimetre tolerance for final closure.
+        if (trajectory::advance(.003,.01) && equalityError<.0005) break;
     }
     planning=false;
     refining=false;

@@ -3,6 +3,7 @@ import { leadingEdge, outside } from './sole.js';
 import { thigh, shin, halfPelvis } from './anthropometry.js';
 
 const g=9.81;
+const detectionLoad=5, minWidth=28; // N, ms
 const variable=(value,scale,lo=-Infinity,hi=Infinity)=>({value,scale,lo,hi});
 const reach=thigh+shin;
 const clamp=(t,lo,hi)=>Math.max(lo,Math.min(hi,t));
@@ -38,7 +39,7 @@ function regions(grid,minimumLoad) {
 
 // Reduced shooting: every grid time can load either, both or neither
 // shoe. The number of contacts is a result, not a control dimension.
-export function ollieFlight(run,settings,articulate,{gridMs=50,minimumLoad=5}={}) {
+export function ollieFlight(run,settings,articulate,{gridMs=50,minimumLoad=detectionLoad}={}) {
   const {strike,at,optimizer}=run, initial=at(Math.ceil(strike));
   const {shoe,landing}=settings;
   const speed=initial.riderVx, rise=1000*initial.riderVy/g;
@@ -92,7 +93,7 @@ export function ollieFlight(run,settings,articulate,{gridMs=50,minimumLoad=5}={}
       variables.push(variable(prior?.down ?? J*Math.cos(initial.pitch),1,0,8),
         variable(prior?.along ?? J*Math.sin(initial.pitch),1,-6,6));
       if (!grid) variables.push(variable(0,.15,-.8,.8),variable(0,.003,-.03,.03),
-        variable(start,12,0,available),variable(width,8,28,110),
+        variable(start,12,0,available),variable(width,8,minWidth,110),
         variable(pocket,.01,i ? -landing[i].x-shoe/2 : 0,i ? 0 : landing[i].x+shoe/2),
         variable(slide,.015,-shoe*.35,shoe*.35));
       contacts.push({k,foot:i,start,width,center,point:[pocket,0,0],slide,force:[0,0,0],strike:true,brakeRadius:.29*shoe});
@@ -206,22 +207,25 @@ export function ollieFlight(run,settings,articulate,{gridMs=50,minimumLoad=5}={}
     const x=optimizer.shoot(variables,evaluate,warm ? 8 : 18);
     return {contacts,x};
   }
-  let active=regions(optimize().contacts,minimumLoad);
-  // Rebuild the whole trajectory and its inertial loads between local
-  // board solves, not for each column of the shooting Jacobian. Restart
-  // only if the active set strictly shrinks; never trim a fitted landing.
+  // A wide grid cell can carry enough impulse for a shorter, stronger
+  // stroke. Screen at the grid's noise floor or the least peak that
+  // could reach the requested load at minWidth, whichever is higher.
+  const threshold=Math.min(minimumLoad,Math.max(detectionLoad,minimumLoad*minWidth/dt));
+  let active=regions(optimize().contacts,threshold);
   refit: while (active.length) {
     let fit=optimize(active);
-    for (let block=0;block<2;block++) {
-      articulate(fit.contacts);
-      optimizer.collocate(fit.contacts,optimizer.supports);
-      fit=optimize(active,fit.x);
+    for (let block=0;;block++) {
+      // Reject a vanished support before fitting the leg to it. Even a
+      // tiny touch imposes a full reattachment and can reverse the knee.
       if (fit.contacts.some(p=>-p.force[1]<minimumLoad)) {
         active=fit.contacts.filter(p=>-p.force[1]>=minimumLoad);
         continue refit;
       }
+      if (block===2) return fit.contacts.sort((a,b)=>a.start-b.start);
+      articulate(fit.contacts);
+      optimizer.collocate(fit.contacts,optimizer.supports);
+      fit=optimize(active,fit.x);
     }
-    return fit.contacts.sort((a,b)=>a.start-b.start);
   }
   return [];
 }

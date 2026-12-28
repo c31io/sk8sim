@@ -114,12 +114,15 @@ function slideDrive(m,p,shoes) {
     }
     if (gap<Infinity && t<=p.onset)
       position.addScaledVector(arm.set(0,1,0).applyQuaternion(q),(.0016-gap)*smooth((p.onset-t)/3));
+    // The planted patch starts on the actual deck. Only the subsequent
+    // motor velocities are relative to the translating rider.
+    if (t===start) {
+      local.copy(position).applyQuaternion(relative.copy(q).invert()).toArray(path);
+      path[3]=length;
+    }
     position.add(deck);
     force.set(f.leftForceX,-f.left,f.leftForceZ);
-    if (t===start) {
-      position.toArray(path);
-      path[3]=length;
-    } else {
+    if (t!==start) {
       v.subVectors(position,previous).multiplyScalar(1000);
       // Velocity at fixed board material, less the shoe's angular part.
       arm.copy(pad).applyQuaternion(shoe.quaternion).add(position).sub(deck).applyQuaternion(q.invert());

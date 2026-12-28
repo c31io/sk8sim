@@ -250,7 +250,8 @@ static Hinge hinge(Axes a,Axle *axle,double end) {
 static void moveTrucks(Trucks *t) {
     for (int i=0;i<2;i++) t->axle[i].lean+=dt*t->axle[i].rate;
 }
-static double contacts(Body *b,Axes a,double *closest,int *index,Grip *grip,Shoe *shoes,Trucks *trucks) {
+static double contacts(Body *b,Axes a,double entryY,V entryOmega,double *closest,int *index,Grip *grip,Shoe *shoes,Trucks *trucks) {
+    const double impactSpeed=.35,slop=.00001;
     Hinge hng[2]={hinge(a,&trucks->axle[0],-1),hinge(a,&trucks->axle[1],1)};
     Contact list[COUNT];
     int n=0;
@@ -260,21 +261,30 @@ static double contacts(Body *b,Axes a,double *closest,int *index,Grip *grip,Shoe
         V r=truck ? add(truck->center,mul(truck->spindle,probes[i].center.z)) : rotate(a,probes[i].center);
         double gap=b->p.y+r.y-probes[i].radius;
         if (gap<*closest) { *closest=gap; *index=i; }
-        if (gap>.00001) continue;
+        if (gap>(truck ? impactSpeed*dt : slop)) continue;
         V normal={0,1,0};
         r.y-=probes[i].radius;
         V lateral=truck ? sub(truck->spindle,mul(normal,dot(truck->spindle,normal))) : cross(a.x,normal);
         if (dot(lateral,lateral)<1e-10) lateral=cross(a.z,normal);
         lateral=unit(lateral);
-        Contact *c=&list[n++];
-        c->index=i;
+        // Restitution depends on the approach velocity, not the speed a
+        // loaded shoe would give the deck if the ground disappeared.
+        Contact *c=&list[n];
         c->normal=wheelConstraint(a,r,normal,truck);
+        double vn=entryY+cross(entryOmega,r).y+(truck ? truck->axle->rate*c->normal.arm : 0);
+        if (gap>slop && vn< -impactSpeed) continue;
+        ++n;
+        c->index=i;
         c->side=wheelConstraint(a,r,lateral,truck);
         c->along=wheelConstraint(a,r,cross(normal,lateral),truck);
-        double vn=speed(b,a,&c->normal);
-        double bounce=vn<-.35 ? -vn*(i<4 ? .12 : initial.restitution) : 0;
-        double bias=clamp(-.15*(gap+.00005)/dt,0,.3);
-        c->target=bounce>bias ? bounce : bias;
+        // Let a rolling wheel close a small gap, but not pass through
+        // the floor in this step. Fast impacts wait for actual contact.
+        if (truck && gap>0 && vn>= -impactSpeed) c->target=-gap/dt;
+        else {
+            double bounce=vn< -impactSpeed ? -vn*(truck ? .12 : initial.restitution) : 0;
+            double bias=clamp(-.15*(gap+.00005)/dt,0,.3);
+            c->target=bounce>bias ? bounce : bias;
+        }
     }
     // The rider shares the lateral acceleration of a carve through the
     // same friction circle as the longitudinal push.
@@ -534,6 +544,7 @@ static double integrate(int count,int end,int resume,int trial,int from,int thro
             forward=heading.x;
             sideways=heading.z;
         }
+        const double entryY=b.v.y;
         const V incoming=sub(rider.v,b.v),omega=invI(a,b.L);
         int driving[2]={0};
         for (int i=0;i<count;i++) {
@@ -674,7 +685,7 @@ static double integrate(int count,int end,int resume,int trial,int from,int thro
             grip.vx+=stride;
         }
         const V beforeV=b.v,beforeL=b.L;
-        double normal=contacts(&b,a,&gap,&index,&grip,resume ? shoes : 0,&trucks);
+        double normal=contacts(&b,a,entryY,omega,&gap,&index,&grip,resume ? shoes : 0,&trucks);
         if (account) {
             effect(&running.ground,a,sub(b.v,beforeV),sub(b.L,beforeL));
             if (loaded) {

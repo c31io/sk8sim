@@ -18,14 +18,15 @@ try {
   page.on('pageerror', error => errors.push(error.message));
   page.on('console', msg => { if (msg.type() === 'error') errors.push(msg.text()); });
   await page.goto(server.resolvedUrls.local[0]);
-  await page.waitForFunction(() => document.querySelector('#engine').textContent !== 'Initializing');
+  // Initialization includes the first cold reference and full body fit.
+  await page.waitForFunction(() => document.querySelector('#engine').textContent !== 'Initializing',null,{timeout:45000});
   assert.equal(await page.locator('canvas').getAttribute('data-backend'), 'webgpu', errors.join('\n'));
   await page.evaluate(() => document.fonts.ready);
   const stage = page.locator('.stage');
-  const settled=()=>page.locator('#tricks[aria-busy]').waitFor({state:'detached',timeout:45000});
+  const settled=(timeout=45000)=>page.locator('#tricks[aria-busy]').waitFor({state:'detached',timeout});
   const click=async name=>{
     await page.getByRole('button',{name,exact:true}).click();
-    await settled();
+    await settled(name.startsWith('Optimize ') ? 120000 : 45000);
   };
   const solve=page.getByRole('button',{name:'Solve',exact:true});
   const adjust=async (slider,key)=>{
@@ -330,6 +331,11 @@ try {
   await click('Hippie jump');
   assert.equal(await kneeSpeed.inputValue(),'2');
   assert.equal(await capacity.innerText(),'Within joint limits');
+  await click('Optimize launch');
+  assert.match(await page.locator('#launch-status').innerText(),/No tested launch/);
+  assert.ok(await solve.isEnabled(),'a failed launch search leaves the draft pending');
+  assert.equal(await kneeSpeed.inputValue(),'2');
+  assert.equal(await capacity.innerText(),'Within joint limits','failed searches leave the displayed attempt intact');
   await click('Solve');
   assert.match(await capacity.innerText(),/knee speed/);
   await click('Reset inputs');
@@ -345,6 +351,27 @@ try {
   await click('Reset inputs');
   await click('Solve');
   assert.ok(!await activation.isChecked() && await activity.isHidden());
+  {
+    const drive=page.getByLabel('Drive effort'), impulse=page.locator('#launch-impulse');
+    const effort=Number(await drive.inputValue())+8;
+    const before=await impulse.innerText();
+    await drive.fill(String(effort));
+    assert.equal(await impulse.innerText(),before,'a pending effort does not change measured impulse');
+    await click('Solve');
+    const high=parseFloat((await impulse.innerText()).split(': ')[1]);
+    await click('Goofy');
+    await click('Optimize launch');
+    assert.ok(await solve.isDisabled() && await card('Roll away').isVisible());
+    const text=await page.locator('#launch-status').innerText();
+    const [,start,end]=text.match(/Estimated effort: ([\d.]+) J → ([\d.]+) J/) ?? [];
+    assert.ok(+end<+start && Number(await drive.inputValue())<effort,text);
+    const fitted=await impulse.innerText();
+    assert.ok(parseFloat(fitted.split(': ')[1])<high,'less upward impulse than the overdriven jump');
+    await click('Regular');
+    assert.equal(await impulse.innerText(),fitted,'mirror the same solved launch');
+    await click('Reset inputs');
+    await click('Solve');
+  }
   await click('Foot setup');
   {
     const placement=page.locator('#placement'), status=placement.locator('#stance-status');
@@ -355,8 +382,8 @@ try {
     const edited=await angle.inputValue();
     assert.ok(await solve.isEnabled());
     await optimize.click();
-    await page.waitForSelector('#optimize-stance:enabled',{timeout:45000});
-    await settled();
+    await settled(120000);
+    assert.ok(await optimize.isEnabled());
     assert.ok(await status.isVisible() && (await status.innerText()).trim());
     assert.ok(await solve.isDisabled(),'optimization applies the pending inputs');
     assert.equal(await angle.inputValue(),edited,'keep the manually chosen angle');
@@ -543,7 +570,7 @@ try {
     'inspect strike and peak guide pressure before free flight');
   const [guideForce]=await checkForces();
   assert.ok(guideForce>0 && (await flickCard.innerText()).includes(`${guideForce} N down at peak (${peakTime} ms)`));
-  const pin=await page.locator('#pushes > g').filter({hasText:/^L /}).locator('.pin:visible').boundingBox();
+  const pin=await page.locator('#pushes > g').filter({has:page.getByText(/^L /)}).locator('.pin:visible').boundingBox();
   const bounds=await stage.boundingBox();
   const toe={x:pin.x+pin.width/2-bounds.x,y:pin.y+pin.height/2-bounds.y};
   const flick=await pixels(toe);
@@ -718,11 +745,24 @@ try {
     await stage.screenshot({path:'.playwright/skater-ollie.png'});
     const ollieTime=await phase('Landing');
     await stage.screenshot({path:'.playwright/ollie-ankle.png'});
+    // The blend can finish before Playwright gets its next turn. Sample
+    // the selected trick in the same frame as each transition boundary.
+    const presentation=await canvas.evaluateHandle(node=>{
+      const frames=[];
+      const observer=new MutationObserver(()=>{
+        const blending=node.hasAttribute('data-transition');
+        frames.push([blending,document.querySelector('#tricks [aria-pressed=true]').textContent]);
+        if (!blending) observer.disconnect();
+      });
+      observer.observe(node,{attributes:true,attributeFilter:['data-transition']});
+      return frames;
+    });
     await click('Kickflip');
     assert.equal(await page.inputValue('#time'),String(flightTime));
     const transitioning=page.locator('canvas[data-transition]');
-    assert.equal(await transitioning.evaluate(()=>document.querySelector('#tricks [aria-pressed=true]').textContent),'Ollie');
     await transitioning.waitFor({state:'detached'});
+    assert.deepEqual(await presentation.jsonValue(),[[true,'Ollie'],[false,'Kickflip']]);
+    await presentation.dispose();
     assert.equal(await selectedTrick.innerText(),'Kickflip');
     assert.deepEqual(await pixels(),kickPose,'return to the same kickflip pose, camera and cloth');
     await click('Ollie');
@@ -1052,26 +1092,36 @@ try {
   await page.click('#stock');
   await click('Solve');
   await click('Ollie');
-  await adjust(page.getByRole('slider',{name:'Approach lean'}),'End');
+  const approachLean=page.getByRole('slider',{name:'Approach lean'});
+  await adjust(approachLean,'End');
   await page.fill('#time','100');
   assert.ok(await truckValue('#nose-steer')*await truckValue('#tail-steer')<0,'trucks steer oppositely');
   await player.screenshot({path:'.playwright/carve.png'});
-  // Inspect steering beyond the joint limit only in diagnostic mode.
+  // Maximum lean tests steering, not the ability to ride out a miss.
   if (!await capacity.isDisabled()) {
     assert.match(await capacity.innerText(),/^Stopped · (left|right) (ankle|knee) (speed|torque)/);
+    assert.equal(await card('Roll away').count(),0);
     await page.check('#preview');
     await settled();
     assert.match(await capacity.innerText(),/^Requested only/);
   }
   await crossing();
   assert.match(await description.innerText(),offset);
-  assert.ok(await truckValue('#side-travel')>0,'carve moves the board off the original travel line');
+  const crossingTravel=await truckValue('#side-travel');
+  assert.ok(crossingTravel>0,'carve moves the board off the original travel line');
+  await phase(await card('Landing').count() ? 'Landing' : 'Wheel contact');
+  assert.ok(await truckValue('#side-travel')>crossingTravel,'steering carries through flight to wheel contact');
+  await page.uncheck('#preview');
+  await settled();
+  // A gentle carve must actually land and roll away without preview.
+  await approachLean.fill('6');
+  await click('Solve');
+  assert.equal(await capacity.innerText(),'Within joint limits');
   await phase('Landing');
   assert.match(await description.innerText(),offset);
   assert.notEqual(await page.locator('#side-travel').innerText(),straightTravel,'lean changes lateral travel into wheel contact');
+  assert.ok(await card('Roll away').isVisible());
   await page.screenshot({path:'.playwright/steering.png',fullPage:true});
-  await page.uncheck('#preview');
-  await settled();
   await click('Reset inputs');
   await click('Solve');
   await click('Energy');

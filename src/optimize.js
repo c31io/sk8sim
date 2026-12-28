@@ -3,6 +3,7 @@ import { halfWidth, profile } from './geometry.js';
 import { preset, rolloutMargin } from './model.js';
 import { recordRun } from './playback.js';
 import { rim } from './sole.js';
+import { driveRange } from './takeoff.js';
 
 // The resultant can be inside the pad or on a segment between rim samples.
 // Mirror the rear shoe in shoe coordinates, not in the moving deck frame.
@@ -41,11 +42,11 @@ function supported(m) {
       const width=halfWidth(x);
       if (!(width>0 && Math.abs(z)<=width+1e-8)) return false;
 
-      // Shared drive, passive braking and rolling grip use horizontal shear.
-      // A sliding stroke instead presses into the rotating, curved kick.
+      // Approach grip, passive braking and rolling grip use horizontal
+      // shear. Extension and sliding press into the rotating, curved kick.
       let load=-force.y;
       const braking=passive?.foot===i && t>=m.strike+passive.start && t<m.strike+passive.start+passive.width;
-      if (t>=m.snap+m.overlap && t<m.land && !braking) {
+      if (t>=m.snap && t<m.land && !braking) {
         const h=.0001;
         normal.set(profile(x-h,z)-profile(x+h,z),2*h,profile(x,z-h)-profile(x,z+h)).normalize();
         load=-force.applyQuaternion(board).dot(normal);
@@ -63,9 +64,10 @@ function supported(m) {
   return true;
 }
 
-export function optimizeStance(simulate,trick,settings) {
-  const reference=preset(trick,settings.shoe).feet;
-  let best=null, minimum=0, share;
+// Compare whole attempts from the same open-loop air plan. The board
+// can trade a cheaper takeoff for a more expensive catch or recovery.
+export function optimize(simulate,trick,settings,action) {
+  let best=null, minimum=0, clearance=.006, share;
   function trial(inputs) {
     // Keep one pass per candidate. Inspect live closure before the next
     // solve; retain only the winner's transferable tables, never a WASM view.
@@ -74,16 +76,42 @@ export function optimizeStance(simulate,trick,settings) {
     share??=m.share;
     const margin=rolloutMargin(m);
     if (margin===null || margin<minimum || inputs.feet.some(p=>Math.abs(p.z)>=halfWidth(p.x))) return;
+    if (action==='launch' && inputs!==settings && m.obstacle.clearance<clearance) return;
     const energy=m.joints.energy(m.finish,0)+m.joints.energy(m.finish,1);
     if (!(energy<(best?.energy??Infinity)) || !supported(m)) return;
     // Don't buy a cheaper effort by using up the reference's roll-away
     // reserve. Keep at least 90% of its worst wheel-support margin.
-    if (inputs===settings) minimum=.9*margin;
+    if (inputs===settings) {
+      minimum=.9*margin;
+      clearance=Math.min(clearance,m.obstacle.clearance);
+    }
     best={recording,settings:inputs,energy};
   }
   trial(settings);
   const initialEnergy=best?.energy??null;
 
+  if (action==='launch') {
+    // Four newtons over the shared push are about 1 N·s before losses.
+    // Test both directions: timing a wood strike is not monotonic.
+    const {drive}=settings;
+    function poll(value) {
+      if (value>=driveRange.min && value<=driveRange.max) trial({...settings,drive:value});
+    }
+    poll(drive-4);
+    poll(drive+4);
+    const step=4*Math.sign((best?.settings.drive??drive)-drive);
+    if (step) for (let i=2;i<=4;i++) {
+      const next=drive+i*step;
+      poll(next);
+      if (best.settings.drive!==next) break;
+    }
+    const center=best?.settings.drive??drive;
+    poll(center-2);
+    poll(center+2);
+    return best && {...best,initialEnergy};
+  }
+
+  const reference=preset(trick,settings.shoe).feet;
   // Only move untouched components. Round changes to Foot setup increments
   // without snapping an unedited coordinate (e.g. a size-dependent guide X).
   function poll(base,key,front,rear) {

@@ -46,7 +46,8 @@ export function preset(trick, shoe = .27) {
     catch:[mount,mount]
   } : {activation:false};
   const motors=feet.map(()=>({hip:1,knee:1,ankle:1}));
-  return {...capacities,feet,landing,conditions,motors,hand:1,shoe,share:null,popScale:1,travelScale:1,spinScale:1,guideScale:1,
+  return {...capacities,feet,landing,conditions,motors,hand:1,shoe,share:null,drive:inputs(trick).drive,
+    popScale:1,travelScale:1,spinScale:1,guideScale:1,
     catchScale:1,air:true,wind:0,crosswind:0,stiffness:stockStiffness,carve:0};
 }
 
@@ -105,12 +106,13 @@ function driveSetup(solve,trick,settings,commands) {
     support=Math.min(1,Math.max(0,support-2000*initial.riderLz/(span*weight)));
   }
   riderOffset[2]=rear[2]+support*(front[2]-rear[2]);
-  takeoff(pulses,settings,commands,share);
+  takeoff(pulses,settings,commands);
   return {trick,pulses,returns:[],direction:1,end,lead,snap,share,duration:snap+1110,...setup};
 }
 
 // Apply setup and flick edits to the fitted command, never to a solved
-// pressure station. The motor runs in the translating rider frame.
+// pressure station. Setup moves the origin on the deck; the velocity
+// command runs in the translating rider frame.
 function guideMotor(commands,{feet,shoe,spinScale}) {
   const {motor,stance}=commands;
   const {x,z,angle}=feet[0];
@@ -635,7 +637,7 @@ export async function loadModel(bytes,ollieSearch) {
     const key=[shoe,settings.conditions.activation,...landing.flatMap(p=>[p.x,p.z,p.angle])].join('/');
     if (key!==stance) {
       const commands=inputs(1);
-      const baseline={...preset(1,shoe),conditions:settings.conditions,landing,share:commands.share};
+      const baseline={...preset(1,shoe),conditions:settings.conditions,landing,share:commands.share,drive:commands.seedDrive};
       const launch=solve({...experiment(solve,1,baseline,commands),duration:snap+110});
       reference=ollieFlight(launch,baseline,contacts=>{
         const trial=experiment(solve,1,baseline,commands);
@@ -659,6 +661,7 @@ export async function loadModel(bytes,ollieSearch) {
       const baseline=preset(trick);
       baseline.conditions={...conditions,reach};
       baseline.share=plan.share;
+      baseline.drive=plan.seedDrive;
       // Start near the mounts. Only the first, unarticulated pass uses
       // the drift estimate. All subsequent trials supply both stations.
       baseline.landing=baseline.feet.map(({side})=>({side,x:.205,z:trick>=4 ? 0 : .025,angle:9}));

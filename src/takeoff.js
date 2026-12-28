@@ -1,14 +1,16 @@
 // Common two-shoe extension. Transfer changes the motor command, not
 // the contact state. The native solve returns each actual separation.
 export const snap=280;
+export const driveRange={min:500,max:950};
 
-export function takeoff(pulses,settings,commands,share) {
-  const {load,crest,split,burst,brake,sustain,shear}=commands;
+export function takeoff(pulses,settings,commands) {
+  const {drive,share}=settings;
+  const {crest,split,burst,brake,sustain,shear}=commands;
   const pop=settings.feet.some(f=>f.pop);
   for (const p of pulses) {
     const {foot}=p, {hip,knee,ankle}=settings.motors[foot];
     const preload=-p.force[1], transfer=crest*(foot ? 1-split : split);
-    const bias=(foot ? 1-share : share)*load-.5*(preload+transfer);
+    const bias=(foot ? 1-share : share)*drive-.5*(preload+transfer);
     const fire=settings.feet[foot].pop ? burst*settings.popScale : 0;
     const along=pop ? (foot ? shear*settings.popScale : 0) : shear;
     p.actuator=[preload,transfer,bias,fire,fire ? sustain : brake,along*settings.travelScale,
