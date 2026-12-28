@@ -54,9 +54,6 @@ canvas:active { cursor:grabbing; }
 .plumb { stroke-width:1.4; stroke-dasharray:4 5; }
 .hide-com > :not(.skeleton), .hide-com .upper { display:none; }
 .world-axes { filter:drop-shadow(0 1px 1px #0003); }
-.axis-x { color:#ff3653; }
-.axis-y { color:#8bdc00; }
-.axis-z { color:#2c8fff; }
 .world-axes :is(g,path) { stroke:currentColor; stroke-width:2; }
 .world-axes circle { fill:currentColor; }
 .world-axes circle:only-child { fill-opacity:.18; }
@@ -125,9 +122,11 @@ canvas:active { cursor:grabbing; }
 .plots svg { display:block; width:100%; max-height:142px; margin-top:5px; fill:var(--muted); font-size:11px; }
 #board-plot strong { color:var(--board); }
 .traces { stroke-width:1.6; fill:none; stroke-linejoin:round; }
-.traces path:first-child, .axes b:first-child, #momentum thead th:nth-child(2) { color:#6042e7; }
-.traces path:nth-child(2), .axes b:nth-child(2), #momentum thead th:nth-child(3) { color:#b75500; }
-.traces path:last-child, .axes b:last-child, #momentum thead th:last-child { color:#15718d; }
+.axis-x, .traces path:first-child, .axes b:first-child, #momentum thead th:nth-child(2) { --axis:#ff3653; }
+.axis-y, .traces path:nth-child(2), .axes b:nth-child(2), #momentum thead th:nth-child(3) { --axis:#8bdc00; }
+.axis-z, .traces path:last-child, .axes b:last-child, #momentum thead th:last-child { --axis:#2c8fff; }
+.world-axes :is(g,path), .traces path { color:var(--axis); }
+.axes b::before, #momentum thead th:nth-child(n+2)::before { content:''; display:inline-block; width:8px; height:8px; margin-right:4px; border-radius:50%; background:var(--axis); }
 .traces path { stroke:currentColor; }
 #pushes>g { color:var(--left); fill:currentColor; stroke:white; stroke-width:2; stroke-linejoin:round; filter:drop-shadow(0 1px 2px #19191940); }
 #pushes>g+g { color:var(--right); }
