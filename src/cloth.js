@@ -7,7 +7,7 @@ const strips=[
   ['ribbonB',20,4],['ribbonF',25,4],['L_ribbonA',15,4],['R_ribbonA',15,4]
 ];
 const step=8, dt=step/1000;
-const fall=.5*9.81*dt*dt; // Half gravity on hair, sleeves and ribbons.
+const fall=.35*9.81*dt*dt; // Shared visual gravity for hair, sleeves and ribbons.
 const cuffFloor=.15, cuffRate=26;
 // Allow a quarter turn to fold a descending cuff against the ground.
 const floorDecay=Math.exp(-dt*cuffRate/(Math.PI/2));
@@ -241,12 +241,15 @@ export function clothMotion(bones,locks,model,poseBody) {
       // Lay the leading arm's loose fabric around the outside of the hip
       // and across the back hem. Only the initial drape uses this route.
       if (front) hipCenter.lerpVectors(legs[0].hip,legs[1].hip,.5).add(offset);
+      // When the wind opposes the drape, turn through a hanging fold
+      // instead of doubling the strip back over itself at the hip.
+      const opposition=front ? Math.max(0,-direction.dot(rearward)) : 0;
       let a=anchor;
       for (const {p,prev,length} of links) {
         if (front) {
           const depth=delta.subVectors(a,hipCenter).dot(rearward);
           const wrap=Math.max(0,Math.min(.78,(.24-depth)/.26));
-          delta.copy(direction).lerp(rearward,wrap).normalize();
+          delta.copy(direction).lerp(rearward,wrap).addScaledVector(down,opposition*wrap*(1-wrap)).normalize();
           p.copy(a).addScaledVector(delta,length);
         } else p.copy(a).addScaledVector(direction,length);
         if (wide || front) {
@@ -295,9 +298,13 @@ export function clothMotion(bones,locks,model,poseBody) {
           if (sample>initial) {
             // Pass the upstream segment's previous direction down the
             // ribbon, not the bend just solved in this same step.
-            if (!wide && i) delta.lerp(carry.setLength(length),.6*s).setLength(length);
+            // Release the ribbon from its neighbor at the free end.
+            // Wide cuffs can turn faster there as the fabric gets lighter.
+            const coupling=wide ? 0 : s*(1-s);
+            if (coupling) delta.lerp(carry.setLength(length),.6*coupling).setLength(length);
             const rate=last.angleTo(delta)/dt;
-            const response=1/Math.hypot(wide ? 1 : 1+3*s,rate/(wide ? cuffRate : 18));
+            const limit=wide ? cuffRate*(1+.5*s*s) : 18;
+            const response=1/Math.hypot(1+3*coupling,rate/limit);
             delta.lerp(last,1-response).setLength(length);
             if (!wide) carry.copy(last);
           }
