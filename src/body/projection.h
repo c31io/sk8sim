@@ -27,7 +27,7 @@ constexpr double armRange=65*rad, armMobility=.3;
 Q travel;
 bool planning,overhead,refining,ollie,flip,kick,shove;
 int pass;
-double popPhase,popAlignment,kickWidth,ready;
+double popPhase,popAlignment,flipWidth,ready;
 bool followKnot;
 double equalityError;
 double armRise,openingWeight,popLoad,brace;
@@ -47,7 +47,7 @@ void angle(Param& p,double low,double high,double weight) {
 void init() {
     planning=overhead=refining=ollie=flip=kick=shove=false;
     pass=0;
-    popPhase=popAlignment=kickWidth=ready=0;
+    popPhase=popAlignment=flipWidth=ready=0;
     armRise=openingWeight=popLoad=brace=0;
     travel.identity();
     loadAxis=pad=acrossPush=V();
@@ -435,16 +435,19 @@ int kneeSpacing(int row,double ground) {
     delta.subVectors(a.offset,b.offset).add(a.thigh).sub(b.thigh);
     double d=delta.length(), clearance=.12;
     double stance=clearance+ground*(2*half-clearance);
-    // Keep the knees apart while both shoes are braced. Once off the
-    // grip a vertical stagger can supply the same clearance.
-    bool loaded=ground>0 && delta.x<stance;
+    // The heel flick lifts the front knee well above the trailing one.
+    // Distance alone then permits crossed thighs. Keep a signed corridor
+    // of one and a half hip widths for the rear knee to tuck into.
+    const bool heelFlip=flip && !kick;
+    if (heelFlip) stance=3*half;
+    const bool track=(heelFlip || ground>0) && delta.x<stance;
     // Resist a split during the flick. Prefer staying
     // within the planted stance as the rear leg folds. Don't fight
     // the vertical separation as the tail drops away.
-    bool spread=kick && d>kickWidth;
-    if (!loaded && d>=clearance && !spread) return row;
+    const bool spread=flip && !track && d>flipWidth;
+    if (!track && d>=clearance && !spread) return row;
     double weight=spread ? .75*(1-popPhase) : 4;
-    if (loaded && !spread) normal.copy(X);
+    if (track) normal.copy(X);
     else normal.copy(delta).normalize();
     normal.multiplyScalar(weight);
     clearRow(row);
@@ -455,7 +458,7 @@ int kneeSpacing(int row,double ground) {
     along.crossVectors(a.offset,normal).multiplyScalar(2);
     open.jac[row]=along.y;
     hike.jac[row]=hike.axis.dot(along);
-    r[row]=weight*(spread ? d-kickWidth : loaded ? delta.x-stance : d-clearance);
+    r[row]=weight*(spread ? d-flipWidth : track ? delta.x-stance : d-clearance);
     return row+1;
 }
 // Target minus knee lead along travel. The root cancels; only the
@@ -777,19 +780,19 @@ void planRows(int start,int rows,double free,double ground) {
             rows++;
         }
     }
-    // In the Ollie crouch, let both knees lead the hips and ankles
-    // toward the nose (+X). The thigh folds farther than the planted
-    // shin can lean. Release both preferences before the pop.
-    if (ollie && ready) for (Link& l:links) {
-        clearRow(rows);
-        clearRow(rows+1);
-        for (Param* p:l.chain) {
-            p->jac[rows]=ready*along.crossVectors(p->axis,l.thigh).x;
-            if (p!=&l.twist && p!=&l.flex)
-                p->jac[rows+1]=ready*along.crossVectors(p->axis,l.shin).x;
+    // In the staggered Heelflip setup, track each knee over its ankle
+    // along travel while leaving the sideways bend free. The Ollie
+    // instead leads with both knees. Release the preference before pop.
+    if (ready && !kick) for (Link& l:links) {
+        if (ollie) {
+            clearRow(rows);
+            for (Param* p:l.chain) p->jac[rows]=ready*along.crossVectors(p->axis,l.thigh).x;
+            r[rows++]=ready*(l.thigh.x-.5*l.rig.upper);
         }
-        r[rows++]=ready*(l.thigh.x-.5*l.rig.upper);
-        r[rows++]=ready*(l.shin.x+.25*l.rig.lower);
+        clearRow(rows);
+        for (Param* p:l.chain) if (p!=&l.twist && p!=&l.flex)
+            p->jac[rows]=ready*along.crossVectors(p->axis,l.shin).x;
+        r[rows++]=ready*(l.shin.x+(ollie ? .25*l.rig.lower : 0));
     }
     if (flip) rows=ankleReserve(rows,links[0]);
     if (followKnot && links[0].freedom) rows=followGoal(rows,links[0]);
@@ -810,7 +813,7 @@ void solve(Body& body,Sole* soles,const Upper& upper,double free,double ground,d
     double yaw=atan2(-delta.z,delta.x);
     // Start the loaded crouch with nearly level hips. Allow the guide
     // hip to drop as the rider transfers pressure onto the tail.
-    if (ollie || kick) {
+    if (ollie || flip) {
         hike.high=(34-26*ready)*rad;
         hike.low=-hike.high;
     }

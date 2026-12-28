@@ -70,7 +70,7 @@ static void initSchedule() {
     ollie=model.trick==1 && model.strike>0;
     flip=(model.trick==2 || model.trick==3) && model.strike>0;
     kick=flip && model.trick==2;
-    kickWidth=abs(model.feet[0].x-model.feet[1].x)+.04;
+    flipWidth=abs(model.feet[0].x-model.feet[1].x)+.04;
     shove=model.trick>=4;
     scoop=nullptr;
     if (shove) for (const Stroke& p:model.pulses) if (p.scoop) { scoop=&p; break; }
@@ -155,7 +155,7 @@ static void poseAt(double t,Body& body,Sole* soles,const Frame& frame,const doub
     }
     const double target=model.settings.flickTime;
     followKnot=kick && target>=0 && t==(refining ? target : round(target/dt)*dt);
-    if (ollie || kick) ready=1-ease((t-model.snap+180)/120);
+    if (ollie || flip) ready=1-ease((t-model.snap+180)/120);
     const double watch=(model.trick ? .81 : .94)*ease((t-model.snap)/max(1,focus-model.snap))*(1-rise);
     // Use the shear itself, not a unit vector that persists at toe-off.
     if (planning && scoop) acrossPush.set(frame.rightForceZ,0,-frame.rightForceX)
