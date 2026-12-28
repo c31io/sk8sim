@@ -71,6 +71,14 @@
           <button id="capacity"></button>
           <label class="check"><input type="checkbox" id="preview"> Inspect requested motion</label>
         </section>
+        <section class="obstacle" aria-label="Obstacle">
+          <button id="passage"></button>
+          <div class="opacity-control">
+            <label for="obstacle-opacity">Obstacle opacity</label>
+            <input id="obstacle-opacity" type="range" min="0" max="100" value="100">
+            <output for="obstacle-opacity">100%</output>
+          </div>
+        </section>
         <section id="trucks" aria-label="Truck response">
           <table aria-label="Live truck angles and wheel loads">
             <thead><tr><th>Truck</th><th>Lean</th><th>Steer</th><th>Wheel load</th></tr></thead>
@@ -102,108 +110,124 @@
           </div>
         </section>
       </section>
-      <aside class="panel">
-        <section class="setup">
+      <aside id="setup" class="panel" aria-label="Setup">
+        <section class="setup-nav">
           <h2><i data-lucide="sliders-horizontal"></i>Setup</h2>
           <div class="group" id="stance" role="group" aria-label="Stance"></div>
-          <button id="passage"></button>
-          <div class="opacity-control">
-            <label for="obstacle-opacity">Obstacle opacity</label>
-            <input id="obstacle-opacity" type="range" min="0" max="100" value="100">
-            <output for="obstacle-opacity">100%</output>
-          </div>
+          <div class="group" id="phases" role="group" aria-label="Setup phase"></div>
         </section>
-        <section class="analysis">
-          <div class="group" id="panes" role="group" aria-label="Analysis panel"></div>
-          <div id="energy">
-            <h2><i data-lucide="activity"></i>Foot force</h2>
-            <div id="chart"></div>
-            <div class="legend">Downward push (N) <span>Elapsed time (ms)</span></div>
-            <div id="curve-key"></div>
-            <div class="scale-key"><span id="handoff"></span><span id="compressed">Compressed time</span></div>
-            <h3>Skater energy <small id="spent"></small></h3>
-            <p>Estimated metabolic cost of moving, holding and braking with the legs and shoulders.</p>
-            <table id="work-table" aria-label="Estimated skater energy by phase in joules">
-              <thead><tr><th>Phase</th><th>Left</th><th>Right</th><th>Total</th></tr></thead>
-              <tbody></tbody>
-              <tfoot></tfoot>
-            </table>
-            <h3 id="position-label"></h3>
-            <div id="estimates"></div>
-          </div>
-          <div id="placement" hidden>
-            <div class="group" id="poses" role="group" aria-label="Foot placement phase"></div>
-            <p></p>
-            <div id="positions"></div>
+        <div class="actions">
+          <button id="revert">Reset inputs</button>
+          <span id="solve-status" role="status"></span>
+          <button id="solve" disabled>Solve</button>
+        </div>
+        <section class="editor">
+          <p id="phase-cue"></p>
+          <div id="roll-in" hidden>
+            <div class="sliders" id="shoe"></div>
+            <div id="takeoff-positions"></div>
             <button id="optimize-stance">Optimize stance</button>
             <p id="stance-status" role="status"></p>
-            <p>Tests nearby takeoff positions and angles. Keeps your edits and applies the lowest-effort supported run it finds.</p>
+            <p>Test nearby positions and angles. Keep manual edits and apply the lowest-effort supported run.</p>
+            <h3>Approach</h3>
+            <div class="sliders" id="approach"></div>
+            <p>Lean shifts both pressure points toward the toes (+) or heels (−).</p>
+            <label class="check"><input type="checkbox" id="air" checked> Air · 1.225 kg/m³</label>
+            <div class="sliders" id="wind"></div>
           </div>
-          <div id="drives" hidden>
-            <h3>Launch motor peaks · N·m</h3>
-            <table id="motor-peaks" aria-label="Launch motor peaks in newton-metres and release times">
-              <thead><tr><th>Leg</th><th>Hip</th><th>Knee</th><th>Ankle</th><th>Release</th></tr></thead>
-              <tbody></tbody>
-            </table>
-            <p id="launch-impulse"></p>
-            <div id="drive"></div>
+          <div id="launch" hidden>
+            <div class="sliders" id="drive"></div>
+            <div class="sliders" id="launch-scales"></div>
+            <p>Front drive share splits the command between legs. Other percentages scale the preset inputs.</p>
             <button id="optimize-launch">Optimize launch</button>
             <p id="launch-status" role="status"></p>
-            <p>Compares nearby drive efforts. Keeps the lowest-energy supported run through roll-away, without changing your other inputs.</p>
+            <p>Compare nearby drive efforts and apply the lowest-energy supported run through roll-away.</p>
             <details id="motor-gains">
               <summary>Adjust launch drive</summary>
               <p>100% keeps the preset drive. Lower a joint’s gain to weaken its motor. Edits follow the front and rear legs when you switch stance.</p>
-              <div id="motor-inputs"></div>
+              <div class="sliders" id="motor-inputs"></div>
             </details>
-            <div id="bushings"></div>
-            <div class="bushing-summary">
-              <span id="bushing-result" role="status"></span>
-              <button id="stock" title="Reset only the bushing stiffness"></button>
-            </div>
-            <button id="fit">Find softest landing setup</button>
-            <p id="fit-status" role="status"></p>
-            <p>Tests both trucks at the same stiffness, in 5 N·m/rad steps. Automatically solves with your current inputs at the softest setting that supports roll-away with 1 mm of landing clearance.</p>
             <h3>Joint limits · per leg</h3>
-            <div id="capacity-controls"></div>
+            <div class="sliders" id="capacity-controls"></div>
             <label class="check"><input type="checkbox" id="activation"> Muscle activation · both hips, knees and ankles</label>
-            <p id="drive-activity" hidden></p>
-            <h3>Push inputs</h3>
-            <p>Front drive share sets the front leg’s share of the drive command, not the measured impulse. Other percentages scale preset inputs, not energy.</p>
-            <div id="push-inputs"></div>
-            <p>Approach lean shifts both pressure points toward the toes (+) or heels (−).</p>
-            <label class="check"><input type="checkbox" id="air" checked> Air · 1.225 kg/m³</label>
-            <div id="wind"></div>
           </div>
+          <div id="guide" hidden><div class="sliders" id="guide-scales"></div></div>
+          <div id="catching" hidden><div class="sliders" id="catching-scales"></div></div>
           <div id="conditions" hidden>
             <div class="goal-key"><b>Kickflip</b><span>Mode</span><span id="goal-results">Recorded</span></div>
-            <h3>Pop</h3>
-            <p id="pop-angles" hidden></p>
-            <h3>Flick contact</h3>
-            <p>Prefer the knee ahead of the outer toe under pressure. Recorded at peak load.</p>
-            <div id="loaded-goals"></div>
-            <label class="check"><input type="checkbox" name="sliding"> Continuous grip · slide through flick</label>
-            <p id="tail-response" hidden></p>
-            <p id="recruitment" hidden></p>
-            <h3>Flick follow-through</h3>
-            <p>Toe depth below the skater’s center of mass and knee lead after toe-off.</p>
-            <label class="check"><input type="checkbox" name="reach"> Extra lateral reach</label>
-            <div id="follow-goals"></div>
-            <h3>Catch over the trucks</h3>
-            <p>Distance from deck center toward each end. The feet hold these positions through landing.</p>
-            <div id="catch-goals"></div>
+            <div id="flick-conditions">
+              <h3>Flick contact</h3>
+              <p>Prefer the knee ahead of the outer toe under pressure. Recorded at peak load.</p>
+              <div id="loaded-goals"></div>
+              <label class="check"><input type="checkbox" name="sliding"> Continuous grip · slide through flick</label>
+              <h3>Follow-through</h3>
+              <p>Toe depth below the skater’s center of mass and knee lead after toe-off.</p>
+              <label class="check"><input type="checkbox" name="reach"> Extra lateral reach</label>
+              <div id="follow-goals"></div>
+            </div>
+            <div id="catch-conditions">
+              <h3>Catch over the trucks</h3>
+              <p>Distance from deck center toward each end. The feet hold these positions through landing.</p>
+              <div id="catch-goals"></div>
+            </div>
             <button id="inspect-goal"></button>
             <p>Select a measurement, then drag its ring on the board view. A solid dot marks the recorded result. Dragging in Auto starts a preference.</p>
-            <p>Auto sets no goal. Preferred can compromise. Fixed requires the target. Edits apply together on Solve.</p>
+            <p>Auto sets no goal. Preferred can compromise. Fixed requires the target.</p>
           </div>
-          <div class="actions">
-            <button id="revert">Reset inputs</button>
-            <span id="solve-status" role="status"></span>
-            <button id="solve" disabled>Solve</button>
+          <div id="landing" hidden>
+            <div id="landing-positions"></div>
+            <h3>Truck response</h3>
+            <div class="sliders" id="bushings"></div>
+            <button id="stock" title="Reset only the bushing stiffness"></button>
+            <button id="fit">Find softest landing setup</button>
+            <p id="fit-status" role="status"></p>
+            <p>Test both trucks in 5 N·m/rad steps. Apply the softest setting that supports roll-away with 1 mm of landing clearance.</p>
+          </div>
+          <div id="roll-away" hidden>
+            <div class="sliders" id="recovery"></div>
+            <p>Rise time starts at maximum compression. The rider then holds the cruising stance for 150 ms.</p>
           </div>
         </section>
       </aside>
     </div>
     <section class="panel result" aria-label="Board response" id="response"></section>
+    <section class="panel analysis" id="solution" aria-labelledby="solution-title">
+      <h2 id="solution-title"><i data-lucide="activity"></i>Solution</h2>
+      <div class="measurements">
+        <div>
+          <h3>Foot force</h3>
+          <div id="chart"></div>
+          <div class="legend">Downward push (N) <span>Elapsed time (ms)</span></div>
+          <div id="curve-key"></div>
+          <div class="scale-key"><span id="handoff"></span><span id="compressed">Compressed time</span></div>
+          <h3 id="position-label"></h3>
+          <div id="estimates"></div>
+        </div>
+        <div>
+          <h3>Skater energy <small id="spent"></small></h3>
+          <p>Estimated metabolic cost of moving, holding and braking with the legs and shoulders.</p>
+          <table id="work-table" aria-label="Estimated skater energy by phase in joules">
+            <thead><tr><th>Phase</th><th>Left</th><th>Right</th><th>Total</th></tr></thead>
+            <tbody></tbody>
+            <tfoot></tfoot>
+          </table>
+        </div>
+        <div>
+          <h3>Launch motor peaks · N·m</h3>
+          <table id="motor-peaks" aria-label="Launch motor peaks in newton-metres and release times">
+            <thead><tr><th>Leg</th><th>Hip</th><th>Knee</th><th>Ankle</th><th>Release</th></tr></thead>
+            <tbody></tbody>
+          </table>
+          <p id="launch-impulse"></p>
+          <p id="drive-activity" hidden></p>
+          <div id="kickflip-results" hidden>
+            <p id="pop-angles" hidden></p>
+            <p id="tail-response" hidden></p>
+            <p id="recruitment" hidden></p>
+          </div>
+        </div>
+      </div>
+    </section>
     <section class="timeline panel"><h2><i data-lucide="list-ordered"></i>Trick breakdown</h2><div id="sequence"></div></section>
     <footer><span class="status"></span><span id="engine">Initializing</span><span>Physics estimates only, not measured coaching advice.</span></footer>
   </main>
@@ -211,7 +235,8 @@
     <form method="dialog"><button title="Close" aria-label="Close"><i data-lucide="x"></i></button></form>
     <h2 id="notes-title">Model notes</h2>
     <p>These are approximate inputs for one possible trajectory, not measured technique or coaching advice. The skater is 155 cm and 40 kg. The board travels nose first on smooth ground. Regular leads with the left foot. Goofy leads with the right, mirroring the same motion and loads. Foot edits follow the front and back roles.</p>
-    <p>Edit Foot setup, Inputs &amp; air or kickflip Conditions, then select Solve to apply the changes together. Until then, playback and measurements show the last solved run. Reset inputs leaves changes pending. Switching tricks keeps pending edits with their trick. Find softest landing setup automatically applies all pending edits and updates playback if it finds a supported landing.</p>
+    <p>Choose a Setup phase to inspect and edit it. Roll-in sets the stance, approach and wind. Pop, Scoop or Jump sets the launch. The ollie uses Sliding and a rear-foot return under Catching. Flips use Flicking, then Catching. On shove-its the guide foot counters the Scoop at the same time. A hippie jump goes straight from Jump to Landing. Roll-away sets how quickly the skater stands back up.</p>
+    <p>Edits across phases apply together on Solve. Scrubbing changes playback and the Solution readings, not which inputs you’re editing. Until you solve, they show the last run. Reset inputs leaves changes pending. Switching tricks keeps pending edits with their trick. Find softest landing setup applies all pending edits if it finds a supported landing.</p>
     <p>Optimize stance compares complete attempts, including the current stance. It varies only takeoff coordinates and angles still at their preset values. It keeps the landing, push settings and limits unchanged. Candidates must perform the trick, clear the obstacle and roll away with grip and reach, retaining at least 90% of the starting run’s support margin. The lowest estimated energy among those tested wins; the search is local. A successful search applies pending edits and updates playback.</p>
     <h3>Kickflip conditions</h3>
     <p>Select a measurement to seek to it. The solid dot is the result; the dashed line and ring show the target. Drag along the measurement axis or use the slider. Auto removes the goal. Preferred trades it against the other objectives. Fixed tests a required value, not a guarantee that the attempt will work.</p>
@@ -220,7 +245,7 @@
     <p>Continuous grip tests a skimming slide instead of lifting the shoe over the deck before the flick. It starts with the reference shoe’s turn and free velocity, then fits sweep speed, approach into the grip and flick effort. From the end of transfer the whole sole can meet the rising deck, lose pressure and touch again. Grip reports first to last contact. Loaded time excludes gaps. Flick scale changes the sideways motor speed, not the grip coefficient. Guide scale changes resistance. Neither refits the catch.</p>
     <p>Tail rise tracks the center of the tail tip from just before wood impact to guide toe-off. Each impulse changes the board’s translation and rotation. Its contribution is the immediate change in upward tail speed times the time left to toe-off. Ground includes wheel and wood reactions. Incoming motion includes the effect of the earlier slide. Other includes gravity, air and the changing orientation and inertia. These signed terms describe the same run, not what removing a force would do. Friction can help pitch the nose down yet slow the tail’s rise.</p>
     <p>Follow-through is measured one fifth of the way from toe-off to the guide catch, or toward the end of flight if it misses. Toe depth is vertical distance below the rider’s center of mass. Leave Knee lead on Auto to see whether the toe passes the knee without a separate follow-through goal. A fixed miss by more than 1 mm stops playback before that sample. Inspect requested motion to see the rejected fit.</p>
-    <p>Preferred catch distances change the reference fit. Fixed uses the same longitudinal override as Foot setup → Landing, without changing the reference effort. Neither a fixed position nor a preferred one guarantees the board will be caught. The measured distances are shown at touchdown.</p>
+    <p>Preferred catch distances change the reference fit. Fixed uses the same longitudinal override as Setup → Landing, without changing the reference effort. Neither a fixed position nor a preferred one guarantees the board will be caught. The measured distances are shown at touchdown.</p>
     <h3>Rider views</h3>
     <p>Drag to orbit. Scroll or pinch to zoom. Right-drag, slide two fingers on the canvas or hold Shift while scrolling to pan up and down. Select 3D, Side or Top to reset the framing. With centers of mass on, the corner indicator shows X along travel, Y up and Z across the board. Labeled circles show positive directions and rings show negative directions.</p>
     <p>Skater uses the model’s original skeleton. The hips, spine and limbs move together to keep the estimated center of mass on the path set by the forces. The mass distribution is an estimate, not a measurement of the mesh. In the Ollie crouch, the rider keeps the hips nearly level and bends both knees toward the nose. The fit releases those preferences before the pop and favors opening each arm for balance. Reach is relative to the moving shoulder and arm length, not a prescribed hand path. The arms can move independently through the catch and relax as the rider stands.</p>
@@ -230,9 +255,9 @@
     <h3>Skater dynamics</h3>
     <p>In Skater and Legs, use the crosshair to toggle the centers of mass (COM), path, ground projection and vectors without hiding the live readings. The rider starts moving with the board with zero angular momentum. The COM starts 60 cm above deck center for ollies and 61 cm for the other tricks. Gravity, shoe reactions and air drag through the COM (estimated CdA 0.416 m²) determine its motion. Tucking a knee cannot change the whole rider’s flight.</p>
     <h3>Joint limits</h3>
-    <p>The Legs model tests torque and angular speed every millisecond. The run stops at the last feasible sample. Inspect requested motion shows the original plan, including rejected pushes, catches and landings. It is not a successful attempt. Select the limit warning to inspect the transition. Adjust the limits shared by both legs in Inputs &amp; air.</p>
+    <p>The Legs model tests torque and angular speed every millisecond. The run stops at the last feasible sample. Inspect requested motion shows the original plan, including rejected pushes, catches and landings. It is not a successful attempt. Select the limit warning to inspect the transition. Adjust the limits shared by both legs under Pop, Scoop or Jump.</p>
     <p>Skater plans the full motion on the original skeleton. Folding the hip leaves less room to spread or twist the thigh. The collarbones can lift and turn to make room for the knees. The rider can tuck deeper in flight than in a loaded squat.</p>
-    <p>Inputs &amp; air → Muscle activation adds opposing muscle groups at both hips, knees and ankles on any trick. They can start to work before a load arrives. Each group builds activity with a 10 ms time constant and relaxes with 40 ms, including across toe-off and landing. These are assumed <a href="https://opensimconfluence.atlassian.net/wiki/spaces/OpenSim/pages/53090590/First-Order+Activation+Dynamics">first-order time scales</a>, not measurements of this skater. Excitation and the difference between available and required moments cost effort in the fit. They do not add a joint stop or change the energy formula. Knee percentages are the planned extensor and flexor activity, not net torque.</p>
+    <p>Muscle activation under Pop, Scoop or Jump adds opposing muscle groups at both hips, knees and ankles. They can start to work before a load arrives. Each group builds activity with a 10 ms time constant and relaxes with 40 ms, including across toe-off and landing. These are assumed <a href="https://opensimconfluence.atlassian.net/wiki/spaces/OpenSim/pages/53090590/First-Order+Activation+Dynamics">first-order time scales</a>, not measurements of this skater. Excitation and the difference between available and required moments cost effort in the fit. They do not add a joint stop or change the energy formula. Knee percentages are the planned extensor and flexor activity, not net torque.</p>
     <p>All tricks use the same motion costs. The fit compares link speeds with typical joint speeds and penalizes abrupt changes. It stops each refinement when both the average and the largest joint or shoe change are small, or at a shared iteration limit. The ollie’s nose dip is a board objective; no knee angle, ankle bank or pelvis opening is required to make it happen.</p>
     <p>The fit favors smooth joint motion and smaller fractions of available knee and ankle strength, using the active torque curves from <a href="https://pmc.ncbi.nlm.nih.gov/articles/PMC6820133/">Anderson et al., Eq. 9 and Table 3</a> (young adult female group, scaled to the selected capacities). These are posture preferences, not measurements of this rider or a metabolic efficiency model. Skater, Legs and the load calculations share one skeleton on every trick.</p>
     <p>The three ankle percentages in Legs and Skater estimate active effort. Positive means pointing the toe down, turning the sole inward or turning the toe inward relative to the shin. Negative means lifting, everting or turning out. Each is the net moment about that moving joint axis, minus passive torque, divided by available strength in the required direction. The axes can be oblique. Don’t add the percentages or interpret 100% as a measured failure threshold. The separate torque limit still uses the full resultant.</p>
@@ -249,9 +274,9 @@
     <p>The signed plots use separate scales, the same time axis as Energy, and fixed world directions: X toward the initial nose, Y up, Z across the deck at the start. Angular momentum is not rotation speed. Shoe torques need not cancel about different centers.</p>
     <p>The rider is free to move relative to the airborne board. Catch points must be within an estimated 55 cm horizontally of the rider’s COM. After contact the skater shifts pressure to counter rotation and the pull of the shoes as the board turns and slows down. Skater and Legs show the distance from the projected COM to the nearest edge of the four-wheel footprint as the trucks steer. Leaving that footprint ends the run at Balance lost. This conservative check does not model recovery steps or prove stability in a turn.</p>
     <h3>Reading the board</h3>
-    <p>The longer end is the nose. The stripe marks the tail. In Top view, use Foot setup to move the L and R pressure dots. Positive angle opens the toes toward the nearest end. Shoe angle and length change the outline. They can also change the force when the shoe’s motion drives the contact.</p>
+    <p>The longer end is the nose. The stripe marks the tail. Select Roll-in or Landing to inspect the shoes in Top view. Positive angle opens the toes toward the nearest end. Shoe angle and length change the outline. They can also change the force when the shoe’s motion drives the contact.</p>
     <p>Dots mark the balls of the feet. The arrow starts at the modeled contact. On ollies and flips the guide shoe rolls onto its outside edge. The pressure travels up the kick during the push, with flips finishing on the outer toe or heel. The shoe paths illustrate the inputs, not measured tracking.</p>
-    <p>Boned ollie: the guide shoe slides on its outside edge, then rolls onto the grip as the leg extends. The board moves out toward that foot. Between pushes the guide shoe can lift away and move freely until the next contact. The popping knee folds up. The outside edge of the back shoe draws the board back under the rider, then the sole rolls flat for landing. Over the stack, the leading truck rises first, then the trailing truck. Foot setup → Landing sets the intended stance, not a fixed destination. The positions reached when grip takes hold carry through touchdown and roll-away. Landing shows the actual positions and each truck’s first load to the millisecond.</p>
+    <p>Boned ollie: the guide shoe slides on its outside edge, then rolls onto the grip as the leg extends. The board moves out toward that foot. Between pushes the guide shoe can lift away and move freely until the next contact. The popping knee folds up. The outside edge of the back shoe draws the board back under the rider, then the sole rolls flat for landing. Over the stack, the leading truck rises first, then the trailing truck. Setup → Landing sets the intended stance, not a fixed destination. The positions reached when grip takes hold carry through touchdown and roll-away. The Landing event shows the actual positions and each truck’s first load to the millisecond.</p>
     <p>Positive pitch means the end opposite the pop is high. The dashed line marks the original travel line; the lateral offset above the board is relative to the moving skater.</p>
     <p>On flips and shove-its the solver tries either foot first and several braking durations. It compares the effort of stopping the turn, landing tilt, speed and balance, then refines each foot’s duration (12–60 ms) with the joint loads and grip. A flip needs a rising rail; the next pad can join within 6 mm of level. A shove-it waits for a truck to come under each shoe. The first contact changes when the second can happen. Editing the flick, shove or Catch scale replays the same plan, even if a shoe misses.</p>
     <p>Each free shoe starts from its own release velocity. On flips and shove-its the fit looks ahead along the moving grip, underside and rounded ends. It uses the swept rim clearance to plan a path to the incoming grip, not a fixed extra lift for the second shoe. At interception the model allows up to 20° of deck tilt and budgets 10 radians per second to settle onto the moving grip. Pressure can move under a planted foot without the whole shoe sliding.</p>
@@ -263,7 +288,7 @@
     <p>The estimate combines joint moments and relative motion with maintenance and movement heat, adapted from <a href="https://pmc.ncbi.nlm.nih.gov/articles/PMC6750598/">Kim and Roberts (equations 6–8)</a>. For a consistent comparison across tricks it uses fixed <a href="https://pmc.ncbi.nlm.nih.gov/articles/PMC5260637/">sport speed scales (Tables 2–3)</a> instead of fitting each trial’s peaks. It uses the simulated limbs, not the optional costume. It excludes resting metabolism, separate spinal and head effort, co-contraction and tendon energy storage. It is not calibrated against skateboarding measurements.</p>
     <p>The badge counts energy spent up to the cursor. Rows cover the whole run or the portion reached before a stop. Indented phases split takeoff without counting it twice. Flight includes the tuck and approach to the catch. Landing covers compression; roll-away includes standing back up.</p>
     <h3>Obstacle clearance</h3>
-    <p>Obstacle opacity in Setup changes only the visibility of the decks or rod. Clearance is measured even at 0%.</p>
+    <p>Obstacle opacity below the player changes only the visibility of the decks or rod. Clearance is measured even at 0%.</p>
     <p>The deck is 8″ wide and 31.69″ long, with a 14″ wheelbase between the inner mounting holes. The trucks put the axles 17″ apart. Each deck on edge adds 20.32 cm. Ollies cross four, flips and shove-its three. For a hippie jump the board rolls under a bar 81.28 cm high. Select the clearance to inspect the closest pass.</p>
     <p>For each run the simulator compares possible fixed obstacle positions near the apex and shows the best crossing. It sweeps samples of both deck faces, wheels and shoes through the obstacle. A negative gap means the attempt clips. This is a clearance measurement, not an impact simulation; the obstacle does not apply a force.</p>
     <p>Pose references: <a href="https://commons.wikimedia.org/wiki/File:Ollie_1.ogv">ollie video</a>, <a href="https://commons.wikimedia.org/wiki/File:Hippy_Flip_on_arms.webm">hippy flip video</a> (leg tuck only), <a href="https://github.com/michaelnation26/skateboard_trick_classification/blob/master/readme_content/kickflip.gif">kickflip clip</a>, and the skatedeluxe sequences for <a href="https://www.skatedeluxe.com/en/g/skateboard-trick-tips/flat/how-to-heelflip">heelflip</a>, <a href="https://www.skatedeluxe.com/en/g/skateboard-trick-tips/flat/how-to-fs-pop-shove-it">frontside</a> and <a href="https://www.skatedeluxe.com/en/g/skateboard-trick-tips/flat/how-to-pop-shove-it">backside shove-its</a>. The poses are estimates, not motion capture.</p>
@@ -298,12 +323,12 @@
     <p>Stiffness is the restoring torque per radian of small lean, in N·m/rad per truck, not a durometer rating. Both trucks use the same setting. <span id="proof"></span></p>
     <p>Wheel gap is the smallest clearance from any wheel to the underside of the deck. The model uses the outer wheel edges and a flat underside, ignoring extra space from rounded shoulders or concave. Select the minimum to inspect the tightest point from landing onward, or over the whole run if there was no landing. Contact means wheel bite. Simulated clearance is not a guarantee against real wheel bite.</p>
     <h3>Landing and roll-away</h3>
-    <p>Foot setup → Landing measures each shoe from the deck center. On flips and shove-its the solver chooses where each shoe meets the grip and how it points. Moving a slider overrides that coordinate, changing the leverage on the board and potentially causing a miss. The shoes stay planted through impact and roll-away.</p>
+    <p>Setup → Landing measures each shoe from the deck center. On flips and shove-its the solver chooses where each shoe meets the grip and how it points. Moving a slider overrides that coordinate, changing the leverage on the board and potentially causing a miss. The shoes stay planted through impact and roll-away.</p>
     <p>On a hippie jump the feet line up during descent without adding a catch force. The board stays unloaded until the descending rider reaches the same height above the rolling deck as at takeoff. For a wheels-down return within 20° of upright and 30° of the travel axis, both feet begin absorbing the landing at contact.</p>
     <p>Landing time depends on downward speed and room to bend the legs. The skater budgets 54 cm between COM and deck center at maximum compression. Braking adds a single half-sine pulse to body weight over 80–300 ms. A shorter stop needs a higher peak, which can exceed the jump force. If the legs lack room to stop, there is no supported roll-away.</p>
     <p>Pressure starts just behind the balls of the feet to reduce ankle torque, or under the balls for a centered shove-it stance. Over the first 80 ms of contact the skater starts shifting load between the feet and pressure up to 35 mm across the deck to damp body rotation. The soles stay planted. Shoe friction acts at the moving pressure points.</p>
     <p>As the Heelflip landing compresses, the rider favors bending each knee along its planted shoe rather than letting it buckle sideways. This preference eases as the rider stands.</p>
-    <p>After absorbing the landing, the skater pushes through both feet, then eases off to finish standing with slightly bent knees. The rise takes 850 ms, followed by 150 ms of steady riding.</p>
+    <p>After absorbing the landing, the skater pushes through both feet, then eases off to finish standing with slightly bent knees. Roll-away → Rise time sets the duration of this push and release (600–1200 ms, normally 850 ms), followed by 150 ms of steady riding. A shorter rise demands more force to reach the same height.</p>
     <h3>Air</h3>
     <p>64 deck panels see the local flow from translation, spin and wind. Normal pressure, skin drag and truck drag apply both force and torque. Estimated coefficients: 1.17 normal, 0.012 tangential and 0.0038 m² effective drag area per axle. This is a quasi-steady approximation, not a wind-tunnel measurement. Positive wind blows with travel or toward the toes.</p>
     <h3>Credits</h3>

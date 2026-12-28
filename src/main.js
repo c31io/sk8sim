@@ -4,14 +4,13 @@ import { createIcons, UserRound, Github, Info, Footprints, Maximize, Orbit, Play
   ArrowUpFromLine, Crosshair, ChevronDown, SlidersHorizontal, Activity, ListOrdered, X, Box } from 'lucide';
 import { preset, tricks } from './model.js';
 import { simulations } from './simulations.js';
-import { leadingEdge } from './sole.js';
+import { setupPhases, setupControls, legs, motorJoints, limits } from './setup.js';
 import { createView } from './view.js';
 import { conditionEditor } from './conditions.js';
 import { momentumPlots } from './rider.js';
 import { effortProfile } from './effort.js';
 import { boardTrack } from './impacts.js';
 import { channels } from './actuation.js';
-import { driveRange } from './takeoff.js';
 import { stockStiffness, steering } from './trucks.js';
 
 const $ = selector => document.querySelector(selector);
@@ -133,7 +132,6 @@ function showPositions(model,landed) {
   }).join('');
 }
 
-const legs=['Left','Right'], motorJoints=['hip','knee','ankle'];
 function launchPeaks(model) {
   const released=!model.driveLost && model.motors.every(m=>m.off!==null && m.off<=model.finish);
   $('#launch-impulse').textContent=released ? `Net launch impulse: ${model.jumpImpulse.toFixed(1)} N·s` : 'Launch incomplete';
@@ -147,14 +145,13 @@ function launchPeaks(model) {
   }).join('');
 }
 
-const names={kneeTorque:'Knee torque',ankleTorque:'Ankle torque',kneeSpeed:'Knee speed',ankleSpeed:'Ankle speed'};
 function reason({side,key,demand,limit,time,target,actual}) {
   if (target!==undefined) {
     const name=key==='depth' ? 'toe depth' : 'knee lead';
     return `Fixed ${name} missed · ${(1000*actual).toFixed(1)} vs ${Math.round(1000*target)} mm at ${time} ms`;
   }
   const unit=key.endsWith('Speed') ? 'rad/s' : 'N·m';
-  return `${side} ${names[key].toLowerCase()} · ${demand.toFixed(1)} > ${limit} ${unit} at ${time} ms`;
+  return `${side} ${limits[key].toLowerCase()} · ${demand.toFixed(1)} > ${limit} ${unit} at ${time} ms`;
 }
 
 // A stopped run shares its requested plan's history. Do not include
@@ -281,9 +278,6 @@ function truckReadout(m,seek) {
   warning.hidden=bite===null;
   warning.textContent=bite===null ? '' : `Wheel bite · ${bite} ms`;
   warning.onclick=()=>seek(bite);
-  const result=$('#bushing-result');
-  result.classList.toggle('warning',bite!==null);
-  result.textContent=bite!==null ? warning.textContent : `${minimum}: ${gap}`;
 
   const travel=$('#side-travel'), current=$('#wheel-gap');
   const angle=r=>`${(Math.round(r*1800/Math.PI)/10).toFixed(1)}°`;
@@ -466,20 +460,6 @@ async function init() {
   const times=new Float64Array(tricks.length), setups=[], drafts=[];
   const nav=$('#tricks'), loading=$('#loading');
   const selectTrick=buttonGroup('#tricks',tricks,changeTrick,pictogram);
-  const selectPose = buttons('#poses',['Takeoff','Landing'],i=>skip(i ? model.land : 0));
-  buttons('#panes',['Energy','Foot setup','Inputs & air','Conditions'],i=>{
-    ['#energy','#placement','#drives','#conditions'].forEach((id,j)=>$(id).hidden=i!==j);
-    if (i===3) {
-      conditions.setup(settings,model);
-      conditions.open();
-    } else $('#condition-overlay').setAttribute('hidden','');
-    if(i===1) {
-      setDisplay('Feet');
-      skip(landed ? model.land : 0);
-      if($('#feet').getAttribute('aria-pressed')==='false') $('#feet').click();
-      view.setView('Top');
-    }
-  })(0);
   createIcons({icons});
   $('#notes').onclick = () => $('dialog').showModal();
   $('#proof').textContent=`The default (${stockStiffness} N·m/rad) is the softest 5 N·m/rad step that avoids bite when both feet brake a hippie jump straight down on the same rail, one over each truck. Both rails are tested without pressure shifts or sideways shoe forces. The board can still tip: the rail is outside the wheels.`;
@@ -494,18 +474,20 @@ async function init() {
     simulate(trick,settings),
     createView($('canvas'), name => selectCamera(views.indexOf(name))),
   ]);
-  const panel=$('#rider-panel');
-  const conditions=conditionEditor(()=>{
-    edited('#conditions');
-    if (landed) controls(true);
-  },(flick,time)=>{
+  const panel=$('#rider-panel'), editor=$('#setup');
+  function inspect(flick,time) {
+    // On narrow screens the rider readouts expand above the editor.
+    // Keep the selected control under the pointer when changing views.
+    const top=panel.hidden===flick ? editor.getBoundingClientRect().top : null;
     setDisplay(flick ? 'Legs' : 'Feet');
     if (time!=null) skip(time);
     if (!flick && $('#feet').getAttribute('aria-pressed')==='false') $('#feet').click();
     view.setView(flick ? 'Side' : 'Top');
-  });
+    if (top!==null) window.scrollBy(0,editor.getBoundingClientRect().top-top);
+  }
+  const conditions=conditionEditor(()=>edited('#conditions'),inspect);
   view.setConditions(conditions.draw);
-  let model, curve, phase, momenta, frame = 0, ms = 0, previous, landed=false, canEditLanding=false;
+  let model, curve, phase, momenta, frame = 0, ms = 0, previous, landed=false;
   const slider = $('#time');
   const sounds=boardSounds($('#sound'));
   let track;
@@ -513,17 +495,10 @@ async function init() {
   function seek(value,refresh=false) {
     ms = Math.min(value, model.finish);
     times[model.trick]=ms;
-    const onDeck = canEditLanding && ms>=model.land;
+    const onDeck=!!model.landing && ms>=model.land;
     if (refresh || landed!==onDeck) {
-      const switched=landed!==onDeck;
       landed=onDeck;
-      showPositions(model,landed && model.landing);
-      selectPose(landed ? 1 : 0);
-      $('#placement p').textContent=landed ?
-        trick>=2 ? 'The solver chooses each catch position and angle. Edit a slider to override it, or reset to restore the solved stance.' :
-        'Set the intended stance. The dots show where the feet actually plant as the board comes back under the skater.' :
-        'Dots mark the balls of the feet. Measure from deck center, then toward toes (+) or heels (−).';
-      if (switched) controls(true);
+      showPositions(model,landed);
     }
     slider.value = Math.round(ms);
     slider.style.setProperty('--progress', `${100*ms/Math.max(1,model.finish)}%`);
@@ -560,79 +535,40 @@ async function init() {
     for (const key of [...channels,'stiffness','carve','air','wind','crosswind']) next[key]=applied[key];
     setup(target,next);
   }
-  function controls(positionsOnly=false) {
-    $('#positions').replaceChildren();
-    function slider(group,name,object,key,unit,scale,min,max,step=1,solved=object) {
-      const label = document.createElement('label');
-      label.className='setting';
-      const value=object[key]??solved[key];
-      label.innerHTML=`<span>${name}</span><input type="range" aria-label="${name}" min="${min}" max="${max}" step="${step}" value="${value*scale}"><output></output>`;
-      const input = label.querySelector('input');
-      const show = () => {
-        label.querySelector('output').value=`${input.value}${unit}`;
-        input.style.setProperty('--progress',`${(input.value-min)*100/(max-min)}%`);
-      };
-      input.oninput=()=>{
-        const value=Number(input.value)/scale;
-        if (key==='shoe' && trick!==0) {
-          // Preserve the leading edge, including any manual setup offset.
-          for (const foot of settings.feet) if (!foot.pop) {
-            const x=Math.abs(foot.x)+(settings.shoe-value)*leadingEdge(foot.angle);
-            foot.x=Math.sign(foot.x)*Math.min(.22,Math.max(.05,x));
-          }
-        }
-        object[key]=value;
-        show();
-        edited(group);
-      };
-      show();
-      $(group).append(label);
-      return input;
+  // Playback can cross a phase boundary while a slider is being dragged.
+  // Only explicit setup navigation changes which inputs are on screen.
+  let step, renderLanding, boundSettings, boundHand;
+  function showPhase(next,focus=false) {
+    if (step) $(`#${step.id}`).hidden=true;
+    step=next;
+    $(`#${step.id}`).hidden=false;
+    $('#phase-cue').textContent=step.cue;
+    conditions.show(step.id);
+    if (step.id==='landing') renderLanding(model);
+    if (!focus) return;
+    const time=step.time(model);
+    if (step.id==='roll-in' || step.id==='landing') inspect(false,time);
+    else if (step.id==='guide' && conditions.time!=null) inspect(true,conditions.time);
+    else if (time!=null && time<=model.finish) skip(time);
+  }
+  function controls(switching=false) {
+    if (boundSettings!==settings || boundHand!==model.settings.hand) {
+      renderLanding=setupControls(settings,model,edited);
+      boundSettings=settings;
+      boundHand=model.settings.hand;
     }
-    const size=slider('#positions','Shoe length',settings,'shoe',' cm',100,22,33,.5);
-    size.onchange=()=>controls(true);
-    const contacts = landed ? settings.landing : settings.feet;
-    for (const [i,foot] of contacts.entries()) {
-      const side=goofy ? 1-i : i;
-      const name = side ? 'Right' : 'Left';
-      const sign = Math.sign(landed ? model.landing?.feet[side].x ?? -settings.feet[i].x : foot.x);
-      const lengthScale = landed ? 1000 : sign*1000;
-      const acrossScale = landed ? 1000 : settings.hand*1000;
-      const acrossLimit = landed ? 55 : foot.pop ? 60 : 85;
-      const solved=landed ? model.settings.landing[i] : foot;
-      slider('#positions',`${name} · ${sign>0?'nose':'tail'}`,foot,'x',' mm',lengthScale,landed?110:foot.pop?220:50,landed?240:foot.pop?(sign>0?380:355):220,landed || foot.pop ? 5 : 1,solved);
-      slider('#positions',`${name} · across`,foot,'z',' mm',acrossScale,-acrossLimit,acrossLimit,5,solved);
-      slider('#positions',`${name} · angle`,foot,'angle','°',1,-20,65,1,solved);
+    conditions.setup(settings,model);
+    if (!step || switching) {
+      const phases=setupPhases[trick];
+      const select=buttons('#phases',phases.map(p=>p.name),i=>showPhase(phases[i],true),
+        i=>`<span aria-hidden="true">${i+1}</span>`);
+      const index=Math.max(0,phases.findIndex(p=>p.id===step?.id));
+      select(index);
+      showPhase(phases[index]);
+    } else {
+      conditions.show(step.id);
+      if (step.id==='landing') renderLanding(model);
     }
-    // Scrubbing across touchdown must not replace a slider being dragged.
-    if (positionsOnly) return;
-    $('#air').checked=settings.air;
-    $('#activation').checked=settings.conditions.activation;
-    for (const id of ['#drive','#motor-inputs','#bushings','#push-inputs','#wind','#capacity-controls']) $(id).replaceChildren();
-    slider('#drive','Drive effort',settings,'drive',' N',1,driveRange.min,driveRange.max);
-    for (const [side,name] of legs.entries()) {
-      const gains=settings.motors[goofy ? 1-side : side];
-      for (const key of motorJoints) slider('#motor-inputs',`${name} · ${key}`,gains,key,'%',100,0,100);
-    }
-    for (const key of channels) {
-      const speed=key.endsWith('Speed');
-      slider('#capacity-controls',names[key],settings,key,speed?' rad/s':' N·m',1,
-        speed?2:50,speed?50:600,speed?1:10);
-    }
-    const stiffness=slider('#bushings','Bushing stiffness',settings,'stiffness',' N·m/rad',1,5,400,5);
-    $('#stock').onclick=()=>{stiffness.value=stockStiffness;stiffness.oninput();};
-    slider('#push-inputs','Front drive share',settings,'share','%',100,10,90,.1,model??initial);
-    slider('#push-inputs','Along-track push',settings,'travelScale','%',100,0,140);
-    if (trick) {
-      slider('#push-inputs','Pop scale',settings,'popScale','%',100,0,140);
-      slider('#push-inputs','Guide scale',settings,'guideScale','%',100,0,150);
-      if(trick>1) slider('#push-inputs',trick<4?'Flick scale':'Shove scale',settings,'spinScale','%',100,0,140);
-      slider('#push-inputs',trick===1?'Return scale':'Catch scale',settings,'catchScale','%',100,0,140);
-    }
-    slider('#push-inputs','Approach lean',settings,'carve',' mm',1000,-30,30,1);
-    slider('#wind','Tailwind',settings,'wind',' m/s',1,-15,15,.5);
-    slider('#wind','Crosswind',settings,'crosswind',' m/s',1,-15,15,.5);
-    $('#wind').hidden=!settings.air;
   }
   const solve=$('#solve'), solveStatus=$('#solve-status');
   const stance=$('#optimize-stance'), stanceStatus=$('#stance-status');
@@ -656,8 +592,7 @@ async function init() {
   $('#revert').onclick=()=>{
     settings=preset(trick);
     controls();
-    conditions.setup(settings,model);
-    if (!$('#conditions').hidden) conditions.open();
+    view.seek(ms);
     edited();
   };
   // Test the same inputs, in ascending order: changing the stiffness can
@@ -730,7 +665,6 @@ async function init() {
         settings=drafts[trick]?.settings ?? structuredClone(inputs);
       }
       present(search ? result.model : result,search ? undefined : draft?.group,switching);
-      if (search) controls();
     } catch (error) {
       if (id===request) {
         if (search) status.textContent='';
@@ -749,18 +683,14 @@ async function init() {
     const bounded=goofy ? result.goofy : result;
     model=preview.checked && bounded.requested ? bounded.requested : bounded;
     track=null;
-    if (switching || group==='#stance') controls();
-    else if (landed) controls(true);
+    controls(switching);
     launchPeaks(model);
-    $('#panes button:last-child').hidden=trick!==2;
-    if (trick!==2 && !$('#conditions').hidden) $('#panes button').click();
     const activity=$('#drive-activity');
     activity.hidden=!model.driveRecruitment?.every(a=>a && a.time<=model.finish);
     if (!activity.hidden) {
       const sides=model.driveRecruitment.map(a=>`${Math.round(100*a.extension)}% / ${Math.round(100*a.flexion)}%`);
       activity.textContent=`Knee extension / flexion at transfer · left ${sides[0]} · right ${sides[1]}`;
     }
-    conditions.setup(settings,model);
     const limit=model.conditionMiss ?? model.joints.first;
     $('#joint-status').classList.toggle('exceeded',!!limit);
     capacity.disabled=!limit;
@@ -774,9 +704,6 @@ async function init() {
     passage.classList.toggle('miss',!(clearance>0) || !!limit);
     passage.title=`Inspect crossing at ${time} ms`;
     passage.onclick=()=>skip(time);
-    // A misplaced grip can prevent touchdown. Keep its sliders usable.
-    canEditLanding=Boolean(model.landing) || model.catchTime!==null;
-    $('#poses').hidden=!canEditLanding;
     $('#duration').textContent = (model.finish/1000).toFixed(2);
     slider.max = model.finish;
     view.setup(model,selectTrick);
@@ -784,16 +711,12 @@ async function init() {
     momenta=null;
     if (!panel.hidden) prepareRider();
     phase = breakdown(model,skip);
-    if (group==='#stance') {
-      seek(ms,true);
-      return;
-    }
-    if (!$('#conditions').hidden && conditions.time!=null) {
-      skip(conditions.time,true);
-      return;
-    }
-    const previewLanding=group==='#positions' && landed && canEditLanding;
-    skip(switching ? times[trick] : group==='#bushings' ? model.trucks.time : previewLanding ? model.land : 0,true);
+    if (group==='#stance') return seek(ms,true);
+    if (switching) return skip(times[trick],true);
+    if (group==='#bushings') return skip(model.trucks.time,true);
+    if (group==='#landing-positions') return skip(model.landing ? model.land : model.finish,true);
+    if (group==='#conditions' && conditions.time!=null) return skip(conditions.time,true);
+    skip(step.time(model)??0,true);
   }
   $('#play').onclick = () => {
     if (ms === model.finish) seek(0);
@@ -840,7 +763,6 @@ async function init() {
     };
   }
   $('#expand').onclick = () => document.fullscreenElement ? document.exitFullscreen() : $('.player').requestFullscreen();
-  controls();
   setups[trick]=structuredClone(settings);
   present(initial);
   $('#engine').textContent = 'WebGPU · WebAssembly';

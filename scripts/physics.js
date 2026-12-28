@@ -492,6 +492,18 @@ const presets=tricks.map((id,trick)=>{
   return m;
 });
 const proofJump=presets[0];
+// A rise-time edit changes the actual recovery push, not the descent or
+// the end height. Both extremes must fit the native load and pose tables.
+for (const rise of [600,1200]) {
+  const jump=attempt(0,{...preset(0),rise});
+  checkOutcome(jump);
+  const {rolling}=jump.landing;
+  assert.equal(rolling,proofJump.landing.rolling);
+  assert.equal(jump.finish,rolling+rise+150);
+  const load=m=>m.at(rolling+150).left;
+  assert.ok(rise<proofJump.landing.rise ? load(jump)>load(proofJump) : load(jump)<load(proofJump));
+  near(jump.at(jump.finish).riderY,proofJump.at(proofJump.finish).riderY,.005);
+}
 {
   // Start above the economical push, with a manually turned front shoe.
   const s=preset(0);
@@ -1296,7 +1308,7 @@ for (const options of [{gridMs:60},{minimumLoad:15},{minimumLoad:Math.ceil(light
   if (options.minimumLoad) for (const p of strokes(refit))
     assert.ok(-p.force[1]>=options.minimumLoad,'retained a sub-threshold contact');
 }
-// Foot setup changes the actual deck-relative pose, not just the marker.
+// Roll-in changes the actual deck-relative pose, not just the marker.
 const stance=preset(1);
 Object.assign(stance.feet[standard.lead],{z:.05,angle:25});
 const setup=requested(1,stance), start=setup.at(0);

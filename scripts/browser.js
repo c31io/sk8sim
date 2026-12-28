@@ -40,7 +40,9 @@ try {
   assert.ok(await loading.isHidden());
   await page.screenshot({ path:'.playwright/desktop.png',fullPage:true });
   const capacity=page.locator('#capacity');
-  const energy=page.locator('#energy');
+  const energy=page.getByRole('region',{name:'Solution'});
+  const phases=page.getByRole('group',{name:'Setup phase'});
+  const editPhase=name=>phases.getByRole('button',{name,exact:true}).click();
   const pass=page.locator('#passage'), description=page.locator('#description');
   const forceLabels=page.locator('#pushes text:visible');
   const time=async()=>Number(await page.inputValue('#time'));
@@ -100,7 +102,8 @@ try {
     return [+start,+end];
   }
   assert.ok(await energy.getByRole('img',{name:/force in newtons/}).isVisible());
-  await click('Conditions');
+  assert.ok(await energy.locator('#work-table').isVisible());
+  await editPhase('Flicking');
   const goals=page.locator('#conditions'), overlay=page.locator('#condition-overlay');
   const leadMode=goals.getByLabel('Knee lead mode'), depthMode=goals.getByLabel('Toe below COM mode');
   const measuredLead=goals.locator('#follow-goals .condition span').last();
@@ -122,7 +125,7 @@ try {
   assert.deepEqual(await hip.allInnerTexts(),moments.reverse());
   await click('Regular');
   const activation=page.getByLabel(/Muscle activation/), reach=goals.getByLabel(/Extra lateral reach/);
-  const recruitment=goals.locator('#recruitment'), activity=page.locator('#drive-activity');
+  const recruitment=energy.locator('#recruitment'), activity=energy.locator('#drive-activity');
   const defaultReach=await reach.isChecked();
   const launch=page.locator('#motor-peaks');
   const motorValues=()=>launch.locator('tbody tr').evaluateAll(rows=>rows.map(row=>
@@ -137,19 +140,17 @@ try {
     }
     return [left,right];
   }
-  await click('Inputs & air');
+  await editPhase('Pop');
   await activation.check();
-  await click('Conditions');
+  await editPhase('Flicking');
   await reach.uncheck();
   await depthMode.selectOption('auto');
   assert.ok(await recruitment.isHidden() && await solve.isEnabled());
   await click('Solve');
   assert.match(await recruitment.innerText(),/toe-off \d+% \/ \d+%/);
-  await click('Inputs & air');
   await recruitmentBySide();
-  await click('Conditions');
   {
-    const grip=goals.getByLabel(/Continuous grip/), tail=goals.locator('#tail-response');
+    const grip=goals.getByLabel(/Continuous grip/), tail=energy.locator('#tail-response');
     const reference=await tail.innerText();
     await grip.check();
     assert.equal(await tail.innerText(),reference);
@@ -157,18 +158,18 @@ try {
     const response=await tail.innerText();
     assert.notEqual(response,reference);
     assert.match(response,/ms loaded.*Tail rise from strike: \d+ mm.*ground.*normal pressure.*friction/);
-    const angles=goals.locator('#pop-angles'), push=await angles.innerText();
+    const angles=energy.locator('#pop-angles'), push=await angles.innerText();
     assert.match(push,/Rear push .*° from hip to pad .*° from shin .*° from vertical/);
     await reach.check();
     await depthMode.selectOption('preferred');
     await leadMode.selectOption('fixed');
-    await click('Inputs & air');
+    await editPhase('Pop');
     assert.ok(await launch.isVisible());
     const gains=page.locator('#motor-gains');
     await gains.locator('summary').click();
     await gains.getByLabel('Right · ankle').press('ArrowLeft');
     await click('Goofy');
-    await click('Conditions');
+    await editPhase('Flicking');
     assert.ok(await reach.isChecked());
     assert.equal(await depthMode.inputValue(),'preferred');
     assert.equal(await leadMode.inputValue(),'fixed');
@@ -183,7 +184,7 @@ try {
   await click('Solve');
   assert.ok(await recruitment.isHidden());
   assert.equal(await loadedLead.innerText(),originalLead);
-  await click('Inputs & air');
+  await editPhase('Pop');
   {
     const gains=page.locator('#motor-gains');
     const left=gains.getByLabel('Left · knee'), right=gains.getByLabel('Right · knee');
@@ -209,7 +210,7 @@ try {
     await gains.locator('summary').click();
   }
   await click('Regular');
-  await click('Conditions');
+  await editPhase('Flicking');
   await click('Knee lead');
   const inspectGoal=goals.locator('#inspect-goal');
   const checkFollowThrough=async()=>assert.equal(await inspectGoal.innerText(),`Inspect follow-through · ${await time()} ms`);
@@ -237,14 +238,21 @@ try {
   await click('Regular');
   await page.fill('#time','0');
   assert.ok(await overlay.isHidden());
+  await editPhase('Catching');
+  assert.equal(await time(),await startOf('Catch'));
+  assert.ok(await measuredLead.isHidden());
   await click('Front catch');
   assert.ok(await overlay.isVisible());
   await goals.getByLabel('Front catch mode').selectOption('fixed');
   await goals.getByLabel('Front catch target').fill('195');
-  await click('Foot setup');
-  assert.equal(await page.locator('#positions input').nth(1).inputValue(),'195');
+  await editPhase('Landing');
+  const frontStation=page.getByRole('slider',{name:'Left · nose'});
+  assert.equal(await frontStation.inputValue(),'195');
   assert.ok(await overlay.isHidden());
-  await click('Conditions');
+  await frontStation.press('ArrowRight');
+  await editPhase('Catching');
+  assert.equal(await goals.getByLabel('Front catch target').inputValue(),'200');
+  await editPhase('Flicking');
   await click('Reset inputs');
   await depthMode.selectOption('fixed');
   await goals.getByLabel('Toe below COM target').press('End');
@@ -258,10 +266,16 @@ try {
   await click('Solve');
   assert.equal(await leadMode.inputValue(),'auto');
   await page.setViewportSize({width:390,height:844});
+  await phases.scrollIntoViewIfNeeded();
+  for (const name of ['Landing','Flicking']) {
+    await editPhase(name);
+    const {y,height}=await phases.boundingBox();
+    assert.ok(y>=0 && y+height<=844,`${name}: the changing rider readouts must not scroll setup out of view`);
+  }
   await page.screenshot({path:'.playwright/conditions-mobile.png',fullPage:true});
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
   await page.setViewportSize({width:1440,height:960});
-  await click('Energy');
+  await editPhase('Roll-in');
   await click('Feet');
   await click('3D');
   await click('Restart');
@@ -276,10 +290,11 @@ try {
     legendColors,'reaction pins use the matching left and right force colors');
   assert.equal(await capacity.innerText(),'Within joint limits');
   assert.equal(await page.locator('#sequence').getByText('Roll away').count(),1);
-  await page.getByRole('button',{name:'Inputs & air',exact:true}).click();
+  await editPhase('Pop');
   assert.ok(await solve.isDisabled());
   const kneeSpeed=page.getByRole('slider',{name:'Knee speed',exact:true});
   await kneeSpeed.press('Home');
+  await editPhase('Roll-in');
   await page.uncheck('#air');
   assert.ok(await solve.isEnabled() && await loading.isHidden());
   assert.ok(await page.locator('#wind').isHidden());
@@ -293,12 +308,11 @@ try {
   assert.match(await capacity.innerText(),/^Stopped · (left|right) (ankle|knee) (speed|torque)/);
   const lastValid=Number(await page.locator('#time').getAttribute('max'));
   assert.ok(lastValid>0 && await page.locator('#sequence').getByText('Roll away').count()===0);
-  await click('Energy');
   assert.equal(await energy.getByRole('rowheader',{name:'Landing'}).count(),0,'no absorption after an early stop');
   await page.fill('#time',String(lastValid));
   assert.equal(await liveWork(),(await phaseWork('Takeoff'))[2],'stop at the last feasible pose');
   assert.deepEqual(await phaseWork('Run total'),await phaseWork('Takeoff'));
-  await click('Inputs & air');
+  await editPhase('Pop');
   await capacity.click();
   assert.equal(await display.innerText(),'Legs');
   assert.equal(Number(await page.inputValue('#time')),lastValid+1);
@@ -314,7 +328,6 @@ try {
   await click('Reset inputs');
   assert.match(await capacity.innerText(),/^Stopped/,'reset stages the defaults');
   await click('Solve');
-  await click('Energy');
   await page.getByRole('button',{name:'Hippie jump',exact:true}).click();
   assert.ok(await loading.isVisible());
   assert.equal(await loading.innerText(),'Solving Hippie jump…');
@@ -324,7 +337,7 @@ try {
   assert.ok(await loading.isHidden());
   assert.equal(await selectedTrick.innerText(),'Hippie jump');
   assert.equal(await capacity.innerText(),'Within joint limits');
-  await page.getByRole('button',{name:'Inputs & air',exact:true}).click();
+  await editPhase('Jump');
   await kneeSpeed.press('Home');
   await click('Kickflip');
   assert.equal(await capacity.innerText(),'Within joint limits','pending limits do not travel to another trick');
@@ -340,7 +353,8 @@ try {
   assert.match(await capacity.innerText(),/knee speed/);
   await click('Reset inputs');
   await click('Solve');
-  assert.ok(await activity.isHidden() && await page.getByRole('button',{name:'Conditions'}).isHidden());
+  assert.ok(await activity.isHidden() && await goals.isHidden() && await energy.locator('#pop-angles').isHidden());
+  assert.equal(await page.getByRole('slider',{name:'Pop scale'}).count(),0,'no tail stroke on a hippie jump');
   await activation.check();
   assert.ok(await solve.isEnabled() && await activity.isHidden());
   await click('Solve');
@@ -372,9 +386,30 @@ try {
     await click('Reset inputs');
     await click('Solve');
   }
-  await click('Foot setup');
+  await editPhase('Roll-away');
   {
-    const placement=page.locator('#placement'), status=placement.locator('#stance-status');
+    const rise=page.getByRole('slider',{name:'Rise time'}), rolling=await startOf('Roll away');
+    assert.equal(await time(),rolling);
+    const duration=await finishTime(), before=await phaseWork('Roll away');
+    await seek(rolling+150);
+    const pressure=await checkForces();
+    await rise.press('Home');
+    assert.equal(await finishTime(),duration);
+    assert.deepEqual(await phaseWork('Roll away'),before);
+    assert.deepEqual(await checkForces(),pressure,'pending rise time must not change recorded forces');
+    await click('Solve');
+    assert.equal(await startOf('Roll away'),rolling);
+    assert.equal(await finishTime(),rolling+Number(await rise.inputValue())+150);
+    await seek(rolling+150);
+    assert.ok((await checkForces())[0]>pressure[0],'a faster rise needs more push');
+    assert.notDeepEqual(await phaseWork('Roll away'),before);
+    await click('Reset inputs');
+    await click('Solve');
+    assert.equal(await finishTime(),duration);
+  }
+  await editPhase('Roll-in');
+  {
+    const placement=page.locator('#roll-in'), status=placement.locator('#stance-status');
     const optimize=placement.getByRole('button',{name:'Optimize stance',exact:true});
     assert.equal(await optimize.getAttribute('id'),'optimize-stance');
     const angle=placement.getByLabel('Left · angle');
@@ -389,23 +424,21 @@ try {
     assert.equal(await angle.inputValue(),edited,'keep the manually chosen angle');
     assert.equal(await capacity.innerText(),'Within joint limits');
     assert.ok(await card('Roll away').isVisible());
-    await click('Takeoff');
+    await editPhase('Roll-in');
     for (const [i,side] of ['Left','Right'].entries()) {
       const across=placement.getByLabel(`${side} · across`);
       const value=Number(await across.inputValue());
       assert.equal(await across.locator('..').locator('output').innerText(),`${value} mm`);
       const offset=value ? `${Math.abs(value)} mm ${value<0?'heel':'toe'} side` : 'centered';
       const end=i?'tail':'nose', length=Number(await placement.getByLabel(`${side} · ${end}`).inputValue());
-      await click('Energy');
-      const estimate=await page.locator('.estimate').nth(i).innerText();
+      const estimate=await energy.locator('.estimate').nth(i).innerText();
       assert.ok(estimate.includes(`${length/10} cm toward ${end} · ${offset}`),estimate);
-      await click('Foot setup');
     }
     await click('Reset inputs');
     await click('Solve');
   }
-  await click('Energy');
   await click('Kickflip');
+  await editPhase('Roll-in');
   assert.ok(!await page.isChecked('#preview'));
   // Read the browser-composited image, not a canvas flag or a renderer draw count.
   async function pixels(pin) {
@@ -480,6 +513,14 @@ try {
   for (const [name,kind,roll,yaw] of [['Ollie','4 decks',0,0],['Hippie jump','Rod',0,0],['Heelflip','3 decks',360,0],
     ['FS pop shove-it','3 decks',0,180],['BS pop shove-it','3 decks',0,-180],['Kickflip','3 decks',-360,0]]) {
     await click(name);
+    const strokes=roll ? ['Pop','Flicking','Catching'] : yaw ? ['Scoop','Catching'] :
+      kind==='Rod' ? ['Jump'] : ['Pop','Sliding','Catching'];
+    const labels=['Roll-in',...strokes,'Landing','Roll-away'];
+    const choices=phases.getByRole('button');
+    assert.equal(await choices.count(),labels.length,name);
+    for (const [i,label] of labels.entries()) {
+      assert.ok(await choices.nth(i).and(phases.getByRole('button',{name:label,exact:true})).isVisible(),`${name}: ${label}`);
+    }
     assert.equal(await capacity.innerText(),'Within joint limits',name);
     const clearance=await pass.innerText();
     assert.ok(clearance.startsWith(`${kind} · `) && / · \d+ mm clear$/.test(clearance),`${name}: ${clearance}`);
@@ -850,12 +891,16 @@ try {
   assert.equal(await forceLabels.count(),0);
   await stage.screenshot({path:'.playwright/heel-flight.png'});
   await inspectCatch(true);
-  await click('Inputs & air');
+  await editPhase('Catching');
   await adjust(page.getByRole('slider',{name:'Catch scale'}),'Home');
   assert.equal(await page.locator('#sequence').getByText('Catch',{exact:true}).count(),0);
-  await click('Energy');
   assert.equal(await energy.getByRole('rowheader',{name:'Catch'}).count(),0,'no catch work for a missed catch');
   await click('Ollie');
+  await editPhase('Catching');
+  assert.ok(await page.getByRole('slider',{name:'Return scale'}).isVisible());
+  await editPhase('Sliding');
+  assert.ok(await page.getByRole('slider',{name:'Guide scale'}).isVisible());
+  assert.ok(await page.getByRole('slider',{name:'Flick scale'}).isHidden());
   await page.fill('#time','0');
   const [frontLoad,rearLoad]=await checkForces();
   assert.ok(frontLoad>0 && rearLoad>0 && Math.abs(frontLoad+rearLoad-40*9.81)<=1,'ollie starts supported');
@@ -884,8 +929,8 @@ try {
   const atBottom=await liveWork();
   assert.ok(Math.abs(atBottom-atImpact-absorbed[2])<.16,'landing cost excludes both takeoff and standing back up');
   const totals=await phaseWork('Run total');
-  const phases=await energy.locator('tbody tr:not(.part) td:last-child').allTextContents();
-  assert.ok(Math.abs(phases.reduce((sum,s)=>sum+parseFloat(s),0)-totals[2])<.051*(phases.length+1),
+  const costs=await energy.locator('#work-table tbody tr:not(.part) td:last-child').allTextContents();
+  assert.ok(Math.abs(costs.reduce((sum,s)=>sum+parseFloat(s),0)-totals[2])<.051*(costs.length+1),
     'every interval billed once');
   assert.ok(jumpX<transferX && transferX<impactX && impactX<await cursor(),'one increasing elapsed-time axis');
   const finish=Number(await page.locator('#time').getAttribute('max'));
@@ -938,10 +983,10 @@ try {
   await stage.screenshot({path:'.playwright/ollie-touch.png'});
   await click('Legs');
   await page.click('#feet');
-  await click('Foot setup');
+  await editPhase('Landing');
   assert.equal(await display.innerText(),'Feet');
   assert.equal(await page.locator('#feet').getAttribute('aria-pressed'),'true');
-  assert.match(await page.locator('#placement p').first().innerText(),/intended stance/);
+  assert.match(await page.locator('#phase-cue').innerText(),/intended stance/);
   const aim=page.getByRole('slider',{name:'Right · tail'});
   const rearLanding=async()=>Number((await description.innerText()).match(/R: (\d+) mm toward tail/)[1]);
   const beforeReach=await rearLanding();
@@ -949,9 +994,12 @@ try {
   assert.ok(await rearLanding()<beforeReach,'shortening the intended stance pulls the rear plant inward');
   await adjust(aim,'ArrowRight');
   assert.equal(await rearLanding(),beforeReach,'restoring reach restores the landing');
-  await click('Energy');
   await click('Top');
   await click('FS pop shove-it');
+  await editPhase('Scoop');
+  assert.equal(await page.locator('#sequence .active span').innerText(),'Shove');
+  assert.ok(await page.getByRole('slider',{name:'Shove scale'}).isVisible());
+  assert.ok(await page.getByRole('slider',{name:'Guide scale'}).isVisible());
   await phase('Pop');
   await checkForces();
   async function scoop() {
@@ -980,8 +1028,7 @@ try {
   const originalGrip=await frontLanding();
   await phase('Landing');
   assert.match(await description.innerText(),offset);
-  await click('Foot setup');
-  await click('Landing');
+  await editPhase('Landing');
   // The readout rounds the fitted grip to 1 mm. Arrow keys start from
   // the nearest slider step, and an edit overrides the fit exactly.
   async function initialGrip(slider,reported) {
@@ -1000,21 +1047,22 @@ try {
   assert.equal(await frontLanding(),editedGrip);
   await phase('Landing');
   assert.ok((await description.innerText()).includes(`L: ${editedGrip} mm toward tail`));
-  await click('Energy');
   await click('BS pop shove-it');
   const [bsGuide,bsRear]=await scoop();
   assert.ok(fsRear*bsRear<0 && fsGuide*bsGuide<0 && fsGuide*fsRear<0,'both reactions reverse the turning couple');
   await phase('Landing');
   assert.match(await description.innerText(),offset);
   await click('Kickflip');
-  await click('Foot setup');
-  await click('Takeoff');
+  await editPhase('Roll-in');
   const landingSlider=page.getByRole('slider',{name:'Right · tail'});
   const takeoffTail=await landingSlider.inputValue();
   await page.screenshot({path:'.playwright/placement.png',fullPage:true});
-  await click('Landing');
+  await editPhase('Landing');
   assert.equal(await time(),await startOf('Landing'));
   const rearGrip=await initialGrip(landingSlider,await rearLanding());
+  await seek(0);
+  assert.equal(await landingSlider.inputValue(),String(rearGrip.value),'scrubbing does not switch editors');
+  assert.equal(await energy.locator('#position-label').innerText(),'Takeoff positions');
   async function brakingLoads() {
     const t=await startOf('Landing'), rolling=await startOf('Roll away');
     await seek((t+rolling)/2);
@@ -1027,24 +1075,19 @@ try {
   await landingSlider.press(direction>0?'ArrowRight':'ArrowLeft');
   assert.deepEqual(await brakingLoads(),originalLoads,'landing edits leave the displayed run intact');
   await page.locator('aside').screenshot({path:'.playwright/pending-landing.png'});
-  await click('Energy');
   await click('Solve');
-  await click('Foot setup');
   assert.equal(await page.locator('#sequence .active span').innerText(),'Landing');
   assert.notDeepEqual(await brakingLoads(),originalLoads,'the new rear grip should change the landing loads');
   const reported=await rearLanding();
   assert.equal(reported,rearGrip.value+direction*rearGrip.step);
   assert.equal(reported,Number(await landingSlider.inputValue()));
-  await click('Energy');
-  assert.ok((await page.locator('#estimates').innerText()).includes(`${reported/10} cm toward tail`));
-  await click('Foot setup');
-  await click('Takeoff');
+  assert.ok((await energy.locator('#estimates').innerText()).includes(`${reported/10} cm toward tail`));
+  await editPhase('Roll-in');
   assert.equal(await landingSlider.inputValue(),takeoffTail,'landing edits leave the takeoff setup alone');
   const response = () => page.locator('#response').innerText();
   const reference = await response();
   await adjust(page.getByRole('slider',{name:'Right · tail'}),'Home');
   assert.notEqual(await response(),reference,'pop contact must change the computed response');
-  await click('Inputs & air');
   await click('Reset inputs');
   await page.uncheck('#air');
   await click('Solve');
@@ -1053,17 +1096,15 @@ try {
   await adjust(page.getByRole('slider',{name:'Crosswind'}),'End');
   assert.notEqual(await response(),reference,'relative wind must affect the board');
   await click('Reset inputs');
+  await editPhase('Pop');
   await adjust(page.getByRole('slider',{name:'Pop scale'}),'Home');
   assert.match(await response(),/No launch/);
   assert.equal(await page.locator('#sequence').getByText('Roll away').count(),0);
   await click('Reset inputs');
   await click('Solve');
-  await click('Energy');
   await click('Hippie jump');
-  await click('Foot setup');
-  await click('Landing');
+  await editPhase('Landing');
   await adjust(page.getByRole('slider',{name:'Left · across'}),'Home');
-  await click('Inputs & air');
   const spring=page.getByRole('slider',{name:'Bushing stiffness'});
   const stock=await spring.inputValue();
   await adjust(spring,'Home');
@@ -1092,6 +1133,7 @@ try {
   await page.click('#stock');
   await click('Solve');
   await click('Ollie');
+  await editPhase('Roll-in');
   const approachLean=page.getByRole('slider',{name:'Approach lean'});
   await adjust(approachLean,'End');
   await page.fill('#time','100');
@@ -1124,7 +1166,6 @@ try {
   await page.screenshot({path:'.playwright/steering.png',fullPage:true});
   await click('Reset inputs');
   await click('Solve');
-  await click('Energy');
   await click('Hippie jump');
   await phase('Clear');
   const clearX=await cursor();
@@ -1194,10 +1235,10 @@ try {
   assert.equal(await page.inputValue('#time'),'0');
   await page.setViewportSize({ width:390, height:844 });
   await page.screenshot({ path:'.playwright/mobile.png',fullPage:true });
-  await click('Foot setup');
+  await editPhase('Roll-in');
   assert.ok(await page.locator('#optimize-stance').isVisible());
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'Mobile foot controls fit the viewport');
-  await click('Energy');
+  assert.ok(await energy.locator('#chart').isVisible() && await energy.locator('#work-table').isVisible());
   await click('Legs');
   await phase('Shove');
   await player.screenshot({path:'.playwright/rider-mobile.png'});
@@ -1207,7 +1248,6 @@ try {
   assert.match(await page.locator('#support').innerText(),/mm inside wheel support/);
   await player.screenshot({path:'.playwright/rider-landing.png'});
   await click('Hippie jump');
-  await click('Inputs & air');
   await adjust(page.getByRole('slider',{name:'Crosswind'}),'End');
   await phase('Balance lost');
   assert.equal(await page.locator('#support').innerText(),'Outside wheel support');

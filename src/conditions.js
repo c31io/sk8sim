@@ -12,12 +12,13 @@ const goals=[
 const mm=x=>`${Math.round(1000*x)} mm`;
 
 // Catch preferences belong to the reference fit. A fixed coordinate is
-// the same open-loop override as the corresponding Foot setup slider.
+// the same open-loop override as the corresponding Landing slider.
 export function conditionEditor(edit,inspect) {
   const panel=document.querySelector('#conditions'), svg=document.querySelector('#condition-overlay');
   const measured=svg.querySelector('.measured'), aim=svg.querySelector('.aim');
   const dot=svg.querySelector('.result-dot'), handle=svg.querySelector('.handle');
   const event=panel.querySelector('#inspect-goal');
+  const results=document.querySelector('#kickflip-results');
   let settings,model,selected=0,time,drag,result;
   const switches=panel.querySelectorAll('input[type=checkbox]');
   for (const input of switches) input.onchange=()=>{
@@ -71,7 +72,7 @@ export function conditionEditor(edit,inspect) {
     selected=i;
     update(previous); update(i);
     setEvent();
-    inspect(!!goals[i].key,time);
+    if (!event.disabled) inspect(!!goals[i].key,time);
   }
   // Lower controls can scroll the draggable ring out of the viewport.
   // Reveal it on an explicit seek, not while editing a slider.
@@ -152,15 +153,27 @@ export function conditionEditor(edit,inspect) {
   };
   return {
     draw,
-    open:()=>select(selected),
+    show(phase) {
+      const flick=phase==='guide';
+      panel.hidden=model.trick!==2 || (!flick && phase!=='catching');
+      svg.setAttribute('hidden','');
+      if (panel.hidden) return;
+      panel.querySelector('#flick-conditions').hidden=!flick;
+      panel.querySelector('#catch-conditions').hidden=flick;
+      if (flick!==!!goals[selected].key) selected=goals.findIndex(g=>!!g.key===flick);
+      // The landing editor may have changed a fixed catch while we were away.
+      goals.forEach((_,i)=>update(i));
+      setEvent();
+    },
     setup(inputs,run) {
       settings=inputs; model=run;
-      if (model.trick!==2) return;
+      results.hidden=model.trick!==2;
+      if (results.hidden) return;
       for (const input of switches) input.checked=settings.conditions[input.name];
-      const pop=panel.querySelector('#pop-angles'), angles=model.popAngles;
+      const pop=results.querySelector('#pop-angles'), angles=model.popAngles;
       pop.hidden=!angles || model.finish<model.snap+model.popWidth;
       if (!pop.hidden) pop.textContent=`Rear push · ${angles.hip.toFixed(1)}° from hip to pad · ${angles.shin.toFixed(1)}° from shin · ${angles.vertical.toFixed(1)}° from vertical (load-weighted)`;
-      const report=panel.querySelector('#tail-response'), tail=model.tail;
+      const report=results.querySelector('#tail-response'), tail=model.tail;
       report.hidden=!tail?.loaded || tail.off>model.finish;
       if (!report.hidden) {
         const signed=value=>`${value>=0 ? '+' : ''}${Math.round(1000*value)}`;
@@ -168,17 +181,15 @@ export function conditionEditor(edit,inspect) {
         if (model.strike>=0 && model.strike<tail.off)
           report.textContent+=` Tail rise from strike: ${mm(tail.rise)}. Contributions (mm): ground ${signed(tail.impact)}, incoming motion ${signed(tail.entry)}, normal pressure ${signed(tail.pressure)}, friction ${signed(tail.friction)}, rear foot ${signed(tail.pop)}, other ${signed(tail.drift)}.`;
       }
-      const readout=panel.querySelector('#recruitment');
+      const readout=results.querySelector('#recruitment');
       readout.hidden=!model.recruitment;
       if (model.recruitment) {
         const values=model.recruitment.map(p=>p && p.time<=model.finish ?
           `${Math.round(100*p.extension)}% / ${Math.round(100*p.flexion)}%` : '—');
         readout.textContent=`Planned knee extension / flexion · peak ${values[0]} · toe-off ${values[1]} · follow-through ${values[2]}`;
       }
-      goals.forEach((_,i)=>update(i));
-      setEvent();
       panel.querySelector('#goal-results').textContent=(model.conditionMiss || model.joints.first) && !model.requested ? 'Requested' : 'Recorded';
     },
-    get time() { return time; }
+    get time() { return panel.hidden || event.disabled ? null : time; }
   };
 }

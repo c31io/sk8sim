@@ -48,7 +48,7 @@ export function preset(trick, shoe = .27) {
   const motors=feet.map(()=>({hip:1,knee:1,ankle:1}));
   return {...capacities,feet,landing,conditions,motors,hand:1,shoe,share:null,drive:inputs(trick).drive,
     popScale:1,travelScale:1,spinScale:1,guideScale:1,
-    catchScale:1,air:true,wind:0,crosswind:0,stiffness:stockStiffness,carve:0};
+    catchScale:1,rise:850,air:true,wind:0,crosswind:0,stiffness:stockStiffness,carve:0};
 }
 
 // A half-turn swaps both axes of the stance.
@@ -521,7 +521,7 @@ function rideAway(run,result,settings,drag,returns,catchTime) {
   if (feet.some((f,i)=>Math.abs(f.z)>=halfWidth(f.x) || !run.rider.canPlant(land,settings,f,i,hand,0))) return null;
   // One half-sine on top of body weight, shared equally. The N midpoint
   // samples sum to csc(pi/(2N)); normalize the discrete stopping impulse.
-  const rise=850, duration=absorb+rise+150+(settings.extraRide ?? 0);
+  const {rise}=settings, duration=absorb+rise+150+(settings.extraRide ?? 0);
   const effort=new Float64Array(2*(absorb+rise));
   const step=Math.PI/(2*absorb);
   const peak=1000*riderMass*speed*Math.sin(step/2);

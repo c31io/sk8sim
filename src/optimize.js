@@ -112,7 +112,7 @@ export function optimize(simulate,trick,settings,action) {
   }
 
   const reference=preset(trick,settings.shoe).feet;
-  // Only move untouched components. Round changes to Foot setup increments
+  // Only move untouched components. Round changes to Roll-in increments
   // without snapping an unedited coordinate (e.g. a size-dependent guide X).
   function poll(base,key,front,rear) {
     let changed=false;
