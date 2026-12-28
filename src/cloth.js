@@ -18,7 +18,8 @@ function panel(bones,[name,count,stride],samples) {
   const prefix=tail ? `${name}_jnt` : `${name}_01_jnt_`;
   const joints=Array.from({length:count},(_,i)=>bones.get(prefix+(i+1)));
   const links=[];
-  let socket;
+  const lastLink=Math.floor((count-2)/stride);
+  let socket, previousMass=1;
   for (let i=0;i<count-1;i+=stride) {
     const rest=point();
     for (let j=i+1;j<=Math.min(i+stride,count-1);j++) rest.add(joints[j].position);
@@ -27,7 +28,16 @@ function panel(bones,[name,count,stride],samples) {
       continue;
     }
     const length=rest.length();
+    // Taper the sleeves toward the cuff. A lighter tip takes more of
+    // each tension correction without adding energy to its velocity.
+    const s=wide ? links.length/lastLink : 0;
+    // The last bend is one link before the free end.
+    const bend=wide ? .065-.05*Math.min(1,links.length/(lastLink-1)) : .065;
+    const mass=1-.85*s+.10*s*s;
+    const share=previousMass/(previousMass+mass);
+    previousMass=mass;
     links.push({bone:joints[i],length,p:point(),prev:point(),last:wide ? point() : null,
+      share,retention:.987+.008*s,bend,
       axis:tail ? rest.normalize() : null,
       hang:tail ? null : new Quaternion().setFromUnitVectors(rest.normalize(),down),
       rotations:new Float32Array(4*samples)});
@@ -204,9 +214,9 @@ export function clothMotion(bones,locks,model,poseBody) {
       }
     }
     // Dissipate contact corrections while settling the stationary cuff.
-    const damping=wide && sample<0 ? .8 : .987;
-    for (const {p,prev} of links) {
-      move.subVectors(p,prev).multiplyScalar(damping);
+    const settling=wide && sample<0;
+    for (const {p,prev,retention} of links) {
+      move.subVectors(p,prev).multiplyScalar(settling ? .8 : retention);
       prev.copy(p);
       flow.subVectors(wind,move);
       p.add(move).addScaledVector(flow,drag*flow.length());
@@ -216,15 +226,16 @@ export function clothMotion(bones,locks,model,poseBody) {
     // end. A light bend resistance smooths folds between adjacent links.
     for (let pass=0;pass<5;pass++) {
       for (let i=links.length-1;i>0;i--) {
-        const {p,length}=links[i], a=links[i-1].p;
+        const {p,length,share}=links[i], a=links[i-1].p;
         delta.subVectors(p,a);
-        delta.multiplyScalar(.5*(1-length/delta.length()));
-        p.sub(delta); a.add(delta);
+        delta.multiplyScalar(1-length/delta.length());
+        p.addScaledVector(delta,-share);
+        a.addScaledVector(delta,1-share);
       }
       let a=anchor;
       for (let i=0;i<links.length;i++) {
-        const {p,length}=links[i];
-        if (i+1<links.length) p.lerp(delta.copy(a).lerp(links[i+1].p,.5),.065);
+        const {p,length,bend}=links[i];
+        if (i+1<links.length) p.lerp(delta.copy(a).lerp(links[i+1].p,.5),bend);
         if (pass===4) {
           projectStrip(p,wide);
           // Slow the descending cuff over the time it takes a link to
