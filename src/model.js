@@ -8,7 +8,7 @@ import { dynamics } from './dynamics.js';
 import { capacities } from './actuation.js';
 import { takeoff, measureDrive, snap } from './takeoff.js';
 import { stockStiffness, steering } from './trucks.js';
-import { riderMass } from './anthropometry.js';
+import { compressedHeight, riderMass } from './anthropometry.js';
 
 export const tricks = ['Hippie jump', 'Ollie', 'Kickflip', 'Heelflip', 'FS pop shove-it', 'BS pop shove-it'];
 const weight = riderMass*9.81;
@@ -494,7 +494,7 @@ function rideAway(run,result,settings,drag,returns,catchTime) {
   // A symmetric stop drops the COM by v*T/2. Reserve room for the
   // knees instead of using the airborne tuck as a loaded squat.
   const speed=Math.max(0,-contact.riderVy);
-  const travel=contact.riderY-contact.y-.54;
+  const travel=contact.riderY-contact.y-compressedHeight;
   const absorb=speed ? Math.min(300,Math.floor(2000*travel/speed)) : 300;
   if (travel<0 || absorb<80) return null;
   // The saved touchdown frame already includes that substep's forces.

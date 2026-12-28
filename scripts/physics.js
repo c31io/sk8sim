@@ -788,7 +788,7 @@ function checkPreset(m,id) {
       `${id}: jump, absorption and recovery should each cost energy`);
     if (!trick) assert.ok(spent(land)>spent(m.release),`${id}: unloaded movement also costs energy`);
   }
-  let impact=0;
+  let impact=0,peakLanding=0;
   const joint={}, sample={};
   const vertical=new Vector3();
   const scratch={center:new Vector3(),thigh:new Vector3(),shin:new Vector3(),inverse:new Quaternion()};
@@ -796,7 +796,11 @@ function checkPreset(m,id) {
     m.at(t,sample);
     for (const key in sample) assert.ok(Number.isFinite(sample[key]),`${id}: nonfinite ${key} at ${t}`);
     near(Math.hypot(sample.qx,sample.qy,sample.qz,sample.qw),1);
-    if (t>land && t<=landing.rolling) impact+=(sample.left+sample.right-weight)*.001;
+    if (t>land && t<=landing.rolling) {
+      const load=sample.left+sample.right;
+      impact+=(load-weight)*.001;
+      peakLanding=Math.max(peakLanding,load);
+    }
     if (t<=m.snap+m.popWidth)
       assert.ok(sample.left<=m.feet[0].peak && sample.right<=m.feet[1].peak,`${id}: missed takeoff peak`);
     if (t>land)
@@ -826,6 +830,8 @@ function checkPreset(m,id) {
     }
   }
   near(impact,-m.riderMass*f.riderVy,.05);
+  // Regression envelope for the presets, not a limit on edited attempts.
+  assert.ok(peakLanding<4*weight,`${id}: combined landing force peaked at ${peakLanding} N`);
   console.log(`${id}: cleared by ${(m.obstacle.clearance*1000).toFixed(1)} mm, rotation error ${error.toFixed(2)}°, `+
     `minimum support ${(1000*margin).toFixed(1)} mm, wheel gap ${(1000*m.trucks.clearance).toFixed(2)} mm, `+
     `peak takeoff force reversal ${reversal.toFixed(2)} N.`);

@@ -1,4 +1,5 @@
 import { Quaternion, Vector3 } from 'three/webgpu';
+import { compressedHeight } from './anthropometry.js';
 import { halfWidth, innerBolt, mount, profile } from './geometry.js';
 import { rim } from './sole.js';
 
@@ -173,6 +174,12 @@ function slideDrive(m,p,shoes) {
     }
   }
   return {path,basis,end};
+}
+
+// Project the last airborne sample to flat wheel contact. The discrete
+// first loaded frame would hide sub-millisecond changes from the fit.
+function landingReach(f) {
+  return f.riderY-.082-f.riderVy*(f.y-.082)/f.vy;
 }
 
 // Order is a discrete variable. Try both before linearizing the leg
@@ -410,13 +417,16 @@ export function spinFlight(trick,seed,evaluate) {
       const end=Math.floor(body.strike+strokes[0].width);
       const demand=optimizer.driveEffort(m.snap,end);
       for (let t=m.snap;t<=end;t++) r.push(.1*demand[2*t],.1*demand[2*t+1]);
-      // Leave enough bend to absorb the landing. Interpolate the last
-      // fraction of a millisecond before the wheels take load.
-      const reach=f.riderY-.082-f.riderVy*(f.y-.082)/f.vy;
-      r.push((reach-.912)/.0015,(commands.front+commands.back)/5);
+      r.push((landingReach(f)-.912)/.0015,(commands.front+commands.back)/5);
       // Cross level by toe-off, not late on the way down.
       at(m.strike+m.pulses[first].width,f);
       r.push(f.pitch/.008,f.roll/.02,(f.pitch+.002)/.0008);
+    } else if (freeTilt) {
+      // Use the descent stroke to leave room to brake. For a half-sine
+      // stop, peak deceleration is πv²/(4d). Prefer 2.5 g or less without
+      // capping the actual shoe loads or rewarding locked knees.
+      const travel=Math.PI*f.riderVy*f.riderVy/(4*2.5*9.81);
+      r.push(Math.max(0,compressedHeight+travel-landingReach(f))/.003);
     }
     at(catchTime,f);
     // Catch under the rider with little whole-body rotation left to
